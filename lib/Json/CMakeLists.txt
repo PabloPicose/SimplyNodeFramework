@@ -2,13 +2,25 @@ cmake_minimum_required(VERSION 3.26)
 
 include(FetchContent)
 
-FetchContent_Declare(
-    nlohmann_json
-    GIT_REPOSITORY https://github.com/nlohmann/json.git
-    GIT_TAG v3.12.0
-)
-
-FetchContent_MakeAvailable(nlohmann_json)
+# nlohmann/json is header-only and private to SNFJson: only its include/ folder is needed.
+# - Installed in the system (nlohmann_json >= 3.12, CMake package): used as is, nothing is downloaded.
+# - Otherwise the release tarball (json.tar.xz, ~115 KB: headers and CMake files only), checked with SHA256.
+#   Not a git clone of the repository: that brings its whole history and test data (hundreds of MB).
+# A project that already declared nlohmann_json with FetchContent keeps its own declaration (the first one wins).
+find_package(nlohmann_json 3.12 CONFIG QUIET)
+if (nlohmann_json_FOUND)
+    get_target_property(SNF_NLOHMANN_JSON_INCLUDE nlohmann_json::nlohmann_json INTERFACE_INCLUDE_DIRECTORIES)
+    message(STATUS "SNFJson: nlohmann_json ${nlohmann_json_VERSION} of the system")
+else ()
+    FetchContent_Declare(
+        nlohmann_json
+        URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
+        URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
+        DOWNLOAD_EXTRACT_TIMESTAMP ON
+    )
+    FetchContent_MakeAvailable(nlohmann_json)
+    set(SNF_NLOHMANN_JSON_INCLUDE "${nlohmann_json_SOURCE_DIR}/include")
+endif ()
 
 set(SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src")
 set(SNFJSON_DIR "${SRC_DIR}/SNFJson")
@@ -43,7 +55,7 @@ target_include_directories(SNFJson
         $<BUILD_INTERFACE:${SRC_DIR}>
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
     PRIVATE
-        "${nlohmann_json_SOURCE_DIR}/include"
+        "${SNF_NLOHMANN_JSON_INCLUDE}"
 )
 
 target_compile_features(SNFJson PUBLIC cxx_std_17)
