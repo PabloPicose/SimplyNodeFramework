@@ -136,6 +136,28 @@ public:
     /** @brief Cancels a previously scheduled timer. Called by `Timer::stop()`. */
     void cancelTimer(Timer* timer) override;
 
+    /** @brief `steady_clock::now()`, or the manual time once enableManualTime() was called. */
+    std::chrono::steady_clock::time_point now() const override;
+
+    /**
+     * @brief Stops the time of this loop's timers: from now on it only moves with advanceTime().
+     *
+     * Meant for tests, which can then check timeouts without waiting. It affects only the timers owned by this loop
+     * (not those of a `PooledNode`) and cannot be undone. With manual time `run()` does not wake up for timers: the
+     * thread that owns the loop drives them with advanceTime().
+     */
+    void enableManualTime();
+
+    /**
+     * @brief Moves the manual time forward by @p delay, firing the due timers in deadline order.
+     *
+     * Pending tasks run before the time moves and after each step, so a timer started from a callback also fires if
+     * it becomes due within @p delay. A repeating timer with a zero interval fires once per simulated millisecond.
+     * Single-shot timers with a zero interval started at the last instant also fire, up to a chain of 1000. Does
+     * nothing without enableManualTime(). Owner thread only.
+     */
+    void advanceTime(std::chrono::milliseconds delay);
+
     /**
      * @brief Registers an epoll interest set for file descriptor @p fd.
      * @param fd       The file descriptor to watch.
@@ -216,6 +238,9 @@ public:
 
 private:
     bool hasPendingWorkLocked() const;
+    bool hasQueuedWork() const;
+    bool hasDueSingleShotTimer() const;
+    void drainQueuedWork();
     bool popNextTask(Task& task);
     std::vector<Node*> takePendingDeletes();
 
@@ -262,6 +287,9 @@ private:
     bool m_ioThreadStarted = false;
     std::atomic_bool m_ioThreadStop{false};
     bool m_stop = false;
+    std::atomic_bool m_manualTime{false};
+    // Time since the epoch of steady_clock; only meaningful with m_manualTime.
+    std::atomic<std::chrono::steady_clock::rep> m_manualNow{0};
     std::atomic_bool m_running{false};
     std::atomic_bool m_retired{false};
     const std::thread::id m_owner;

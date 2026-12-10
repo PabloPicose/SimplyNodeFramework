@@ -8,6 +8,17 @@ namespace snf {
 
 namespace {
 
+std::chrono::steady_clock::time_point nowOf(const Executor* owner)
+{
+    return owner ? owner->now() : std::chrono::steady_clock::now();
+}
+
+// How far the clock of @p owner is from the real one: about zero unless it has manual time.
+std::chrono::steady_clock::duration clockOffsetOf(const Executor* owner)
+{
+    return nowOf(owner) - std::chrono::steady_clock::now();
+}
+
 Timer::Duration sanitizeInterval(Timer::Duration interval)
 {
     if (interval < Timer::Duration::zero()) {
@@ -53,7 +64,7 @@ void Timer::start()
         m_interval = nextInterval;
         m_active = true;
         generation = ++m_generation;
-        deadline = std::chrono::steady_clock::now() + nextInterval;
+        deadline = nowOf(ownerExecutor()) + nextInterval;
         m_deadline = deadline;
     }
 
@@ -81,7 +92,7 @@ void Timer::start(Duration interval)
         m_interval = nextInterval;
         m_active = true;
         generation = ++m_generation;
-        deadline = std::chrono::steady_clock::now() + nextInterval;
+        deadline = nowOf(ownerExecutor()) + nextInterval;
         m_deadline = deadline;
     }
 
@@ -135,7 +146,7 @@ void Timer::setInterval(Duration interval)
         if (m_active) {
             shouldReschedule = true;
             generation = ++m_generation;
-            deadline = std::chrono::steady_clock::now() + nextInterval;
+            deadline = nowOf(ownerExecutor()) + nextInterval;
             m_deadline = deadline;
         }
     }
@@ -188,20 +199,32 @@ void Timer::onAboutToMoveToThread(EventLoop* /*newLoop*/)
 {
     // The pending timeout lives with the old owner. Remove it so the old owner
     // neither emits timeout nor keeps a pointer to this timer.
-    if (Executor* owner = ownerExecutor()) {
+    Executor* owner = ownerExecutor();
+    if (owner) {
         owner->cancelTimer(this);
     }
+
+    // Owners may not share a clock (manual time): carry the deadline in real time.
+    const auto offset = clockOffsetOf(owner);
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_movingDeadline = m_deadline - offset;
+    m_movingGeneration = m_generation;
 }
 
 void Timer::onMovedToThread(EventLoop* /*oldLoop*/)
 {
-    // ownerExecutor() already is the new owner. Re-arm with the same deadline
-    // and generation so the remaining time is preserved.
+    // ownerExecutor() already is the new owner. Re-arm with the same generation
+    // and the deadline on its clock, so the remaining time is preserved.
+    const auto offset = clockOffsetOf(ownerExecutor());
     bool active = false;
     std::chrono::steady_clock::time_point deadline;
     std::uint64_t generation = 0;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
+        // A timer restarted during the move already has a deadline on the new clock.
+        if (m_generation == m_movingGeneration) {
+            m_deadline = m_movingDeadline + offset;
+        }
         active = m_active;
         deadline = m_deadline;
         generation = m_generation;
@@ -235,7 +258,7 @@ void Timer::dispatchTimeout(std::uint64_t generation)
             nextInterval = sanitizeInterval(m_interval);
             shouldReschedule = true;
             nextGeneration = ++m_generation;
-            nextDeadline = std::chrono::steady_clock::now() + nextInterval;
+            nextDeadline = nowOf(ownerExecutor()) + nextInterval;
             m_deadline = nextDeadline;
         }
     }

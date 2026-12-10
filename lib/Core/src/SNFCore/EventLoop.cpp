@@ -180,7 +180,12 @@ void EventLoop::run()
                 m_stop = false;
             } else {
                 std::chrono::steady_clock::time_point nextDeadline;
-                if (nextTimerDeadlineLocked(nextDeadline)) {
+                if (m_manualTime.load()) {
+                    // The deadlines are not in real time: only queued work can wake the loop.
+                    m_condition.wait(lock, [this]() {
+                        return m_stop || ! m_tasks.empty() || ! m_nodesToDelete.empty() || ! m_readyIO.empty();
+                    });
+                } else if (nextTimerDeadlineLocked(nextDeadline)) {
                     m_condition.wait_until(lock, nextDeadline, [this]() {
                         return m_stop || ! m_tasks.empty() || ! m_nodesToDelete.empty() || ! m_readyIO.empty();
                     });
@@ -328,6 +333,76 @@ void EventLoop::cancelTimer(Timer* timer)
     m_condition.notify_one();
 }
 
+std::chrono::steady_clock::time_point EventLoop::now() const
+{
+    using Clock = std::chrono::steady_clock;
+    if (! m_manualTime.load()) {
+        return Clock::now();
+    }
+    return Clock::time_point(Clock::duration(m_manualNow.load()));
+}
+
+void EventLoop::enableManualTime()
+{
+    if (m_manualTime.load()) {
+        return;
+    }
+    m_manualNow.store(std::chrono::steady_clock::now().time_since_epoch().count());
+    m_manualTime.store(true);
+    m_condition.notify_one();
+}
+
+void EventLoop::advanceTime(std::chrono::milliseconds delay)
+{
+    using Clock = std::chrono::steady_clock;
+    if (! m_manualTime.load()) {
+        return;
+    }
+    drainQueuedWork();
+    const Clock::time_point target = now() + delay;
+    while (now() < target) {
+        Clock::time_point next = target;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            Clock::time_point deadline;
+            if (nextTimerDeadlineLocked(deadline)) {
+                // At least 1 ms per step, so a timer with a zero interval cannot hold the time.
+                next = std::min(target, std::max<Clock::time_point>(deadline, now() + std::chrono::milliseconds(1)));
+            }
+        }
+        m_manualNow.store(next.time_since_epoch().count());
+        drainQueuedWork();
+    }
+    // A zero-interval single shot started at the last instant is due but has not fired. The passes are bounded for a
+    // callback that starts a new one every time.
+    constexpr int maxPasses = 1000;
+    for (int pass = 0; pass < maxPasses && hasDueSingleShotTimer(); ++pass) {
+        drainQueuedWork();
+    }
+}
+
+bool EventLoop::hasDueSingleShotTimer() const
+{
+    const std::chrono::steady_clock::time_point time = now();
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return std::any_of(m_timers.begin(), m_timers.end(), [time](const TimerEntry& entry) {
+        return entry.deadline <= time && entry.timer->isSingleShot();
+    });
+}
+
+bool EventLoop::hasQueuedWork() const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return ! m_tasks.empty() || ! m_nodesToDelete.empty();
+}
+
+void EventLoop::drainQueuedWork()
+{
+    do {
+        runPendingWork();
+    } while (hasQueuedWork());
+}
+
 void EventLoop::registerIO(int fd, std::uint32_t events, std::function<void(std::uint32_t)> callback)
 {
     if (fd < 0) {
@@ -460,7 +535,7 @@ std::vector<EventLoop::TimerEntry> EventLoop::takeDueTimers(std::chrono::steady_
 
 void EventLoop::dispatchDueTimers()
 {
-    const std::vector<TimerEntry> dueTimers = takeDueTimers(std::chrono::steady_clock::now());
+    const std::vector<TimerEntry> dueTimers = takeDueTimers(now());
     // A timeout may destroy or move another timer of the same pass: track them all before the first one runs.
     std::vector<NodePtr<Timer>> timers;
     timers.reserve(dueTimers.size());

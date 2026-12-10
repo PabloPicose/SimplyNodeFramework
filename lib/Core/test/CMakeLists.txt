@@ -4,6 +4,7 @@ add_executable(SNFCoreTests
     CoreTests.cpp
     ConnectionTests.cpp
     TimerTests.cpp
+    ManualTimeTests.cpp
     CommandLineParserTests.cpp
     IniParserTests.cpp
     AbstractTableModelTests.cpp

@@ -89,6 +89,8 @@ public:
     virtual void scheduleTimer(Timer* timer, std::chrono::steady_clock::time_point deadline, std::uint64_t generation)
         = 0;
     virtual void cancelTimer(Timer* timer) = 0;
+    /** @brief The time the deadlines of this executor's timers are measured against. */
+    virtual std::chrono::steady_clock::time_point now() const { return std::chrono::steady_clock::now(); }
     /** @} */
 
     /** @name File descriptors

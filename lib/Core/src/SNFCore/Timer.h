@@ -183,6 +183,9 @@ private:
     // Deadline of the currently scheduled timeout; used to re-arm the timer
     // on the new EventLoop when the node migrates to another thread.
     std::chrono::steady_clock::time_point m_deadline{};
+    // Deadline in real time and generation while the node migrates.
+    std::chrono::steady_clock::time_point m_movingDeadline{};
+    std::uint64_t m_movingGeneration = 0;
 };
 
 }  // namespace snf
