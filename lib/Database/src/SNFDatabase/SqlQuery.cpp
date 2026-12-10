@@ -37,6 +37,58 @@ bool SqlQuery::exec(const std::string& sql)
     return true;
 }
 
+bool SqlQuery::prepare(const std::string& sql)
+{
+    if (! m_driver) {
+        setError(SqlDatabase::DatabaseError::InvalidOperation, "Query has no database driver");
+        return false;
+    }
+
+    if (! m_driver->prepare(sql)) {
+        setError(m_driver->lastError(), m_driver->errorString());
+        return false;
+    }
+
+    clearError();
+    return true;
+}
+
+bool SqlQuery::bindValue(int index, const Variant& value)
+{
+    if (! m_driver) {
+        setError(SqlDatabase::DatabaseError::InvalidOperation, "Query has no database driver");
+        return false;
+    }
+
+    if (value.type() == Variant::Type::Color) {
+        setError(SqlDatabase::DatabaseError::InvalidOperation, "Color values cannot be bound");
+        return false;
+    }
+
+    if (! m_driver->bindValue(index, value)) {
+        setError(m_driver->lastError(), m_driver->errorString());
+        return false;
+    }
+
+    return true;
+}
+
+bool SqlQuery::exec()
+{
+    if (! m_driver) {
+        setError(SqlDatabase::DatabaseError::InvalidOperation, "Query has no database driver");
+        return false;
+    }
+
+    if (! m_driver->execPrepared()) {
+        setError(m_driver->lastError(), m_driver->errorString());
+        return false;
+    }
+
+    clearError();
+    return true;
+}
+
 bool SqlQuery::next()
 {
     if (! m_driver) {

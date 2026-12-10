@@ -21,6 +21,9 @@ public:
     virtual ~SqlQueryDriver();
 
     virtual bool exec(const std::string& sql) = 0;
+    virtual bool prepare(const std::string& sql) = 0;
+    virtual bool bindValue(int index, const Variant& value) = 0;
+    virtual bool execPrepared() = 0;
     virtual bool next() = 0;
     virtual void finish() = 0;
 
@@ -52,7 +55,34 @@ public:
     SqlQuery& operator=(SqlQuery&&) noexcept;
 
     bool exec(const std::string& sql);
+
+    /**
+     * @brief Prepares a statement with positional `?` placeholders.
+     *
+     * Discards any previous result, statement and bound values.
+     * The statement belongs to the current connection: after the database is
+     * closed or reconnected it has to be prepared again.
+     */
+    bool prepare(const std::string& sql);
+
+    /**
+     * @brief Binds @p value to the placeholder at @p index (first one is 0).
+     *
+     * A Null variant is sent as SQL `NULL`. Color variants are rejected.
+     * Bound values are kept between executions of the same statement.
+     */
+    bool bindValue(int index, const Variant& value);
+
+    /**
+     * @brief Executes the prepared statement.
+     *
+     * Fails if there is no prepared statement or a placeholder has no value.
+     */
+    bool exec();
+
     bool next();
+
+    /** @brief Releases the current result. A prepared statement stays prepared. */
     void finish();
 
     int columnCount() const;

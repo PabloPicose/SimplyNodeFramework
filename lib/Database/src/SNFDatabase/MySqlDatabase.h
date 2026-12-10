@@ -50,6 +50,10 @@ public:
         std::string databaseName;
         std::string userName;
         std::string password;
+        /// Timeouts passed to the client library. Zero keeps the library default.
+        std::chrono::seconds connectTimeout{0};
+        std::chrono::seconds readTimeout{0};
+        std::chrono::seconds writeTimeout{0};
     };
 
     explicit MySqlDatabase(Node* parent = nullptr);
@@ -260,6 +264,7 @@ private:
 private:
     ConnectionOptions m_options;
     void* m_handle = nullptr;
+    std::uint64_t m_connectionId = 0;  ///< Changes on each successful open.
     Timer* m_pingTimer = nullptr;
     Timer::Duration m_pingInterval{std::chrono::milliseconds(30000)};
     FeatureFlags m_featureFlags = NoFeatures;

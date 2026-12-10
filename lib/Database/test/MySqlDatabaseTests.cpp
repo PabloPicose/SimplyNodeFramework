@@ -9,8 +9,16 @@
 #include "SNFDatabase/SqlTableModel.h"
 #include "SNFDatabase/SqlQuery.h"
 
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <cstdint>
 #include <cstdlib>
 #include <future>
+#include <limits>
 #include <memory>
 #include <string>
 #include <thread>
@@ -621,4 +629,504 @@ TEST_F(MySqlDatabaseTest, UserLevelSignalFlowRunsQueryOnWorkerAndReturnsDataToMa
 
     delete receiver;
     // doSomeSql lives on the worker: destroyed there by doSomeSqlOwner.
+}
+
+namespace {
+
+class MySqlPreparedTest : public MySqlDatabaseTest
+{
+public:
+    void SetUp() override
+    {
+        MySqlDatabaseTest::SetUp();
+        database = std::make_unique<MySqlDatabase>(testOptions());
+        ASSERT_TRUE(database->open()) << database->errorString();
+        // Temporary: private to this connection, so it does not touch the shared schema.
+        ASSERT_TRUE(database->execute(
+            "CREATE TEMPORARY TABLE items ("
+            "id BIGINT AUTO_INCREMENT PRIMARY KEY, name LONGTEXT CHARACTER SET utf8mb4, flag BOOLEAN,"
+            "big BIGINT, real_value DOUBLE)"))
+            << database->errorString();
+    }
+
+    void TearDown() override
+    {
+        database.reset();
+        MySqlDatabaseTest::TearDown();
+    }
+
+    std::unique_ptr<MySqlDatabase> database;
+};
+
+// Accepts TCP connections in the backlog and never sends the server greeting.
+class SilentServer
+{
+public:
+    SilentServer()
+    {
+        m_socket = ::socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        socklen_t length = sizeof(address);
+        if (::bind(m_socket, reinterpret_cast<sockaddr*>(&address), length) == 0 && ::listen(m_socket, 4) == 0
+            && ::getsockname(m_socket, reinterpret_cast<sockaddr*>(&address), &length) == 0) {
+            port = ntohs(address.sin_port);
+        }
+    }
+
+    ~SilentServer() { ::close(m_socket); }
+
+    unsigned int port = 0;
+
+private:
+    int m_socket = -1;
+};
+
+}  // namespace
+
+TEST_F(MySqlPreparedTest, TextIsStoredUnchanged)
+{
+    const std::string text = std::string("'quotes' \"double\" back\\slash ? ; -- ñ 漢字 🙂") + '\0' + "tail";
+    const std::string large(100000, 'z');
+
+    SqlQuery insert(*database);
+    ASSERT_TRUE(insert.prepare("INSERT INTO items (name) VALUES (?)")) << insert.errorString();
+    for (const std::string& value : {text, large, std::string()}) {
+        ASSERT_TRUE(insert.bindValue(0, value));
+        ASSERT_TRUE(insert.exec()) << insert.errorString();
+    }
+
+    SqlQuery select(*database);
+    ASSERT_TRUE(select.prepare("SELECT name FROM items ORDER BY id")) << select.errorString();
+    ASSERT_TRUE(select.exec()) << select.errorString();
+    for (const std::string& value : {text, large, std::string()}) {
+        ASSERT_TRUE(select.next()) << select.errorString();
+        EXPECT_FALSE(select.isNull(0));
+        EXPECT_EQ(select.value(0), value);
+    }
+
+    ASSERT_TRUE(select.exec("SELECT name FROM items ORDER BY id LIMIT 1")) << select.errorString();
+    ASSERT_TRUE(select.next());
+    EXPECT_EQ(select.value(0), text);
+}
+
+TEST_F(MySqlPreparedTest, NullVariantIsStoredAsNull)
+{
+    SqlQuery insert(*database);
+    ASSERT_TRUE(insert.prepare("INSERT INTO items (name, big) VALUES (?, ?)")) << insert.errorString();
+    ASSERT_TRUE(insert.bindValue(0, Variant{}));
+    ASSERT_TRUE(insert.bindValue(1, Variant{}));
+    ASSERT_TRUE(insert.exec()) << insert.errorString();
+
+    SqlQuery select(*database);
+    ASSERT_TRUE(select.prepare("SELECT name, big FROM items WHERE name IS NULL AND big IS NULL"));
+    ASSERT_TRUE(select.exec()) << select.errorString();
+    ASSERT_TRUE(select.next()) << select.errorString();
+    EXPECT_TRUE(select.isNull(0));
+    EXPECT_TRUE(select.typedValue(1).isNull());
+}
+
+TEST_F(MySqlPreparedTest, BoolInt64AndDoubleKeepTheirValues)
+{
+    const std::int64_t minimum = std::numeric_limits<std::int64_t>::min();
+    const std::int64_t maximum = std::numeric_limits<std::int64_t>::max();
+    const double real = 0.1 + 0.2;
+
+    SqlQuery insert(*database);
+    ASSERT_TRUE(insert.prepare("INSERT INTO items (flag, big, real_value) VALUES (?, ?, ?)")) << insert.errorString();
+    for (const auto& [flag, big] : {std::pair<bool, std::int64_t>{true, minimum}, {false, maximum}}) {
+        ASSERT_TRUE(insert.bindValue(0, flag));
+        ASSERT_TRUE(insert.bindValue(1, big));
+        ASSERT_TRUE(insert.bindValue(2, real));
+        ASSERT_TRUE(insert.exec()) << insert.errorString();
+    }
+
+    const std::string sql = "SELECT flag, big, real_value FROM items ORDER BY id";
+    SqlQuery prepared(*database);
+    ASSERT_TRUE(prepared.prepare(sql));
+    ASSERT_TRUE(prepared.exec()) << prepared.errorString();
+    SqlQuery plain(*database);
+    ASSERT_TRUE(plain.exec(sql)) << plain.errorString();
+
+    // Both protocols must give the same values.
+    for (SqlQuery* query : {&prepared, &plain}) {
+        ASSERT_TRUE(query->next());
+        EXPECT_TRUE(query->typedValue(0).toBool());
+        EXPECT_EQ(query->typedValue(1), Variant(minimum));
+        EXPECT_EQ(query->typedValue(2), Variant(real));
+        ASSERT_TRUE(query->next());
+        EXPECT_FALSE(query->typedValue(0).toBool(true));
+        EXPECT_EQ(query->typedValue(1), Variant(maximum));
+        EXPECT_FALSE(query->next());
+    }
+}
+
+TEST_F(MySqlPreparedTest, OtherColumnTypesMatchTheTextProtocol)
+{
+    const std::string sql =
+        "SELECT CAST(18446744073709551615 AS UNSIGNED), CAST(1.50 AS DECIMAL(6,2)), CAST('2024-02-29' AS DATE),"
+        " CAST('2024-02-29 13:14:15' AS DATETIME), b'1', b'0'";
+    SqlQuery prepared(*database);
+    ASSERT_TRUE(prepared.prepare(sql)) << prepared.errorString();
+    ASSERT_TRUE(prepared.exec()) << prepared.errorString();
+    SqlQuery plain(*database);
+    ASSERT_TRUE(plain.exec(sql)) << plain.errorString();
+    ASSERT_TRUE(prepared.next()) << prepared.errorString();
+    ASSERT_TRUE(plain.next());
+
+    for (int column = 0; column < plain.columnCount(); ++column) {
+        EXPECT_EQ(prepared.value(column), plain.value(column)) << column;
+        EXPECT_EQ(prepared.typedValue(column), plain.typedValue(column)) << column;
+    }
+
+    ASSERT_TRUE(database->execute("CREATE TEMPORARY TABLE bits (value BIT(1), single_value FLOAT)"));
+    ASSERT_TRUE(database->execute("INSERT INTO bits VALUES (b'1', 0.1), (b'0', 2.5)"));
+    ASSERT_TRUE(prepared.prepare("SELECT value, single_value FROM bits ORDER BY single_value"));
+    ASSERT_TRUE(prepared.exec()) << prepared.errorString();
+    ASSERT_TRUE(prepared.next()) << prepared.errorString();
+    EXPECT_EQ(prepared.typedValue(0), Variant(true));
+    EXPECT_EQ(prepared.value(1), "0.1");
+    ASSERT_TRUE(prepared.next());
+    EXPECT_EQ(prepared.typedValue(0), Variant(false));
+}
+
+TEST_F(MySqlPreparedTest, StatementRunsSeveralTimes)
+{
+    SqlQuery insert(*database);
+    ASSERT_TRUE(insert.prepare("INSERT INTO items (name, big) VALUES (?, ?)")) << insert.errorString();
+    ASSERT_TRUE(insert.bindValue(0, "same"));
+    for (int i = 0; i < 3; ++i) {
+        ASSERT_TRUE(insert.bindValue(1, i));
+        ASSERT_TRUE(insert.exec()) << insert.errorString();
+    }
+
+    SqlQuery select(*database);
+    ASSERT_TRUE(select.exec("SELECT COUNT(*), CAST(SUM(big) AS SIGNED) FROM items WHERE name = 'same'"));
+    ASSERT_TRUE(select.next());
+    EXPECT_EQ(select.value(0), "3");
+    EXPECT_EQ(select.value(1), "3");
+}
+
+TEST_F(MySqlPreparedTest, MissingOrOutOfRangeParameterFails)
+{
+    SqlQuery query(*database);
+    ASSERT_TRUE(query.prepare("INSERT INTO items (name, big) VALUES (?, ?)")) << query.errorString();
+
+    for (const int index : {-1, 2}) {
+        EXPECT_FALSE(query.bindValue(index, 1)) << index;
+        EXPECT_EQ(query.lastError(), SqlDatabase::DatabaseError::InvalidOperation);
+        EXPECT_FALSE(query.errorString().empty());
+    }
+
+    ASSERT_TRUE(query.bindValue(0, "only one"));
+    EXPECT_FALSE(query.exec());
+    EXPECT_EQ(query.lastError(), SqlDatabase::DatabaseError::InvalidOperation);
+    EXPECT_FALSE(query.errorString().empty());
+
+    ASSERT_TRUE(query.bindValue(1, 2));
+    EXPECT_TRUE(query.exec()) << query.errorString();
+}
+
+TEST_F(MySqlPreparedTest, PreparedSelectReturnsRows)
+{
+    ASSERT_TRUE(database->execute("INSERT INTO items (name, big) VALUES ('a', 1), ('b', 2), ('c', 3)"));
+
+    SqlQuery query(*database);
+    ASSERT_TRUE(query.prepare("SELECT name FROM items WHERE big >= ? ORDER BY big")) << query.errorString();
+    EXPECT_EQ(query.columnCount(), 0);
+    ASSERT_TRUE(query.bindValue(0, 2));
+    ASSERT_TRUE(query.exec()) << query.errorString();
+    EXPECT_EQ(query.columnName(0), "name");
+    ASSERT_TRUE(query.next());
+    EXPECT_EQ(query.value(0), "b");
+    ASSERT_TRUE(query.next());
+    EXPECT_EQ(query.value(0), "c");
+    EXPECT_FALSE(query.next());
+    EXPECT_EQ(query.lastError(), SqlDatabase::DatabaseError::NoError);
+
+    // Leave a result half read: the connection must stay usable.
+    ASSERT_TRUE(query.exec()) << query.errorString();
+    ASSERT_TRUE(query.next());
+    EXPECT_TRUE(database->execute("SELECT 1")) << database->errorString();
+    ASSERT_TRUE(query.exec()) << query.errorString();
+    ASSERT_TRUE(query.next());
+    EXPECT_EQ(query.value(0), "b");
+}
+
+TEST_F(MySqlPreparedTest, PrepareAndExecErrors)
+{
+    SqlQuery query(*database);
+    EXPECT_FALSE(query.exec());
+    EXPECT_FALSE(query.bindValue(0, 1));
+    EXPECT_FALSE(query.prepare("SELCT ?"));
+    EXPECT_EQ(query.lastError(), SqlDatabase::DatabaseError::QueryFailed);
+    EXPECT_FALSE(query.errorString().empty());
+    EXPECT_FALSE(query.exec());
+
+    ASSERT_TRUE(query.prepare("INSERT INTO items (id) VALUES (?)")) << query.errorString();
+    ASSERT_TRUE(query.bindValue(0, 1));
+    ASSERT_TRUE(query.exec()) << query.errorString();
+    EXPECT_FALSE(query.exec());  // Duplicate primary key.
+    EXPECT_EQ(query.lastError(), SqlDatabase::DatabaseError::QueryFailed);
+    EXPECT_TRUE(database->isOpen());
+}
+
+TEST_F(MySqlPreparedTest, StatementIsInvalidAfterReconnecting)
+{
+    SqlQuery query(*database);
+    ASSERT_TRUE(query.prepare("SELECT 1"));
+    ASSERT_TRUE(query.exec());
+    ASSERT_TRUE(query.next());
+    database->close();
+    EXPECT_FALSE(query.next());
+    EXPECT_FALSE(query.exec());
+    ASSERT_TRUE(database->open()) << database->errorString();
+    EXPECT_FALSE(query.exec());
+    EXPECT_EQ(query.lastError(), SqlDatabase::DatabaseError::InvalidOperation);
+    ASSERT_TRUE(query.prepare("SELECT 1"));
+    EXPECT_TRUE(query.exec()) << query.errorString();
+}
+
+TEST_F(MySqlDatabaseTest, ReadTimeoutFailsTheQueryAndAllowsReopening)
+{
+    auto options = testOptions();
+    options.readTimeout = std::chrono::seconds(1);
+    MySqlDatabase database(options);
+    ASSERT_TRUE(database.open()) << database.errorString();
+
+    for (const bool prepared : {false, true}) {
+        SqlQuery query(database);
+        if (prepared) {
+            ASSERT_TRUE(query.prepare("SELECT SLEEP(5)")) << query.errorString();
+        }
+
+        const auto start = std::chrono::steady_clock::now();
+        EXPECT_FALSE(prepared ? query.exec() : query.exec("SELECT SLEEP(5)"));
+        EXPECT_LT(std::chrono::steady_clock::now() - start, 5s) << prepared;
+        EXPECT_EQ(query.lastError(), SqlDatabase::DatabaseError::QueryFailed);
+        EXPECT_EQ(database.lastError(), SqlDatabase::DatabaseError::QueryFailed);
+        EXPECT_FALSE(database.errorString().empty());
+
+        ASSERT_TRUE(database.open()) << database.errorString();
+        EXPECT_TRUE(database.execute("SELECT 1")) << database.errorString();
+    }
+}
+
+TEST_F(MySqlDatabaseTest, ConnectTimeoutBoundsOpen)
+{
+    SilentServer server;
+    ASSERT_NE(server.port, 0U);
+
+    auto options = testOptions();
+    options.port = server.port;
+    options.connectTimeout = std::chrono::seconds(1);
+    MySqlDatabase database(options);
+
+    const auto start = std::chrono::steady_clock::now();
+    EXPECT_FALSE(database.open());
+    EXPECT_LT(std::chrono::steady_clock::now() - start, 5s);
+    EXPECT_EQ(database.lastError(), SqlDatabase::DatabaseError::OpenFailed);
+}
+
+TEST_F(MySqlDatabaseTest, WithoutTimeoutsSlowQueriesSucceed)
+{
+    MySqlDatabase database(testOptions());
+    ASSERT_TRUE(database.open()) << database.errorString();
+    EXPECT_TRUE(database.execute("SELECT SLEEP(2)")) << database.errorString();
+}
+
+namespace {
+
+std::string serverConnectionId(MySqlDatabase& database)
+{
+    SqlQuery query(database);
+    return query.exec("SELECT CONNECTION_ID()") && query.next() ? query.value(0) : std::string();
+}
+
+bool killConnection(const std::string& connectionId)
+{
+    MySqlDatabase killer(testOptions());
+    return killer.open() && killer.execute("KILL CONNECTION " + connectionId);
+}
+
+// Runs the main event loop until the condition holds or two seconds pass.
+template <typename Condition>
+bool loopUntil(Application& app, Condition condition)
+{
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (! condition() && std::chrono::steady_clock::now() < deadline) {
+        app.loopOnce();
+        std::this_thread::sleep_for(1ms);
+    }
+    return condition();
+}
+
+}  // namespace
+
+TEST_F(MySqlDatabaseTest, SettersStoreTheValueAndCloseTheConnection)
+{
+    const auto options = testOptions();
+    MySqlDatabase database;
+
+    const auto reopen = [&]() {
+        database.setConnectionOptions(options);
+        return database.open();
+    };
+
+    ASSERT_TRUE(reopen()) << database.errorString();
+    database.setHostName("host");
+    EXPECT_FALSE(database.isOpen());
+    EXPECT_EQ(database.hostName(), "host");
+
+    ASSERT_TRUE(reopen()) << database.errorString();
+    database.setPort(1234);
+    EXPECT_FALSE(database.isOpen());
+    EXPECT_EQ(database.port(), 1234U);
+
+    ASSERT_TRUE(reopen()) << database.errorString();
+    database.setDatabaseName("name");
+    EXPECT_FALSE(database.isOpen());
+    EXPECT_EQ(database.databaseName(), "name");
+
+    ASSERT_TRUE(reopen()) << database.errorString();
+    database.setUserName("user");
+    EXPECT_FALSE(database.isOpen());
+    EXPECT_EQ(database.userName(), "user");
+
+    ASSERT_TRUE(reopen()) << database.errorString();
+    database.setPassword("secret");
+    EXPECT_FALSE(database.isOpen());
+    EXPECT_EQ(database.password(), "secret");
+
+    ASSERT_TRUE(reopen()) << database.errorString();
+    database.setConnectionOptions(MySqlDatabase::ConnectionOptions{});
+    EXPECT_FALSE(database.isOpen());
+    EXPECT_EQ(database.connectionOptions().databaseName, "");
+}
+
+TEST_F(MySqlDatabaseTest, FeatureFlagsCanBeDisabledAndIntervalIsNotNegative)
+{
+    MySqlDatabase database(testOptions());
+    database.enableFeature(MySqlDatabase::PingTimeout | MySqlDatabase::AutoReconnect);
+    database.disableFeature(MySqlDatabase::PingTimeout);
+    EXPECT_EQ(database.featureFlags(), static_cast<MySqlDatabase::FeatureFlags>(MySqlDatabase::AutoReconnect));
+    EXPECT_FALSE(database.testFeature(MySqlDatabase::PingTimeout));
+
+    database.setPingInterval(-5ms);
+    EXPECT_EQ(database.pingInterval(), 0ms);
+}
+
+TEST_F(MySqlDatabaseTest, OpenFailuresAreReported)
+{
+    auto options = testOptions();
+    options.databaseName.clear();
+    MySqlDatabase unnamed(options);
+    EXPECT_FALSE(unnamed.open());
+    EXPECT_EQ(unnamed.lastError(), SqlDatabase::DatabaseError::OpenFailed);
+
+    options = testOptions();
+    options.password = "wrong";
+    MySqlDatabase refused(options);
+    int errors = 0;
+    refused.errorOccurred.connect([&](const std::string& message) { errors += message.empty() ? 0 : 1; });
+    EXPECT_FALSE(refused.open());
+    EXPECT_FALSE(refused.isOpen());
+    EXPECT_EQ(refused.lastError(), SqlDatabase::DatabaseError::OpenFailed);
+    EXPECT_EQ(errors, 1);
+}
+
+TEST_F(MySqlDatabaseTest, ClosedDatabaseRejectsPingExecAndPrepare)
+{
+    MySqlDatabase database(testOptions());
+    EXPECT_FALSE(database.ping());
+    EXPECT_EQ(database.lastError(), SqlDatabase::DatabaseError::InvalidOperation);
+
+    SqlQuery query(database);
+    EXPECT_FALSE(query.exec("SELECT 1"));
+    EXPECT_EQ(query.lastError(), SqlDatabase::DatabaseError::InvalidOperation);
+    EXPECT_FALSE(query.prepare("SELECT 1"));
+    EXPECT_EQ(query.lastError(), SqlDatabase::DatabaseError::InvalidOperation);
+}
+
+TEST_F(MySqlDatabaseTest, OpenOnAnOpenConnectionKeepsItOrReplacesADeadOne)
+{
+    MySqlDatabase database(testOptions());
+    ASSERT_TRUE(database.open()) << database.errorString();
+    const std::string first = serverConnectionId(database);
+
+    ASSERT_TRUE(database.open()) << database.errorString();
+    EXPECT_EQ(serverConnectionId(database), first);
+
+    ASSERT_TRUE(killConnection(first));
+    ASSERT_TRUE(database.open()) << database.errorString();
+    EXPECT_NE(serverConnectionId(database), first);
+}
+
+TEST_F(MySqlDatabaseTest, LostConnectionWithoutAutoReconnectStaysClosed)
+{
+    for (const bool prepared : {false, true}) {
+        MySqlDatabase database(testOptions());
+        ASSERT_TRUE(database.open()) << database.errorString();
+        SqlQuery query(database);
+        ASSERT_TRUE(query.prepare("SELECT 1")) << query.errorString();
+        ASSERT_TRUE(killConnection(serverConnectionId(database)));
+
+        EXPECT_FALSE(prepared ? query.exec() : query.exec("SELECT 1")) << prepared;
+        EXPECT_EQ(query.lastError(), SqlDatabase::DatabaseError::QueryFailed) << prepared;
+        EXPECT_FALSE(database.isOpen()) << prepared;
+    }
+}
+
+TEST_F(MySqlDatabaseTest, PingTimerDetectsALostConnection)
+{
+    MySqlDatabase database(testOptions());
+    database.setPingInterval(10ms);
+    database.enableFeature(MySqlDatabase::PingTimeout);
+    ASSERT_TRUE(database.open()) << database.errorString();
+    ASSERT_TRUE(killConnection(serverConnectionId(database)));
+
+    EXPECT_TRUE(loopUntil(*app, [&]() { return ! database.isOpen(); }));
+}
+
+TEST_F(MySqlDatabaseTest, PingTimerKeepsRunningAfterMovingToAWorker)
+{
+    const std::vector<std::thread::id> workerIds = app->threadPool()->workerThreadIds();
+    ASSERT_FALSE(workerIds.empty());
+
+    std::atomic<bool> lost{false};
+    OwnerThreadNode<MySqlDatabase> database(new MySqlDatabase(testOptions()));
+    database->setPingInterval(10ms);
+    database->enableFeature(MySqlDatabase::PingTimeout);
+    ASSERT_TRUE(database->open()) << database->errorString();
+    const std::string connectionId = serverConnectionId(*database);
+    database->connectionChanged.connect([&](bool connected) {
+        if (! connected) {
+            lost = true;
+        }
+    });
+
+    ASSERT_TRUE(database->moveToThread(workerIds.front()));
+    ASSERT_TRUE(killConnection(connectionId));
+
+    EXPECT_TRUE(loopUntil(*app, [&]() { return lost.load(); }));
+}
+
+TEST_F(MySqlPreparedTest, StoredProcedureResultsAreDrained)
+{
+    ASSERT_TRUE(database->execute("DROP PROCEDURE IF EXISTS snf_two_results")) << database->errorString();
+    ASSERT_TRUE(database->execute("CREATE PROCEDURE snf_two_results() BEGIN SELECT 1; SELECT 2; END"))
+        << database->errorString();
+
+    SqlQuery query(*database);
+    ASSERT_TRUE(query.prepare("CALL snf_two_results()")) << query.errorString();
+    for (int run = 0; run < 2; ++run) {
+        ASSERT_TRUE(query.exec()) << query.errorString();
+        ASSERT_TRUE(query.next()) << query.errorString();
+        EXPECT_EQ(query.value(0), "1");
+        query.finish();
+        EXPECT_TRUE(database->execute("SELECT 1")) << database->errorString();
+    }
+
+    EXPECT_TRUE(database->execute("DROP PROCEDURE snf_two_results")) << database->errorString();
 }

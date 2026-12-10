@@ -8,20 +8,16 @@
 #include <mysql/mysql.h>
 
 #include <cerrno>
+#include <cstdio>
 #include <cstdlib>
-#include <cstring>
-#include <limits>
+#include <optional>
+#include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace snf {
 
 namespace {
-
-bool validColumn(MYSQL_RES* result, MYSQL_ROW row, int column)
-{
-    return result != nullptr && row != nullptr && column >= 0
-        && column < static_cast<int>(mysql_num_fields(result));
-}
 
 std::string mysqlError(MYSQL* handle, const char* fallback)
 {
@@ -41,11 +37,9 @@ bool isConnectionError(unsigned int error)
         || error == CR_CONNECTION_ERROR;
 }
 
-Variant valueToVariant(enum enum_field_types type, const char* data)
+Variant valueToVariant(enum enum_field_types type, const std::string& text)
 {
-    if (data == nullptr) {
-        return {};
-    }
+    const char* data = text.c_str();
 
     switch (type) {
         case MYSQL_TYPE_TINY:
@@ -75,11 +69,45 @@ Variant valueToVariant(enum enum_field_types type, const char* data)
             return std::string(data);
         }
         case MYSQL_TYPE_BIT:
-            return std::string(data) == "1";
+            // BIT values arrive as raw bytes, not as digits.
+            return text.find_first_not_of('\0') != std::string::npos;
         default:
-            return std::string(data);
+            return text;
     }
 }
+
+// bool in MySQL 8, my_bool in MariaDB.
+using BindFlag = std::remove_pointer_t<decltype(MYSQL_BIND::is_null)>;
+
+// Shortest text that reads back as the same number, as the text protocol does.
+template <typename T>
+std::string realToString(T value, int minDigits, int maxDigits)
+{
+    char buffer[64] = {};
+    for (int digits = minDigits; digits <= maxDigits; ++digits) {
+        std::snprintf(buffer, sizeof(buffer), "%.*g", digits, static_cast<double>(value));
+        if (static_cast<T>(std::strtod(buffer, nullptr)) == value) {
+            break;
+        }
+    }
+    return buffer;
+}
+
+struct ParameterBuffer {
+    long long integer = 0;
+    double real = 0.0;
+    signed char boolean = 0;
+    unsigned long length = 0;
+};
+
+struct ColumnBuffer {
+    long long integer = 0;
+    float single = 0.0F;
+    double real = 0.0;
+    unsigned long length = 0;
+    BindFlag isNull = 0;
+    BindFlag truncated = 0;
+};
 
 }  // namespace
 
@@ -91,11 +119,11 @@ public:
     {
     }
 
-    ~MySqlQueryDriver() override { finish(); }
+    ~MySqlQueryDriver() override { discard(); }
 
     bool exec(const std::string& sql) override
     {
-        finish();
+        discard();
         clearError();
 
         MYSQL* database = static_cast<MYSQL*>(m_database.handle());
@@ -104,14 +132,8 @@ public:
             return false;
         }
 
-        if (mysql_query(database, sql.c_str()) != 0) {
-            const unsigned int error = mysql_errno(database);
-            const std::string message = mysqlError(database, "MySQL query failed");
-            setError(SqlDatabase::DatabaseError::QueryFailed, message);
-            if (isConnectionError(error)) {
-                m_database.handleConnectionLost(message);
-            }
-            return false;
+        if (mysql_real_query(database, sql.data(), static_cast<unsigned long>(sql.size())) != 0) {
+            return connectionFailure(database, "MySQL query failed");
         }
 
         if (mysql_field_count(database) == 0) {
@@ -120,16 +142,105 @@ public:
 
         m_result = mysql_store_result(database);
         if (m_result == nullptr) {
-            const unsigned int error = mysql_errno(database);
-            const std::string message = mysqlError(database, "Failed to store MySQL result");
-            setError(SqlDatabase::DatabaseError::QueryFailed, message);
-            if (isConnectionError(error)) {
-                m_database.handleConnectionLost(message);
-            }
-            return false;
+            return connectionFailure(database, "Failed to store MySQL result");
         }
 
         return true;
+    }
+
+    bool prepare(const std::string& sql) override
+    {
+        discard();
+        clearError();
+
+        MYSQL* database = static_cast<MYSQL*>(m_database.handle());
+        if (database == nullptr) {
+            setError(SqlDatabase::DatabaseError::InvalidOperation, "MySQL database is not open");
+            return false;
+        }
+
+        m_statement = mysql_stmt_init(database);
+        if (m_statement == nullptr) {
+            return connectionFailure(database, "Failed to initialize MySQL statement");
+        }
+        m_connectionId = m_database.m_connectionId;
+
+        if (mysql_stmt_prepare(m_statement, sql.data(), static_cast<unsigned long>(sql.size())) != 0) {
+            statementFailure("Failed to prepare MySQL statement");
+            discard();
+            return false;
+        }
+
+        m_parameters.assign(mysql_stmt_param_count(m_statement), std::nullopt);
+        return true;
+    }
+
+    bool bindValue(int index, const Variant& value) override
+    {
+        clearError();
+
+        if (m_statement == nullptr) {
+            setError(SqlDatabase::DatabaseError::InvalidOperation, "No prepared statement");
+            return false;
+        }
+
+        if (index < 0 || static_cast<std::size_t>(index) >= m_parameters.size()) {
+            setError(SqlDatabase::DatabaseError::InvalidOperation,
+                     "Parameter index " + std::to_string(index) + " is out of range");
+            return false;
+        }
+
+        m_parameters[static_cast<std::size_t>(index)] = value;
+        return true;
+    }
+
+    bool execPrepared() override
+    {
+        clearError();
+
+        if (m_statement == nullptr) {
+            setError(SqlDatabase::DatabaseError::InvalidOperation, "No prepared statement");
+            return false;
+        }
+
+        finish();
+
+        if (! statementConnected()) {
+            setError(SqlDatabase::DatabaseError::InvalidOperation,
+                     "MySQL connection was closed after the statement was prepared");
+            return false;
+        }
+
+        std::vector<MYSQL_BIND> binds(m_parameters.size());
+        std::vector<ParameterBuffer> buffers(m_parameters.size());
+        for (std::size_t i = 0; i < m_parameters.size(); ++i) {
+            if (! m_parameters[i]) {
+                setError(SqlDatabase::DatabaseError::InvalidOperation,
+                         "No value bound to parameter " + std::to_string(i));
+                return false;
+            }
+            bindParameter(*m_parameters[i], binds[i], buffers[i]);
+        }
+
+        if (! binds.empty() && mysql_stmt_bind_param(m_statement, binds.data()) != 0) {
+            return statementFailure("Failed to bind MySQL parameters");
+        }
+
+        if (mysql_stmt_execute(m_statement) != 0) {
+            return statementFailure("MySQL statement failed");
+        }
+        m_executed = true;
+
+        if (mysql_stmt_field_count(m_statement) == 0) {
+            return true;
+        }
+
+        m_result = mysql_stmt_result_metadata(m_statement);
+        if (m_result == nullptr) {
+            return statementFailure("Failed to read MySQL result metadata");
+        }
+
+        return bindColumns();
     }
 
     bool next() override
@@ -140,24 +251,7 @@ public:
             return false;
         }
 
-        m_row = mysql_fetch_row(m_result);
-        if (m_row != nullptr) {
-            m_lengths = mysql_fetch_lengths(m_result);
-            return true;
-        }
-
-        MYSQL* database = static_cast<MYSQL*>(m_database.handle());
-        if (database != nullptr && mysql_errno(database) != 0) {
-            const unsigned int error = mysql_errno(database);
-            const std::string message = mysqlError(database, "Failed to fetch MySQL row");
-            setError(SqlDatabase::DatabaseError::QueryFailed, message);
-            if (isConnectionError(error)) {
-                m_database.handleConnectionLost(message);
-            }
-        }
-
-        finish();
-        return false;
+        return m_executed ? nextPrepared() : nextText();
     }
 
     void finish() override
@@ -166,8 +260,16 @@ public:
             mysql_free_result(m_result);
             m_result = nullptr;
         }
-        m_row = nullptr;
-        m_lengths = nullptr;
+
+        if (m_executed && statementConnected()) {
+            mysql_stmt_free_result(m_statement);
+            // Stored procedures return extra result sets that must be drained.
+            while (mysql_stmt_next_result(m_statement) == 0) {
+                mysql_stmt_free_result(m_statement);
+            }
+        }
+        m_executed = false;
+        m_row.clear();
     }
 
     int columnCount() const override
@@ -177,11 +279,11 @@ public:
 
     std::string columnName(int column) const override
     {
-        if (m_result == nullptr || column < 0 || column >= columnCount()) {
+        if (column < 0 || column >= columnCount()) {
             return {};
         }
 
-        MYSQL_FIELD* fields = mysql_fetch_fields(m_result);
+        const MYSQL_FIELD* fields = mysql_fetch_fields(m_result);
         return fields != nullptr && fields[column].name != nullptr
             ? std::string(fields[column].name)
             : std::string();
@@ -189,31 +291,27 @@ public:
 
     std::string value(int column) const override
     {
-        if (! validColumn(m_result, m_row, column) || isNull(column)) {
-            return {};
-        }
-
-        const unsigned long length = m_lengths != nullptr ? m_lengths[column] : std::strlen(m_row[column]);
-        return std::string(m_row[column], length);
+        return isNull(column) ? std::string() : *m_row[static_cast<std::size_t>(column)];
     }
 
     Variant typedValue(int column) const override
     {
-        if (! validColumn(m_result, m_row, column) || isNull(column)) {
+        if (isNull(column)) {
             return {};
         }
 
-        MYSQL_FIELD* fields = mysql_fetch_fields(m_result);
+        const MYSQL_FIELD* fields = mysql_fetch_fields(m_result);
         if (fields == nullptr) {
             return value(column);
         }
 
-        return valueToVariant(fields[column].type, value(column).c_str());
+        return valueToVariant(fields[column].type, value(column));
     }
 
     bool isNull(int column) const override
     {
-        return ! validColumn(m_result, m_row, column) || m_row[column] == nullptr;
+        return column < 0 || static_cast<std::size_t>(column) >= m_row.size()
+            || ! m_row[static_cast<std::size_t>(column)];
     }
 
     SqlDatabase::DatabaseError lastError() const noexcept override
@@ -227,6 +325,203 @@ public:
     }
 
 private:
+    static void bindParameter(const Variant& value, MYSQL_BIND& bind, ParameterBuffer& buffer)
+    {
+        switch (value.type()) {
+            case Variant::Type::Bool:
+                buffer.boolean = value.toBool() ? 1 : 0;
+                bind.buffer_type = MYSQL_TYPE_TINY;
+                bind.buffer = &buffer.boolean;
+                break;
+            case Variant::Type::Int64:
+                buffer.integer = value.toInt64();
+                bind.buffer_type = MYSQL_TYPE_LONGLONG;
+                bind.buffer = &buffer.integer;
+                break;
+            case Variant::Type::Double:
+                buffer.real = value.toDouble();
+                bind.buffer_type = MYSQL_TYPE_DOUBLE;
+                bind.buffer = &buffer.real;
+                break;
+            case Variant::Type::String: {
+                const std::string& text = *value.get<std::string>();
+                buffer.length = static_cast<unsigned long>(text.size());
+                bind.buffer_type = MYSQL_TYPE_STRING;
+                // The client library only reads from parameter buffers.
+                bind.buffer = const_cast<char*>(text.data());
+                bind.buffer_length = buffer.length;
+                bind.length = &buffer.length;
+                break;
+            }
+            default:
+                bind.buffer_type = MYSQL_TYPE_NULL;
+                break;
+        }
+    }
+
+    bool bindColumns()
+    {
+        const unsigned int count = mysql_num_fields(m_result);
+        const MYSQL_FIELD* fields = mysql_fetch_fields(m_result);
+        m_columns.assign(count, MYSQL_BIND{});
+        m_columnBuffers.assign(count, ColumnBuffer{});
+
+        for (unsigned int i = 0; i < count; ++i) {
+            MYSQL_BIND& bind = m_columns[i];
+            ColumnBuffer& buffer = m_columnBuffers[i];
+            bind.is_null = &buffer.isNull;
+            bind.length = &buffer.length;
+            bind.error = &buffer.truncated;
+
+            switch (fields[i].type) {
+                case MYSQL_TYPE_TINY:
+                case MYSQL_TYPE_SHORT:
+                case MYSQL_TYPE_LONG:
+                case MYSQL_TYPE_INT24:
+                case MYSQL_TYPE_LONGLONG:
+                case MYSQL_TYPE_YEAR:
+                    bind.buffer_type = MYSQL_TYPE_LONGLONG;
+                    bind.buffer = &buffer.integer;
+                    bind.is_unsigned = (fields[i].flags & UNSIGNED_FLAG) != 0;
+                    break;
+                case MYSQL_TYPE_FLOAT:
+                    bind.buffer_type = MYSQL_TYPE_FLOAT;
+                    bind.buffer = &buffer.single;
+                    break;
+                case MYSQL_TYPE_DOUBLE:
+                    bind.buffer_type = MYSQL_TYPE_DOUBLE;
+                    bind.buffer = &buffer.real;
+                    break;
+                default:
+                    // Variable length: fetched column by column once the size is known.
+                    bind.buffer_type = MYSQL_TYPE_STRING;
+                    break;
+            }
+        }
+
+        if (mysql_stmt_bind_result(m_statement, m_columns.data()) != 0) {
+            return statementFailure("Failed to bind MySQL result");
+        }
+
+        if (mysql_stmt_store_result(m_statement) != 0) {
+            return statementFailure("Failed to store MySQL result");
+        }
+
+        return true;
+    }
+
+    bool nextText()
+    {
+        const MYSQL_ROW row = mysql_fetch_row(m_result);
+        if (row == nullptr) {
+            finish();
+            return false;
+        }
+
+        const unsigned long* lengths = mysql_fetch_lengths(m_result);
+        const unsigned int count = mysql_num_fields(m_result);
+        m_row.assign(count, std::nullopt);
+        for (unsigned int i = 0; i < count; ++i) {
+            if (row[i] != nullptr) {
+                m_row[i] = std::string(row[i], lengths[i]);
+            }
+        }
+        return true;
+    }
+
+    bool nextPrepared()
+    {
+        if (! statementConnected()) {
+            setError(SqlDatabase::DatabaseError::InvalidOperation, "MySQL connection was closed");
+            finish();
+            return false;
+        }
+
+        const int result = mysql_stmt_fetch(m_statement);
+        if (result == MYSQL_NO_DATA) {
+            finish();
+            return false;
+        }
+
+        if (result != 0 && result != MYSQL_DATA_TRUNCATED) {
+            statementFailure("Failed to fetch MySQL row");
+            finish();
+            return false;
+        }
+
+        m_row.assign(m_columns.size(), std::nullopt);
+        for (std::size_t i = 0; i < m_columns.size(); ++i) {
+            const MYSQL_BIND& bind = m_columns[i];
+            const ColumnBuffer& buffer = m_columnBuffers[i];
+            if (buffer.isNull) {
+                continue;
+            }
+
+            if (bind.buffer_type == MYSQL_TYPE_LONGLONG) {
+                m_row[i] = bind.is_unsigned ? std::to_string(static_cast<unsigned long long>(buffer.integer))
+                                            : std::to_string(buffer.integer);
+            } else if (bind.buffer_type == MYSQL_TYPE_FLOAT) {
+                m_row[i] = realToString(buffer.single, 6, 9);
+            } else if (bind.buffer_type == MYSQL_TYPE_DOUBLE) {
+                m_row[i] = realToString(buffer.real, 15, 17);
+            } else {
+                std::string text(buffer.length, '\0');
+                if (! text.empty()) {
+                    unsigned long length = 0;
+                    MYSQL_BIND column{};
+                    column.buffer_type = MYSQL_TYPE_STRING;
+                    column.buffer = text.data();
+                    column.buffer_length = static_cast<unsigned long>(text.size());
+                    column.length = &length;
+                    if (mysql_stmt_fetch_column(m_statement, &column, static_cast<unsigned int>(i), 0) != 0) {
+                        statementFailure("Failed to fetch MySQL column");
+                        finish();
+                        return false;
+                    }
+                }
+                m_row[i] = std::move(text);
+            }
+        }
+        return true;
+    }
+
+    // A statement is detached from the server once its connection is closed.
+    bool statementConnected() const
+    {
+        return m_statement != nullptr && m_database.isOpen() && m_connectionId == m_database.m_connectionId;
+    }
+
+    bool connectionFailure(MYSQL* database, const char* fallback)
+    {
+        return failure(mysql_errno(database), mysqlError(database, fallback));
+    }
+
+    bool statementFailure(const char* fallback)
+    {
+        const char* message = mysql_stmt_error(m_statement);
+        return failure(mysql_stmt_errno(m_statement),
+                       message != nullptr && message[0] != '\0' ? message : fallback);
+    }
+
+    bool failure(unsigned int error, const std::string& message)
+    {
+        setError(SqlDatabase::DatabaseError::QueryFailed, message);
+        if (isConnectionError(error)) {
+            m_database.handleConnectionLost(message);
+        }
+        return false;
+    }
+
+    void discard()
+    {
+        finish();
+        if (m_statement != nullptr) {
+            mysql_stmt_close(m_statement);
+            m_statement = nullptr;
+        }
+        m_parameters.clear();
+    }
+
     void clearError()
     {
         m_lastError = SqlDatabase::DatabaseError::NoError;
@@ -241,9 +536,14 @@ private:
 
 private:
     MySqlDatabase& m_database;
-    MYSQL_RES* m_result = nullptr;
-    MYSQL_ROW m_row = nullptr;
-    unsigned long* m_lengths = nullptr;
+    MYSQL_RES* m_result = nullptr;  ///< Stored result, or result metadata of a prepared statement.
+    MYSQL_STMT* m_statement = nullptr;
+    bool m_executed = false;  ///< The current result belongs to m_statement.
+    std::uint64_t m_connectionId = 0;
+    std::vector<std::optional<Variant>> m_parameters;
+    std::vector<MYSQL_BIND> m_columns;
+    std::vector<ColumnBuffer> m_columnBuffers;
+    std::vector<std::optional<std::string>> m_row;
     SqlDatabase::DatabaseError m_lastError = SqlDatabase::DatabaseError::NoError;
     std::string m_errorString;
 };
@@ -427,6 +727,16 @@ bool MySqlDatabase::open()
     const bool reconnect = false;
     mysql_options(database, MYSQL_OPT_RECONNECT, &reconnect);
 
+    const auto setTimeout = [database](mysql_option option, std::chrono::seconds timeout) {
+        if (timeout > std::chrono::seconds::zero()) {
+            const auto seconds = static_cast<unsigned int>(timeout.count());
+            mysql_options(database, option, &seconds);
+        }
+    };
+    setTimeout(MYSQL_OPT_CONNECT_TIMEOUT, m_options.connectTimeout);
+    setTimeout(MYSQL_OPT_READ_TIMEOUT, m_options.readTimeout);
+    setTimeout(MYSQL_OPT_WRITE_TIMEOUT, m_options.writeTimeout);
+
     if (mysql_real_connect(database,
                            m_options.hostName.c_str(),
                            m_options.userName.c_str(),
@@ -447,6 +757,7 @@ bool MySqlDatabase::open()
     mysql_set_character_set(database, "utf8mb4");
 
     m_handle = database;
+    ++m_connectionId;
     clearError();
     connectionChanged.emit(true);
     configurePingTimer();
