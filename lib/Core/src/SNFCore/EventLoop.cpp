@@ -144,12 +144,7 @@ void EventLoop::run()
             }
         }
 
-        for (TimerEntry& timerEntry : takeDueTimers(std::chrono::steady_clock::now())) {
-            if (timerEntry.timer) {
-                timerEntry.timer->dispatchTimeout(timerEntry.generation);
-                m_timeLapse->touch();
-            }
-        }
+        dispatchDueTimers();
 
         for (ReadyIOEntry& readyIO : takeReadyIO()) {
             if (readyIO.callback) {
@@ -245,12 +240,7 @@ void EventLoop::runPendingWork()
     }
 
     // Fire any timers whose deadline has passed.
-    for (TimerEntry& timerEntry : takeDueTimers(std::chrono::steady_clock::now())) {
-        if (timerEntry.timer) {
-            timerEntry.timer->dispatchTimeout(timerEntry.generation);
-            m_timeLapse->touch();
-        }
-    }
+    dispatchDueTimers();
 
     // Deliver I/O callbacks posted by the dedicated I/O thread.
     for (ReadyIOEntry& readyIO : takeReadyIO()) {
@@ -466,6 +456,25 @@ std::vector<EventLoop::TimerEntry> EventLoop::takeDueTimers(std::chrono::steady_
         ++it;
     }
     return dueTimers;
+}
+
+void EventLoop::dispatchDueTimers()
+{
+    const std::vector<TimerEntry> dueTimers = takeDueTimers(std::chrono::steady_clock::now());
+    // A timeout may destroy or move another timer of the same pass: track them all before the first one runs.
+    std::vector<NodePtr<Timer>> timers;
+    timers.reserve(dueTimers.size());
+    for (const TimerEntry& entry : dueTimers) {
+        timers.emplace_back(entry.timer);
+    }
+
+    for (std::size_t i = 0; i < timers.size(); ++i) {
+        // A timer that moved away is already re-armed by its new owner.
+        if (timers[i] && timers[i].ownerExecutor() == this) {
+            timers[i]->dispatchTimeout(dueTimers[i].generation);
+            m_timeLapse->touch();
+        }
+    }
 }
 
 std::vector<EventLoop::ReadyIOEntry> EventLoop::takeReadyIO()

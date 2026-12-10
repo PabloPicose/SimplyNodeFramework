@@ -502,3 +502,51 @@ TEST_F(TimerFixture, childTimerMigratesWithParentNode)
 
     ASSERT_TRUE(runOnLoop(newLoop, [parent]() { delete parent; }));
 }
+
+TEST_F(TimerFixture, aTimeoutCanDestroyAnotherTimerDueInTheSamePass)
+{
+    Timer first;
+    auto second = std::make_unique<Timer>();
+    int fired = 0;
+    first.setSingleShot(true);
+    first.timeout.connect([&]() { second.reset(); });
+    second->timeout.connect([&]() { ++fired; });
+    first.start(1);
+    second->start(1);
+
+    std::this_thread::sleep_for(10ms);
+    app->loopOnce();
+
+    EXPECT_EQ(second, nullptr);
+    EXPECT_EQ(fired, 0);
+}
+
+TEST_F(TimerFixture, aTimerMovedByAnotherTimeoutOfTheSamePassFiresOnlyOnItsNewThread)
+{
+    ThreadPool pool(1);
+    const std::thread::id worker = pool.workerThreadIds().front();
+    std::atomic_int fired{0};
+    std::atomic<std::thread::id> firedOn{};
+
+    Timer first;
+    first.setSingleShot(true);
+    auto* second = new Timer();
+    second->setSingleShot(true);
+    first.timeout.connect([&]() { EXPECT_TRUE(second->moveToThread(worker)); });
+    second->timeout.connect([&]() {
+        firedOn = std::this_thread::get_id();
+        ++fired;
+    });
+    first.start(1);
+    second->start(1);
+
+    std::this_thread::sleep_for(10ms);
+    app->loopOnce();
+    for (int i = 0; i < 1000 && fired == 0; ++i) {
+        std::this_thread::sleep_for(1ms);
+    }
+    pool.waitForDone();
+
+    EXPECT_EQ(fired, 1);
+    EXPECT_EQ(firedOn.load(), worker);
+}

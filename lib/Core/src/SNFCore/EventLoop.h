@@ -227,6 +227,7 @@ private:
 
     bool nextTimerDeadlineLocked(std::chrono::steady_clock::time_point& deadline) const;
     std::vector<TimerEntry> takeDueTimers(std::chrono::steady_clock::time_point now);
+    void dispatchDueTimers();
 
     struct IOWatchEntry {
         std::uint32_t events = 0;
