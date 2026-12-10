@@ -143,7 +143,7 @@ To be fair, thanks to AI we have also added quite a lot of functionality, backed
 | **`SNFCore`**       | Event loop, node ownership tree, timers, signals, thread and task pools, pooled nodes | pthread           |
 | **`SNFNetwork`**    | TCP/UDP/Unix sockets (non-blocking, epoll-based). Linux only.                    | SNFCore                |
 | **`SNFWidgets`**    | Dear ImGui + GLFW integration, main loop abstraction for desktop and WebAssembly | SNFCore, ImGui, GLFW   |
-| **`SNFDatabase`**   | SQLite and MySQL wrappers, prepared statements, `SqlTableModel`                  | SNFCore, SQLite        |
+| **`SNFDatabase`**   | SQLite and MySQL wrappers, prepared statements, connection pool, `SqlTableModel` | SNFCore, SQLite        |
 | **`SNFSnmp`**       | SNMP client and agent implementation (Linux only)                                | SNFCore, net-snmp      |
 | **`SNFHttpServer`** | HTTP server and request/response parser (Linux only)                             | SNFCore                |
 | **`SNFWebSocket`**  | WebSocket client and server implementation (Linux and WebAssembly)               | SNFCore                |

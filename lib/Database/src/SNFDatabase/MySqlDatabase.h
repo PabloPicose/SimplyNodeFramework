@@ -236,6 +236,7 @@ public:
      * @return True if the connection is open, false otherwise.
      */
     bool isOpen() const noexcept override;
+    bool rollbackIfInTransaction() override;
 
     /**
      * @brief Sends a ping to the database server.

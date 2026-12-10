@@ -6,6 +6,7 @@ if(SNF_ENABLE_SQLITE)
         "${CMAKE_CURRENT_SOURCE_DIR}/SqliteDatabaseTests.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/SqlTableModelTests.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/SqliteCoreIntegrationTests.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/SqlConnectionPoolTests.cpp"
     )
 endif()
 

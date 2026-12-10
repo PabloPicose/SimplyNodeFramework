@@ -403,6 +403,15 @@ bool SqliteDatabase::isOpen() const noexcept
     return m_handle != nullptr;
 }
 
+bool SqliteDatabase::rollbackIfInTransaction()
+{
+    if (m_handle == nullptr || sqlite3_get_autocommit(m_handle) != 0) {
+        return true;
+    }
+
+    return execute("ROLLBACK");
+}
+
 std::unique_ptr<SqlQueryDriver> SqliteDatabase::createQueryDriver()
 {
     return std::make_unique<SqliteQueryDriver>(*this);

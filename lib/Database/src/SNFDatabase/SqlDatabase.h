@@ -69,6 +69,13 @@ public:
     bool execute(const std::string& sql);
 
     /**
+     * @brief Rolls back the transaction left open on this connection, if any.
+     *
+     * @return False if there was one and it could not be rolled back.
+     */
+    virtual bool rollbackIfInTransaction();
+
+    /**
      * @brief Retrieves the last database error.
      *
      * @return The last error that occurred as a `DatabaseError` enum value.

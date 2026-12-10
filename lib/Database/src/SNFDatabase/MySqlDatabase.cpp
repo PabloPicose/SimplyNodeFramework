@@ -781,6 +781,17 @@ bool MySqlDatabase::isOpen() const noexcept
     return m_handle != nullptr;
 }
 
+bool MySqlDatabase::rollbackIfInTransaction()
+{
+    const MYSQL* database = static_cast<MYSQL*>(handle());
+    // The status comes with each server reply, so this costs no round trip when there is nothing to do.
+    if (database == nullptr || (database->server_status & SERVER_STATUS_IN_TRANS) == 0) {
+        return true;
+    }
+
+    return execute("ROLLBACK");
+}
+
 bool MySqlDatabase::ping()
 {
     MYSQL* database = static_cast<MYSQL*>(handle());

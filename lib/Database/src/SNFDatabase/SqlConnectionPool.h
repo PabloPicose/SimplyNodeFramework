@@ -1,0 +1,206 @@
+#pragma once
+
+/**
+ * @file SqlConnectionPool.h
+ * @brief Asynchronous pool of SQL connections.
+ * @ingroup SNFDatabase
+ */
+
+#include <SNFCore/Connection.h>
+#include <SNFCore/NodePtr.h>
+#include <SNFCore/ThreadPool.h>
+
+#include <condition_variable>
+#include <cstddef>
+#include <deque>
+#include <exception>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+#include "SNFDatabase/SqlDatabase.h"
+
+namespace snf {
+
+class EventLoop;
+
+/**
+ * @struct SqlPoolResult
+ * @ingroup SNFDatabase
+ * @brief Outcome of a job run by SqlConnectionPool.
+ *
+ * `error` is set when the connection could not be opened or the job threw; in
+ * that case `value` is empty. Errors of the queries made by the job are the
+ * job's to report, through its return value or by throwing.
+ */
+template <typename T>
+struct SqlPoolResult {
+    std::optional<T> value;
+    std::string error;
+
+    bool ok() const noexcept { return error.empty(); }
+};
+
+template <>
+struct SqlPoolResult<void> {
+    std::string error;
+
+    bool ok() const noexcept { return error.empty(); }
+};
+
+/**
+ * @class SqlConnectionPool
+ * @ingroup SNFDatabase
+ * @brief Runs database jobs on a fixed set of threads, each with its own connection.
+ *
+ * `submit()` never blocks. The job runs on a thread of the pool and its result
+ * is delivered to the receiver node inside its owner (EventLoop or TaskPool
+ * strand), like a queued signal. Connections never leave their thread.
+ *
+ * @code
+ * snf::SqlConnectionPool pool(
+ *     [options]() { return std::make_unique<snf::MySqlDatabase>(options); });
+ *
+ * // Inside a method of a node:
+ * pool.submit(
+ *     this,
+ *     [id](snf::SqlDatabase& database) {
+ *         snf::SqlQuery query(database);
+ *         if (! query.prepare("SELECT name FROM users WHERE id = ?") || ! query.bindValue(0, id)
+ *             || ! query.exec() || ! query.next()) {
+ *             throw std::runtime_error(query.errorString());
+ *         }
+ *         return query.value(0);
+ *     },
+ *     [this](snf::SqlPoolResult<std::string> result) { show(result); });
+ * @endcode
+ *
+ * Rules for a job:
+ * - It must not keep the database, or a query of it, after returning.
+ * - A transaction starts and ends inside one job. One left open is rolled back.
+ * - Other session state (variables, temporary tables) stays on that connection.
+ * - Jobs of a pool with more than one connection run concurrently and in no
+ *   guaranteed order.
+ *
+ * SQLite allows one writer at a time: use one connection, or have the factory
+ * open the database and set `PRAGMA busy_timeout`.
+ *
+ * The pool must be destroyed before the Application, and not from one of its
+ * own jobs.
+ */
+class SqlConnectionPool
+{
+public:
+    /**
+     * @brief Creates a connection, with no parent node. Called on a pool thread.
+     *
+     * The pool opens it before running a job, and calls `open()` again before
+     * each later one, which reconnects a lost MySQL connection.
+     */
+    using Factory = std::function<std::unique_ptr<SqlDatabase>()>;
+
+    struct Options {
+        std::size_t maxConnections = 4;  ///< Threads and connections; at least 1.
+        std::size_t maxQueued = 1000;    ///< Jobs waiting for a connection; 0 means no limit.
+    };
+
+    explicit SqlConnectionPool(Factory factory);
+    SqlConnectionPool(Factory factory, Options options);
+    ~SqlConnectionPool();
+
+    SqlConnectionPool(const SqlConnectionPool&) = delete;
+    SqlConnectionPool& operator=(const SqlConnectionPool&) = delete;
+
+    /**
+     * @brief Queues @p work and delivers its result to @p done. Thread-safe.
+     *
+     * @param receiver Node that gets the result. It must be alive during this
+     *                 call; if it is destroyed later the result is dropped.
+     * @param work     `T(SqlDatabase&)`, run on a pool thread.
+     * @param done     `void(SqlPoolResult<T>)`, run inside the receiver's owner.
+     * @return `false`, and nothing runs, if the receiver is null, the queue is
+     *         full or the pool is shut down.
+     */
+    template <typename Receiver, typename Work, typename Done>
+    bool submit(Receiver* receiver, Work work, Done done)
+    {
+        using T = std::decay_t<std::invoke_result_t<Work&, SqlDatabase&>>;
+        using Result = SqlPoolResult<T>;
+
+        if (receiver == nullptr) {
+            return false;
+        }
+
+        auto finished = std::make_shared<Signal<std::shared_ptr<Result>>>();
+        finished->connect(
+            NodePtr<Receiver>(receiver),
+            [done = std::move(done)](Receiver&, std::shared_ptr<Result> result) mutable { done(std::move(*result)); },
+            ConnectionType::Queued);
+
+        return enqueue([work = std::move(work), finished](SqlDatabase* database, const std::string& openError) mutable {
+            auto result = std::make_shared<Result>();
+            if (database == nullptr) {
+                result->error = openError;
+            } else {
+                try {
+                    if constexpr (std::is_void_v<T>) {
+                        work(*database);
+                    } else {
+                        result->value.emplace(work(*database));
+                    }
+                } catch (const std::exception& exception) {
+                    result->error = exception.what();
+                    if (result->error.empty()) {
+                        result->error = "Database job failed";
+                    }
+                } catch (...) {
+                    result->error = "Database job failed";
+                }
+            }
+            return Delivery([finished, result]() { finished->emit(result); });
+        });
+    }
+
+    /** @brief Jobs accepted and not finished yet. Thread-safe. */
+    std::size_t pendingCount() const;
+
+    /**
+     * @brief Rejects new jobs, runs the accepted ones and closes the connections.
+     *
+     * Blocks until done. The destructor calls it.
+     */
+    void shutdown();
+
+private:
+    using Delivery = std::function<void()>;
+    using Job = std::function<Delivery(SqlDatabase*, const std::string&)>;
+
+    struct Worker {
+        EventLoop* loop = nullptr;
+        std::unique_ptr<SqlDatabase> database;  ///< Only touched on the worker thread.
+        bool busy = false;
+    };
+
+    bool enqueue(Job job);
+    void runNext(std::size_t index);
+    std::string openConnection(Worker& worker);
+
+    const Factory m_factory;
+    const Options m_options;
+    ThreadPool m_threads;
+    std::vector<Worker> m_workers;
+
+    mutable std::mutex m_mutex;
+    std::condition_variable m_idle;
+    std::deque<Job> m_queue;
+    std::size_t m_running = 0;
+    bool m_stopping = false;
+    std::mutex m_shutdownMutex;
+};
+
+}  // namespace snf

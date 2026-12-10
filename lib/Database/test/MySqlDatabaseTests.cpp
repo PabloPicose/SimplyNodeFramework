@@ -7,6 +7,7 @@
 #include "SNFDatabase/MySqlDatabase.h"
 #include "SNFDatabase/MySqlDatabaseManager.h"
 #include "SNFDatabase/SqlTableModel.h"
+#include "SNFDatabase/SqlConnectionPool.h"
 #include "SNFDatabase/SqlQuery.h"
 #include "PooledDatabaseWorker.h"
 #include "SNFCore/Runnable.h"
@@ -23,6 +24,7 @@
 #include <future>
 #include <limits>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -1362,4 +1364,118 @@ TEST_F(MySqlDatabaseTest, DeleteLaterOfThePooledParentClosesTheServerConnection)
             && query.bindValue(0, Variant(connectionId).toInt64()) && query.exec() && query.next()
             && query.value(0) == "0";
     }));
+}
+
+namespace {
+
+SqlConnectionPool::Factory mysqlFactory()
+{
+    return []() { return std::make_unique<MySqlDatabase>(testOptions()); };
+}
+
+// Submits a job and runs the main loop until its result arrives.
+template <typename Work>
+auto runInPool(Application& app, SqlConnectionPool& pool, Node* receiver, Work work)
+{
+    using T = std::decay_t<std::invoke_result_t<Work&, SqlDatabase&>>;
+    auto received = std::make_shared<std::optional<SqlPoolResult<T>>>();
+    pool.submit(receiver, std::move(work), [received](SqlPoolResult<T> result) { *received = std::move(result); });
+    loopUntil(app, [&]() { return received->has_value(); });
+    SqlPoolResult<T> missing;
+    missing.error = "no result";
+    return received->value_or(std::move(missing));
+}
+
+std::string connectionIdOf(SqlDatabase& database)
+{
+    return serverConnectionId(static_cast<MySqlDatabase&>(database));
+}
+
+}  // namespace
+
+TEST_F(MySqlDatabaseTest, PoolRunsConcurrentJobsOnItsOwnConnections)
+{
+    WorkerNode receiver;
+    SqlConnectionPool pool(mysqlFactory(), {3, 0});
+    std::set<std::string> connections;
+    int received = 0;
+
+    constexpr int kJobs = 30;
+    for (int i = 0; i < kJobs; ++i) {
+        ASSERT_TRUE(pool.submit(
+            &receiver,
+            [i](SqlDatabase& database) {
+                SqlQuery query(database);
+                if (! query.prepare("SELECT ?, CONNECTION_ID()") || ! query.bindValue(0, i) || ! query.exec()
+                    || ! query.next() || query.value(0) != std::to_string(i)) {
+                    throw std::runtime_error("query failed: " + query.errorString());
+                }
+                return query.value(1);
+            },
+            [&](SqlPoolResult<std::string> result) {
+                EXPECT_TRUE(result.ok()) << result.error;
+                connections.insert(result.value.value_or(""));
+                ++received;
+            }));
+    }
+
+    ASSERT_TRUE(loopUntil(*app, [&]() { return received == kJobs; }));
+    EXPECT_GE(connections.size(), 1U);
+    EXPECT_LE(connections.size(), 3U);
+}
+
+TEST_F(MySqlDatabaseTest, PoolRollsBackAnUnfinishedTransaction)
+{
+    MySqlDatabase setup(testOptions());
+    ASSERT_TRUE(setup.open()) << setup.errorString();
+    ASSERT_TRUE(setup.execute("DROP TABLE IF EXISTS pool_items"));
+    ASSERT_TRUE(setup.execute("CREATE TABLE pool_items (value INT) ENGINE=InnoDB")) << setup.errorString();
+
+    WorkerNode receiver;
+    SqlConnectionPool pool(mysqlFactory(), {1, 0});
+    const auto abandoned = runInPool(*app, pool, &receiver, [](SqlDatabase& database) {
+        database.execute("START TRANSACTION");
+        database.execute("INSERT INTO pool_items VALUES (1)");
+        throw std::runtime_error("abandoned");
+    });
+    EXPECT_EQ(abandoned.error, "abandoned");
+
+    const auto count = runInPool(*app, pool, &receiver, [](SqlDatabase& database) {
+        SqlQuery query(database);
+        return query.exec("SELECT COUNT(*) FROM pool_items") && query.next() ? query.value(0) : query.errorString();
+    });
+    EXPECT_EQ(count.value, "0");
+    EXPECT_TRUE(setup.execute("DROP TABLE pool_items")) << setup.errorString();
+}
+
+TEST_F(MySqlDatabaseTest, PoolReconnectsALostConnectionBeforeTheNextJob)
+{
+    WorkerNode receiver;
+    SqlConnectionPool pool(mysqlFactory(), {1, 0});
+
+    const auto first = runInPool(*app, pool, &receiver, connectionIdOf);
+    ASSERT_TRUE(first.ok()) << first.error;
+    ASSERT_TRUE(killConnection(*first.value));
+
+    const auto second = runInPool(*app, pool, &receiver, connectionIdOf);
+    ASSERT_TRUE(second.ok()) << second.error;
+    EXPECT_FALSE(second.value->empty());
+    EXPECT_NE(second.value, first.value);
+}
+
+TEST_F(MySqlDatabaseTest, PoolReportsAConnectionThatCannotBeOpened)
+{
+    auto options = testOptions();
+    options.password = "wrong";
+    WorkerNode receiver;
+    SqlConnectionPool pool([options]() { return std::make_unique<MySqlDatabase>(options); });
+
+    bool ran = false;
+    const auto result = runInPool(*app, pool, &receiver, [&ran](SqlDatabase&) {
+        ran = true;
+        return 0;
+    });
+    EXPECT_FALSE(result.ok());
+    EXPECT_NE(result.error, "no result");
+    EXPECT_FALSE(ran);
 }

@@ -34,6 +34,7 @@ public:
     bool open() override;
     void close() override;
     bool isOpen() const noexcept override;
+    bool rollbackIfInTransaction() override;
 
 protected:
     std::unique_ptr<SqlQueryDriver> createQueryDriver() override;

@@ -25,6 +25,11 @@ bool SqlDatabase::execute(const std::string& sql)
     return true;
 }
 
+bool SqlDatabase::rollbackIfInTransaction()
+{
+    return true;
+}
+
 SqlDatabase::DatabaseError SqlDatabase::lastError() const noexcept
 {
     return m_lastError;

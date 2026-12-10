@@ -6,12 +6,14 @@ set(SNFDATABASE_DIR "${SRC_DIR}/SNFDatabase")
 add_library(SNFDatabase STATIC)
 
 set(SNFDATABASE_SOURCES
+    "${SNFDATABASE_DIR}/SqlConnectionPool.cpp"
     "${SNFDATABASE_DIR}/SqlDatabase.cpp"
     "${SNFDATABASE_DIR}/SqlQuery.cpp"
     "${SNFDATABASE_DIR}/SqlTableModel.cpp"
 )
 
 set(SNFDATABASE_HEADERS
+    "${SNFDATABASE_DIR}/SqlConnectionPool.h"
     "${SNFDATABASE_DIR}/SqlDatabase.h"
     "${SNFDATABASE_DIR}/SqlDatabaseProvider.h"
     "${SNFDATABASE_DIR}/SqlQuery.h"
