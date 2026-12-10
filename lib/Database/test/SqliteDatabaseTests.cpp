@@ -4,12 +4,20 @@
 #include "SNFCore/TempFile.h"
 #include "SNFDatabase/SqlQuery.h"
 #include "SNFDatabase/SqliteDatabase.h"
+#include "SNFDatabase/SqlTableModel.h"
+
+#include "PooledDatabaseWorker.h"
+#include "SNFCore/EventLoop.h"
+#include "SNFCore/TaskPool.h"
+#include "SNFCore/ThreadPool.h"
 
 #include <cstdint>
 #include <limits>
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
+#include <future>
 
 using namespace snf;
 
@@ -346,4 +354,141 @@ TEST_F(SqlitePreparedTest, StatementIsInvalidAfterClosingTheDatabase)
     EXPECT_EQ(query.lastError(), SqlDatabase::DatabaseError::InvalidOperation);
     ASSERT_TRUE(query.prepare("SELECT 1"));
     EXPECT_TRUE(query.exec()) << query.errorString();
+}
+
+using snf::test::PooledDatabaseHandle;
+
+TEST_F(SqliteDatabaseTest, OpenDatabaseMovesWithItsPooledParent)
+{
+    TempFile file;
+    ASSERT_TRUE(file.open());
+    file.close();
+
+    PooledDatabaseHandle worker;
+    auto* database = new SqliteDatabase(file.filePath(), worker.get());
+    ASSERT_TRUE(database->open()) << database->errorString();
+    ASSERT_TRUE(database->execute("CREATE TABLE items (value INTEGER)")) << database->errorString();
+    ASSERT_TRUE(worker.get()->moveToTaskPool());
+
+    // The prepared statement lives across slot calls, on whichever worker is free.
+    auto insert = std::make_unique<SqlQuery>(*database);
+    bool ok = false;
+    ASSERT_TRUE(worker.run([&]() {
+        ok = TaskPool::isWorkerThread() && insert->prepare("INSERT INTO items VALUES (?)");
+    }));
+    ASSERT_TRUE(ok) << database->errorString();
+
+    int failures = 0;
+    std::vector<std::future<void>> jobs;
+    for (int i = 0; i < 100; ++i) {
+        jobs.push_back(worker.post([&, i]() {
+            if (! insert->bindValue(0, i) || ! insert->exec()) {
+                ++failures;  // Jobs of one node never overlap.
+            }
+        }));
+    }
+    for (auto& job : jobs) {
+        ASSERT_EQ(job.wait_for(std::chrono::seconds(10)), std::future_status::ready);
+    }
+
+    std::string total;
+    ASSERT_TRUE(worker.run([&]() {
+        insert.reset();
+        SqlQuery query(*database);
+        if (query.exec("SELECT COUNT(*) || '/' || SUM(value) FROM items") && query.next()) {
+            total = query.value(0);
+        }
+    }));
+    EXPECT_EQ(failures, 0);
+    EXPECT_EQ(total, "100/4950");
+}
+
+TEST_F(SqliteDatabaseTest, PooledNodesCanOwnDatabasesCreatedInsideTheirSlots)
+{
+    constexpr int kNodes = 8;
+    std::vector<std::unique_ptr<TempFile>> files;
+    std::vector<std::unique_ptr<PooledDatabaseHandle>> workers;
+    std::vector<std::string> results(kNodes);
+    std::vector<std::future<void>> jobs;
+
+    for (int n = 0; n < kNodes; ++n) {
+        files.push_back(std::make_unique<TempFile>());
+        ASSERT_TRUE(files.back()->open());
+        files.back()->close();
+        workers.push_back(std::make_unique<PooledDatabaseHandle>());
+        ASSERT_TRUE(workers.back()->get()->moveToTaskPool());
+
+        jobs.push_back(workers.back()->post([path = files.back()->filePath(),
+                                             node = workers.back()->get(),
+                                             &result = results[static_cast<std::size_t>(n)],
+                                             n]() {
+            // Owned by the node: destroyed with it, inside the strand.
+            auto* database = new SqliteDatabase(path, node);
+            if (! database->open() || ! database->execute("CREATE TABLE items (value INTEGER)")) {
+                result = database->errorString();
+                return;
+            }
+            SqlQuery query(*database);
+            query.prepare("INSERT INTO items VALUES (?)");
+            query.bindValue(0, n);
+            query.exec();
+            query.exec("SELECT value FROM items");
+            result = query.next() ? query.value(0) : query.errorString();
+        }));
+    }
+
+    for (int n = 0; n < kNodes; ++n) {
+        const auto index = static_cast<std::size_t>(n);
+        ASSERT_EQ(jobs[index].wait_for(std::chrono::seconds(10)), std::future_status::ready);
+        EXPECT_EQ(results[index], std::to_string(n));
+    }
+}
+
+TEST_F(SqliteDatabaseTest, SqlTableModelWorksInsideAPooledNode)
+{
+    TemporarySqliteDatabase source;
+    ASSERT_TRUE(source.open());
+    ASSERT_TRUE(source.database.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)"));
+    ASSERT_TRUE(source.database.execute("INSERT INTO items VALUES (1, 'a'), (2, 'b')"));
+
+    PooledDatabaseHandle worker;
+    ASSERT_TRUE(worker.get()->moveToTaskPool());
+
+    int rows = -1;
+    ASSERT_TRUE(worker.run([&]() {
+        auto* database = new SqliteDatabase(source.file.filePath(), worker.get());
+        if (! database->open()) {
+            return;
+        }
+        SqlTableModel model(*database);
+        model.setTable("items");
+        model.setPrimaryKeyColumn("id");
+        if (model.select()) {
+            rows = model.rowCount();
+        }
+    }));
+    EXPECT_EQ(rows, 2);
+}
+
+TEST_F(SqliteDatabaseTest, DatabaseCanBeUsedOnAThreadPoolWorker)
+{
+    TempFile file;
+    ASSERT_TRUE(file.open());
+    file.close();
+    const std::vector<std::thread::id> workerIds = app->threadPool()->workerThreadIds();
+    ASSERT_FALSE(workerIds.empty());
+
+    auto* database = new SqliteDatabase(file.filePath());
+    ASSERT_TRUE(database->open()) << database->errorString();
+    ASSERT_TRUE(database->moveToThread(workerIds.front()));
+
+    auto done = std::make_shared<std::promise<bool>>();
+    std::future<bool> result = done->get_future();
+    database->ownerEventLoop()->post([database, done]() {
+        const bool ok = database->execute("CREATE TABLE items (value INTEGER)");
+        delete database;
+        done->set_value(ok);
+    });
+    ASSERT_EQ(result.wait_for(std::chrono::seconds(10)), std::future_status::ready);
+    EXPECT_TRUE(result.get());
 }

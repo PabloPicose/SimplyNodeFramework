@@ -24,6 +24,9 @@ class MySqlQueryDriver;
  * @class MySqlDatabase
  * @ingroup SNFDatabase
  * @brief SQL database connection backed by libmysqlclient.
+ *
+ * It can be moved to a ThreadPool worker, or to a TaskPool as a child of a
+ * PooledNode; an active ping timer moves with it.
  */
 class MySqlDatabase : public SqlDatabase
 {
@@ -248,8 +251,6 @@ public:
 
 protected:
     std::unique_ptr<SqlQueryDriver> createQueryDriver() override;
-    void onAboutToMoveToThread(EventLoop* newLoop) override;
-    void onMovedToThread(EventLoop* oldLoop) override;
 
 private:
     friend class MySqlQueryDriver;
@@ -268,7 +269,6 @@ private:
     Timer* m_pingTimer = nullptr;
     Timer::Duration m_pingInterval{std::chrono::milliseconds(30000)};
     FeatureFlags m_featureFlags = NoFeatures;
-    bool m_restartPingAfterMove = false;
 };
 
 inline MySqlDatabase::FeatureFlags operator|(MySqlDatabase::FeatureFlag lhs, MySqlDatabase::FeatureFlag rhs)

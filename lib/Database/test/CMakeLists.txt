@@ -5,6 +5,7 @@ if(SNF_ENABLE_SQLITE)
     list(APPEND SNFDATABASE_TEST_SOURCES
         "${CMAKE_CURRENT_SOURCE_DIR}/SqliteDatabaseTests.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/SqlTableModelTests.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/SqliteCoreIntegrationTests.cpp"
     )
 endif()
 

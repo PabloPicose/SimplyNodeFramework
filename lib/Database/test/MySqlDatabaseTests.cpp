@@ -8,6 +8,9 @@
 #include "SNFDatabase/MySqlDatabaseManager.h"
 #include "SNFDatabase/SqlTableModel.h"
 #include "SNFDatabase/SqlQuery.h"
+#include "PooledDatabaseWorker.h"
+#include "SNFCore/Runnable.h"
+#include "SNFCore/TaskPool.h"
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -20,6 +23,7 @@
 #include <future>
 #include <limits>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -1129,4 +1133,233 @@ TEST_F(MySqlPreparedTest, StoredProcedureResultsAreDrained)
     }
 
     EXPECT_TRUE(database->execute("DROP PROCEDURE snf_two_results")) << database->errorString();
+}
+
+using snf::test::PooledDatabaseHandle;
+
+namespace {
+
+// Creates a database owned by the worker and opens it inside its strand.
+MySqlDatabase* openInStrand(PooledDatabaseHandle& worker, std::chrono::milliseconds pingInterval = 0ms,
+                            MySqlDatabase::FeatureFlags features = MySqlDatabase::NoFeatures)
+{
+    MySqlDatabase* database = nullptr;
+    worker.run([&]() {
+        database = new MySqlDatabase(testOptions(), worker.get());
+        database->setPingInterval(pingInterval);
+        database->setFeatureFlags(features);
+        database->open();
+    });
+    return database;
+}
+
+}  // namespace
+
+TEST_F(MySqlDatabaseTest, PooledNodesUseTheirOwnConnectionsConcurrently)
+{
+    constexpr int kNodes = 8;
+    constexpr int kQueries = 20;
+    std::vector<std::unique_ptr<PooledDatabaseHandle>> workers;
+    std::vector<std::future<void>> jobs;
+    std::vector<MySqlDatabase*> databases(kNodes, nullptr);
+    std::atomic<int> correct{0};
+
+    for (int n = 0; n < kNodes; ++n) {
+        workers.push_back(std::make_unique<PooledDatabaseHandle>());
+        ASSERT_TRUE(workers.back()->get()->moveToTaskPool());
+        auto* worker = workers.back()->get();
+        auto& database = databases[static_cast<std::size_t>(n)];
+
+        jobs.push_back(workers.back()->post([worker, &database]() {
+            database = new MySqlDatabase(testOptions(), worker);
+            database->open();
+        }));
+        for (int i = 0; i < kQueries; ++i) {
+            jobs.push_back(workers.back()->post([&database, &correct, value = n * 1000 + i]() {
+                SqlQuery query(*database);
+                if (query.prepare("SELECT ?") && query.bindValue(0, value) && query.exec() && query.next()
+                    && query.value(0) == std::to_string(value)) {
+                    ++correct;
+                }
+            }));
+        }
+    }
+
+    for (auto& job : jobs) {
+        ASSERT_EQ(job.wait_for(10s), std::future_status::ready);
+    }
+    EXPECT_EQ(correct.load(), kNodes * kQueries);
+}
+
+TEST_F(MySqlDatabaseTest, PingTimerSurvivesMovingToATaskPool)
+{
+    std::atomic<bool> lost{false};
+    PooledDatabaseHandle worker;
+    auto* database = new MySqlDatabase(testOptions(), worker.get());
+    database->setPingInterval(10ms);
+    database->enableFeature(MySqlDatabase::PingTimeout);
+    ASSERT_TRUE(database->open()) << database->errorString();
+    const std::string connectionId = serverConnectionId(*database);
+    database->connectionChanged.connect([&](bool connected) {
+        if (! connected) {
+            lost = true;
+        }
+    });
+
+    ASSERT_TRUE(worker.get()->moveToTaskPool());
+    ASSERT_TRUE(killConnection(connectionId));
+
+    EXPECT_TRUE(loopUntil(*app, [&]() { return lost.load(); }));
+}
+
+TEST_F(MySqlDatabaseTest, PingTimerStartedInsideASlotDetectsALostConnection)
+{
+    PooledDatabaseHandle worker;
+    ASSERT_TRUE(worker.get()->moveToTaskPool());
+    MySqlDatabase* database = openInStrand(worker, 10ms, MySqlDatabase::PingTimeout);
+    ASSERT_NE(database, nullptr);
+
+    std::atomic<bool> lost{false};
+    std::string connectionId;
+    ASSERT_TRUE(worker.run([&]() {
+        connectionId = serverConnectionId(*database);
+        database->connectionChanged.connect([&](bool connected) {
+            if (! connected) {
+                lost = true;
+            }
+        });
+    }));
+    ASSERT_TRUE(killConnection(connectionId));
+
+    EXPECT_TRUE(loopUntil(*app, [&]() { return lost.load(); }));
+}
+
+TEST_F(MySqlDatabaseTest, PooledNodeReconnectsALostConnection)
+{
+    PooledDatabaseHandle worker;
+    ASSERT_TRUE(worker.get()->moveToTaskPool());
+    MySqlDatabase* database = openInStrand(worker, 0ms, MySqlDatabase::AutoReconnect);
+    ASSERT_NE(database, nullptr);
+
+    std::string before;
+    ASSERT_TRUE(worker.run([&]() { before = serverConnectionId(*database); }));
+    ASSERT_FALSE(before.empty());
+    ASSERT_TRUE(killConnection(before));
+
+    bool failed = false;
+    std::string after;
+    ASSERT_TRUE(worker.run([&]() { failed = ! database->execute("SELECT 1"); }));
+    ASSERT_TRUE(worker.run([&]() { after = serverConnectionId(*database); }));
+    EXPECT_TRUE(failed);
+    EXPECT_FALSE(after.empty());
+    EXPECT_NE(after, before);
+}
+
+TEST_F(MySqlDatabaseTest, PingTimerSurvivesLeavingATaskPool)
+{
+    const std::vector<std::thread::id> workerIds = app->threadPool()->workerThreadIds();
+    ASSERT_FALSE(workerIds.empty());
+
+    std::atomic<bool> lost{false};
+    auto* node = new snf::test::PooledDatabaseWorker(std::make_shared<std::promise<void>>());
+    OwnerThreadNode<PooledNode> owner(nullptr);  // Set once the node is on a thread again.
+    auto* database = new MySqlDatabase(testOptions(), node);
+    database->setPingInterval(10ms);
+    database->enableFeature(MySqlDatabase::PingTimeout);
+    ASSERT_TRUE(database->open()) << database->errorString();
+    const std::string connectionId = serverConnectionId(*database);
+    database->connectionChanged.connect([&](bool connected) {
+        if (! connected) {
+            lost = true;
+        }
+    });
+
+    ASSERT_TRUE(node->moveToTaskPool());
+    ASSERT_TRUE(node->moveToThread(workerIds.front()));  // Applied by the strand.
+    ASSERT_TRUE(loopUntil(*app, [&]() { return node->ownerThreadId() == workerIds.front(); }));
+    owner.reset(node);
+    ASSERT_TRUE(killConnection(connectionId));
+
+    EXPECT_TRUE(loopUntil(*app, [&]() { return lost.load(); }));
+}
+
+// SNFCore facilities used together with MySqlDatabase.
+
+namespace {
+
+class ManagerRunnable final : public Runnable
+{
+public:
+    explicit ManagerRunnable(MySqlDatabaseManager& manager)
+        : m_manager(manager)
+    {
+    }
+
+    std::string connectionId;
+
+protected:
+    void run() override
+    {
+        if (m_manager.open()) {
+            connectionId = serverConnectionId(m_manager.database());
+        }
+    }
+
+private:
+    MySqlDatabaseManager& m_manager;
+};
+
+}  // namespace
+
+TEST_F(MySqlDatabaseTest, ManagerCanBeUsedFromARunnable)
+{
+    MySqlDatabaseManager manager(testOptions());
+    auto runnable = std::make_shared<ManagerRunnable>(manager);
+    ASSERT_TRUE(app->threadPool()->start(runnable));
+    app->threadPool()->waitForDone();
+
+    EXPECT_FALSE(runnable->hasException());
+    EXPECT_FALSE(runnable->connectionId.empty());
+}
+
+// Contract of Core: a TaskPool task cannot own Nodes, so the per-thread manager needs a PooledNode or a ThreadPool.
+TEST_F(MySqlDatabaseTest, ManagerCannotCreateAConnectionInAPlainTaskPoolTask)
+{
+    MySqlDatabaseManager manager(testOptions());
+    auto threw = std::make_shared<std::promise<bool>>();
+    std::future<bool> result = threw->get_future();
+    ASSERT_TRUE(app->taskPool()->start([&manager, threw]() {
+        try {
+            manager.database();
+            threw->set_value(false);
+        } catch (const std::logic_error&) {
+            threw->set_value(true);
+        }
+    }));
+
+    ASSERT_EQ(result.wait_for(5s), std::future_status::ready);
+    EXPECT_TRUE(result.get());
+}
+
+TEST_F(MySqlDatabaseTest, DeleteLaterOfThePooledParentClosesTheServerConnection)
+{
+    MySqlDatabase observer(testOptions());
+    ASSERT_TRUE(observer.open()) << observer.errorString();
+
+    std::string connectionId;
+    {
+        PooledDatabaseHandle worker;
+        ASSERT_TRUE(worker.get()->moveToTaskPool());
+        MySqlDatabase* database = openInStrand(worker);
+        ASSERT_NE(database, nullptr);
+        ASSERT_TRUE(worker.run([&]() { connectionId = serverConnectionId(*database); }));
+    }
+    ASSERT_FALSE(connectionId.empty());
+
+    EXPECT_TRUE(loopUntil(*app, [&]() {
+        SqlQuery query(observer);
+        return query.prepare("SELECT COUNT(*) FROM information_schema.processlist WHERE id = ?")
+            && query.bindValue(0, Variant(connectionId).toInt64()) && query.exec() && query.next()
+            && query.value(0) == "0";
+    }));
 }

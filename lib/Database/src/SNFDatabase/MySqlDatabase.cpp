@@ -1,6 +1,5 @@
 #include "SNFDatabase/MySqlDatabase.h"
 
-#include "SNFCore/EventLoop.h"
 #include "SNFCore/NodePtr.h"
 #include "SNFDatabase/SqlQuery.h"
 
@@ -10,6 +9,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 #include <optional>
 #include <type_traits>
 #include <utility>
@@ -718,6 +718,10 @@ bool MySqlDatabase::open()
         return false;
     }
 
+    // mysql_init() initializes the library on first use, but that is not thread-safe.
+    static std::once_flag libraryInitialized;
+    std::call_once(libraryInitialized, []() { mysql_library_init(0, nullptr, nullptr); });
+
     MYSQL* database = mysql_init(nullptr);
     if (database == nullptr) {
         setError(DatabaseError::OpenFailed, "Failed to initialize MySQL connection");
@@ -799,29 +803,6 @@ bool MySqlDatabase::ping()
 std::unique_ptr<SqlQueryDriver> MySqlDatabase::createQueryDriver()
 {
     return std::make_unique<MySqlQueryDriver>(*this);
-}
-
-void MySqlDatabase::onAboutToMoveToThread(EventLoop* /*newLoop*/)
-{
-    m_restartPingAfterMove = m_pingTimer != nullptr && m_pingTimer->isActive();
-    if (m_pingTimer != nullptr) {
-        m_pingTimer->stop();
-    }
-}
-
-void MySqlDatabase::onMovedToThread(EventLoop* /*oldLoop*/)
-{
-    if (! m_restartPingAfterMove) {
-        return;
-    }
-
-    if (EventLoop* loop = ownerEventLoop()) {
-        loop->post([self = NodePtr<MySqlDatabase>(this)]() {
-            if (self) {
-                self->configurePingTimer();
-            }
-        });
-    }
 }
 
 void* MySqlDatabase::handle() const noexcept
