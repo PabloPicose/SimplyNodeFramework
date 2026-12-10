@@ -17,6 +17,7 @@ add_executable(SNFCoreTests
     ByteArrayTests.cpp
     SpanTests.cpp
     LoggingTests.cpp
+    LoggingStandaloneTests.cpp
     ProcessTests.cpp
     ThreadStorageTests.cpp
     TimeLapseTests.cpp

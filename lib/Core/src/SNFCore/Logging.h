@@ -20,6 +20,7 @@
  * If no `Application` exists the message is silently discarded.
  */
 
+#include <SNFCore/Application.h>
 #include <SNFCore/LogLevel.h>
 #include <SNFCore/Logger.h>
 
