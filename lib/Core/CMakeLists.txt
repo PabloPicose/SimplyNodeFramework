@@ -47,6 +47,7 @@ target_sources(SNFCore
         "${SNFCORE_DIR}/IniParser.cpp"
         "${SNFCORE_DIR}/Logger.cpp"
         "${SNFCORE_DIR}/ConsoleLogSink.cpp"
+        "${SNFCORE_DIR}/RotatingFileLogSink.cpp"
     PUBLIC
         FILE_SET HEADERS
         BASE_DIRS "${SRC_DIR}"
@@ -85,6 +86,7 @@ target_sources(SNFCore
             "${SNFCORE_DIR}/LogSink.h"
             "${SNFCORE_DIR}/Logger.h"
             "${SNFCORE_DIR}/ConsoleLogSink.h"
+            "${SNFCORE_DIR}/RotatingFileLogSink.h"
             "${SNFCORE_DIR}/SignalLogSink.h"
             "${SNFCORE_DIR}/Logging.h"
 )

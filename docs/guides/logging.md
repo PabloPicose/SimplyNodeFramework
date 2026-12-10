@@ -132,6 +132,31 @@ can drain them, add a custom sink that writes asynchronously to a file.
 |---|---|---|
 | `ConsoleLogSink` | `<SNFCore/ConsoleLogSink.h>` | Writes to stderr (installed by default), configurable fields |
 | `SignalLogSink` | `<SNFCore/SignalLogSink.h>` | Re-emits each message as `Signal<const LogMessage&>` |
+| `RotatingFileLogSink` | `<SNFCore/RotatingFileLogSink.h>` | Writes to a file, with rotation and retention |
+
+### Logging to a file
+
+```cpp
+#include <SNFCore/RotatingFileLogSink.h>
+
+snf::RotatingFileLogSink::Options options;
+options.directory      = "/var/log/myservice";  // created if missing
+options.baseName       = "myservice";           // active file: myservice.log
+options.maxLines       = 100000;                // rotate to myservice_YYYYMMDD_HHMMSS.log
+options.maxAgeDays     = 30;
+options.maxTotalSizeMB = 500;
+options.maxDiskPercent = 5.0;                   // share of the disk used by these log files
+options.formatter      = [](const snf::LogMessage& msg) { return msg.text; };  // optional
+
+auto sink = std::make_shared<snf::RotatingFileLogSink>(options);
+app.logger().addSink(sink);
+```
+
+A limit set to `0` is disabled. Retention runs at start and after each
+rotation, deletes the oldest rotated files first and never the active one.
+`filePermissions` (default `0644`) sets the mode of the log files; the
+directory permissions follow the umask. Errors do not throw: check
+`sink->errorString()`.
 
 ### Writing a custom sink
 
