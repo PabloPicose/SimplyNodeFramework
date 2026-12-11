@@ -6,6 +6,7 @@
  * @ingroup SNFDatabase
  */
 
+#include <SNFCore/AsyncResult.h>
 #include <SNFCore/Connection.h>
 #include <SNFCore/NodePtr.h>
 #include <SNFCore/ThreadPool.h>
@@ -142,28 +143,35 @@ public:
             [done = std::move(done)](Receiver&, std::shared_ptr<Result> result) mutable { done(std::move(*result)); },
             ConnectionType::Queued);
 
-        return enqueue([work = std::move(work), finished](SqlDatabase* database, const std::string& openError) mutable {
-            auto result = std::make_shared<Result>();
-            if (database == nullptr) {
-                result->error = openError;
-            } else {
-                try {
-                    if constexpr (std::is_void_v<T>) {
-                        work(*database);
-                    } else {
-                        result->value.emplace(work(*database));
-                    }
-                } catch (const std::exception& exception) {
-                    result->error = exception.what();
-                    if (result->error.empty()) {
-                        result->error = "Database job failed";
-                    }
-                } catch (...) {
-                    result->error = "Database job failed";
-                }
-            }
-            return Delivery([finished, result]() { finished->emit(result); });
-        });
+        return enqueue(makeJob(std::move(work), [finished](std::shared_ptr<Result> result) {
+            finished->emit(std::move(result));
+        }));
+    }
+
+    /**
+     * @brief Queues @p work and returns its result, to chain with `then()`. Thread-safe.
+     *
+     * If the job is rejected (queue full or pool shut down) the result carries
+     * an error. A continuation that uses the pool needs it to outlive the
+     * continuation's context node, or to be owned by that node.
+     *
+     * @param work `T(SqlDatabase&)`, run on a pool thread.
+     */
+    template <typename Work>
+    auto submit(Work work)
+    {
+        using T = std::decay_t<std::invoke_result_t<Work&, SqlDatabase&>>;
+        using Result = SqlPoolResult<T>;
+
+        AsyncPromise<Result> promise;
+        const bool accepted = enqueue(makeJob(
+            std::move(work), [promise](std::shared_ptr<Result> result) { promise.resolve(std::move(*result)); }));
+        if (! accepted) {
+            Result rejected;
+            rejected.error = "The database pool rejected the job";
+            promise.resolve(std::move(rejected));
+        }
+        return promise.result();
     }
 
     /** @brief Jobs accepted and not finished yet. Thread-safe. */
@@ -185,6 +193,38 @@ private:
         std::unique_ptr<SqlDatabase> database;  ///< Only touched on the worker thread.
         bool busy = false;
     };
+
+    // Wraps @p work into a job whose delivery calls @p deliver with the result.
+    template <typename Work, typename Deliver>
+    static Job makeJob(Work work, Deliver deliver)
+    {
+        using T = std::decay_t<std::invoke_result_t<Work&, SqlDatabase&>>;
+        using Result = SqlPoolResult<T>;
+
+        return [work = std::move(work), deliver = std::move(deliver)](SqlDatabase* database,
+                                                                      const std::string& openError) mutable {
+            auto result = std::make_shared<Result>();
+            if (database == nullptr) {
+                result->error = openError;
+            } else {
+                try {
+                    if constexpr (std::is_void_v<T>) {
+                        work(*database);
+                    } else {
+                        result->value.emplace(work(*database));
+                    }
+                } catch (const std::exception& exception) {
+                    result->error = exception.what();
+                    if (result->error.empty()) {
+                        result->error = "Database job failed";
+                    }
+                } catch (...) {
+                    result->error = "Database job failed";
+                }
+            }
+            return Delivery([deliver, result]() { deliver(result); });
+        };
+    }
 
     bool enqueue(Job job);
     void runNext(std::size_t index);

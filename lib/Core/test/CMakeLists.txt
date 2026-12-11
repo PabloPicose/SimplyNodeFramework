@@ -3,6 +3,7 @@ cmake_minimum_required(VERSION 3.26)
 add_executable(SNFCoreTests
     CoreTests.cpp
     ConnectionTests.cpp
+    AsyncResultTests.cpp
     TimerTests.cpp
     ManualTimeTests.cpp
     CommandLineParserTests.cpp

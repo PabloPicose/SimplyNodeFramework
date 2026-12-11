@@ -278,6 +278,69 @@ TEST_F(SqlConnectionPoolTest, DropsTheResultOfADestroyedReceiver)
     EXPECT_FALSE(pool.submit(static_cast<Receiver*>(nullptr), [](SqlDatabase&) {}, [](SqlPoolResult<void>) {}));
 }
 
+TEST_F(SqlConnectionPoolTest, ChainsJobsOnTheContextThread)
+{
+    SqlConnectionPool pool(factory(), {1, 0});
+    const auto caller = std::this_thread::get_id();
+    std::vector<std::thread::id> threads;
+    std::optional<SqlPoolResult<std::string>> received;
+
+    pool.submit([](SqlDatabase& database) { return scalar(database, "SELECT 1"); })
+        .then(receiver,
+              [&](SqlPoolResult<std::string> first) {
+                  threads.push_back(std::this_thread::get_id());
+                  return pool.submit([value = *first.value](SqlDatabase& database) {
+                      return scalar(database, "SELECT " + value + " + 1");
+                  });
+              })
+        .then(receiver, [&](SqlPoolResult<std::string> second) {
+            threads.push_back(std::this_thread::get_id());
+            received = std::move(second);
+        });
+
+    ASSERT_TRUE(loopUntil([&]() { return received.has_value(); }));
+    EXPECT_EQ(received->value, "2");
+    EXPECT_EQ(threads, (std::vector<std::thread::id>{caller, caller}));
+}
+
+TEST_F(SqlConnectionPoolTest, ChainedContinuationsGetErrors)
+{
+    std::vector<std::string> errors;
+    const auto collect = [&](SqlPoolResult<void> result) { errors.push_back(result.error); };
+
+    SqlConnectionPool pool(factory(), {1, 0});
+    pool.submit([](SqlDatabase&) { throw std::runtime_error("boom"); }).then(receiver, collect);
+    ASSERT_TRUE(loopUntil([&]() { return errors.size() == 1; }));
+
+    SqlConnectionPool broken([]() { return std::make_unique<SqliteDatabase>("/nonexistent/dir/db"); });
+    broken.submit([](SqlDatabase&) {}).then(receiver, collect);
+    ASSERT_TRUE(loopUntil([&]() { return errors.size() == 2; }));
+
+    pool.shutdown();
+    pool.submit([](SqlDatabase&) {}).then(receiver, collect);
+    ASSERT_TRUE(loopUntil([&]() { return errors.size() == 3; }));
+
+    EXPECT_EQ(errors[0], "boom");
+    EXPECT_FALSE(errors[1].empty());
+    EXPECT_EQ(errors[2], "The database pool rejected the job");
+}
+
+TEST_F(SqlConnectionPoolTest, CanBeDestroyedWithPendingContinuations)
+{
+    auto pool = std::make_unique<SqlConnectionPool>(factory(), SqlConnectionPool::Options{1, 0});
+    int delivered = 0;
+    for (int i = 0; i < 10; ++i) {
+        pool->submit([](SqlDatabase&) {}).then(receiver, [&](SqlPoolResult<void>) { ++delivered; });
+    }
+    auto late = pool->submit([](SqlDatabase&) {});
+
+    pool.reset();
+    EXPECT_EQ(delivered, 0);
+    std::move(late).then(receiver, [&](SqlPoolResult<void>) { ++delivered; });
+
+    EXPECT_TRUE(loopUntil([&]() { return delivered == 11; }));
+}
+
 TEST_F(SqlConnectionPoolTest, DeliversInsideTheStrandOfAPooledNode)
 {
     SqlConnectionPool pool(factory(), {2, 0});
