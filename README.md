@@ -414,6 +414,7 @@ TaskPool::globalInstance()->start([]() { crunchNumbers(); });
 | `SNF_WEB_ASSEMBLY`    | `OFF`             | Build `SNFCore` for WebAssembly (requires Emscripten toolchain) |
 | `SNF_ENABLE_WIDGETS`  | `ON`              | Build `SNFWidgets` (Dear ImGui + GLFW)                          |
 | `SNF_ENABLE_SQLITE`   | `OFF`             | Build `SNFDatabase` with SQLite support                         |
+| `SNF_SQLITE_STATIC`   | `ON`              | SQLite built into `SNFDatabase`; `OFF` uses the system one      |
 | `SNF_ENABLE_MYSQL`    | `OFF`             | Build `SNFDatabase` with MySQL support                          |
 | `SNF_ENABLE_SNMP`     | `OFF`             | Build `SNFSnmp` with net-snmp support                           |
 

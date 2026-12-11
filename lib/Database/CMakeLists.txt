@@ -22,20 +22,48 @@ set(SNFDATABASE_HEADERS
 )
 
 if(SNF_ENABLE_SQLITE)
-    find_package(SQLite3 QUIET)
-    # CMake's FindSQLite3 names its imported target SQLite::SQLite3 (it honours SQLite3_LIBRARY, e.g. a static
-    # libsqlite3.a). Use it before falling back to pkg-config.
-    if(TARGET SQLite::SQLite3 AND NOT TARGET SQLite3::SQLite3)
-        add_library(SQLite3::SQLite3 ALIAS SQLite::SQLite3)
-    endif()
-    if(NOT TARGET SQLite3::SQLite3)
-        # Fallback: some distros ship a SQLite3Config.cmake that sets SQLite3_FOUND
-        # but does not define the imported target. Use pkg-config to fill the gap.
-        find_package(PkgConfig REQUIRED)
-        pkg_check_modules(SQLITE3_PC REQUIRED IMPORTED_TARGET sqlite3)
-        add_library(_SNFSQLite3 INTERFACE)
-        target_link_libraries(_SNFSQLite3 INTERFACE PkgConfig::SQLITE3_PC)
-        add_library(SQLite3::SQLite3 ALIAS _SNFSQLite3)
+    if(SNF_SQLITE_STATIC)
+        # Part of SNFDatabase itself: one library to link and nothing else to install or export.
+        enable_language(C)
+        find_package(Threads REQUIRED)
+        include(FetchContent)
+        # SQLite 3.55.0
+        FetchContent_Declare(snf_sqlite
+            URL https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip
+            URL_HASH SHA3_256=d1ae05ff834bde94ce8d795034d3727ea12fae09711b96703539ba580b824214
+            DOWNLOAD_EXTRACT_TIMESTAMP ON
+        )
+        FetchContent_MakeAvailable(snf_sqlite)
+        list(APPEND SNFDATABASE_SOURCES "${snf_sqlite_SOURCE_DIR}/sqlite3.c")
+        # For who uses SqliteDatabase::handle(): the header of the same SQLite.
+        target_include_directories(SNFDatabase SYSTEM PUBLIC
+            $<BUILD_INTERFACE:${snf_sqlite_SOURCE_DIR}>
+            $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/SNFDatabase/sqlite>
+        )
+        install(FILES "${snf_sqlite_SOURCE_DIR}/sqlite3.h"
+            DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/SNFDatabase/sqlite
+        )
+        target_link_libraries(SNFDatabase PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+        if(UNIX)
+            target_link_libraries(SNFDatabase PRIVATE m)
+        endif()
+    else()
+        find_package(SQLite3 QUIET)
+        # CMake's FindSQLite3 names its imported target SQLite::SQLite3 (it honours SQLite3_LIBRARY, e.g. a static
+        # libsqlite3.a). Use it before falling back to pkg-config.
+        if(TARGET SQLite::SQLite3 AND NOT TARGET SQLite3::SQLite3)
+            add_library(SQLite3::SQLite3 ALIAS SQLite::SQLite3)
+        endif()
+        if(NOT TARGET SQLite3::SQLite3)
+            # Fallback: some distros ship a SQLite3Config.cmake that sets SQLite3_FOUND
+            # but does not define the imported target. Use pkg-config to fill the gap.
+            find_package(PkgConfig REQUIRED)
+            pkg_check_modules(SQLITE3_PC REQUIRED IMPORTED_TARGET sqlite3)
+            add_library(_SNFSQLite3 INTERFACE)
+            target_link_libraries(_SNFSQLite3 INTERFACE PkgConfig::SQLITE3_PC)
+            add_library(SQLite3::SQLite3 ALIAS _SNFSQLite3)
+        endif()
+        target_link_libraries(SNFDatabase PRIVATE SQLite3::SQLite3)
     endif()
 
     list(APPEND SNFDATABASE_SOURCES
@@ -47,7 +75,6 @@ if(SNF_ENABLE_SQLITE)
     )
 
     target_compile_definitions(SNFDatabase PUBLIC SNF_ENABLE_SQLITE)
-    target_link_libraries(SNFDatabase PRIVATE SQLite3::SQLite3)
 endif()
 
 if(SNF_ENABLE_MYSQL)

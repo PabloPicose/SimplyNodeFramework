@@ -24,6 +24,9 @@ option(SNF_EXPERIMENTAL
 option(SNF_ENABLE_SQLITE
     "Enable SQLite support in SNFDatabase"
     OFF)
+option(SNF_SQLITE_STATIC
+    "Build SQLite from its amalgamation into SNFDatabase; OFF links the SQLite of the system"
+    ON)
 option(SNF_ENABLE_MYSQL
     "Enable MySQL support in SNFDatabase"
     OFF)
