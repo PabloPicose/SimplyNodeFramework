@@ -17,7 +17,7 @@ SqlConnectionPool::SqlConnectionPool(Factory factory)
 SqlConnectionPool::SqlConnectionPool(Factory factory, Options options)
     : m_factory(std::move(factory))
     , m_options(options)
-    , m_threads(std::max<std::size_t>(1, options.maxConnections))
+    , m_threads(std::max<std::size_t>(1, options.maxConnections), ThreadPool::OnQuit::KeepWorkersRunning)
 {
     Application* application = Application::instance();
     if (application == nullptr) {

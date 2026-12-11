@@ -36,7 +36,13 @@ class EventLoop;
 class ThreadPool
 {
 public:
-    explicit ThreadPool(std::size_t maxThreadCount = defaultThreadCount());
+    /** @brief What `Application::quit()` does to the worker loops. */
+    enum class OnQuit {
+        StopWorkers,        ///< The workers leave their loops.
+        KeepWorkersRunning  ///< The workers keep running until shutdown().
+    };
+
+    explicit ThreadPool(std::size_t maxThreadCount = defaultThreadCount(), OnQuit onQuit = OnQuit::StopWorkers);
     ~ThreadPool();
 
     ThreadPool(const ThreadPool&) = delete;
@@ -88,6 +94,7 @@ public:
 private:
     void workerLoop(std::size_t workerIndex);
 
+    const OnQuit m_onQuit;
     mutable std::mutex m_mutex;
     std::condition_variable m_workersReady;
     std::condition_variable m_done;

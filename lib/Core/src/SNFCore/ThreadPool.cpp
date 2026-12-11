@@ -8,7 +8,7 @@
 
 namespace snf {
 
-ThreadPool::ThreadPool(std::size_t maxThreadCount)
+ThreadPool::ThreadPool(std::size_t maxThreadCount, OnQuit onQuit) : m_onQuit(onQuit)
 {
     m_workerSelectionPolicy = std::make_shared<DefaultWorkerSelectionPolicy>();
 
@@ -223,7 +223,7 @@ void ThreadPool::workerLoop(std::size_t workerIndex)
     EventLoop* loop = nullptr;
 
     if (Application* app = Application::instance()) {
-        loop = app->getOrCreateCurrentThreadEventLoop();
+        loop = app->claimWorkerEventLoop(m_onQuit == OnQuit::StopWorkers);
     } else {
         standaloneLoop = std::make_unique<EventLoop>();
         loop = standaloneLoop.get();

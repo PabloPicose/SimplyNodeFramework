@@ -11,6 +11,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <future>
 #include <memory>
 #include <optional>
@@ -103,6 +105,30 @@ public:
 struct Gate {
     std::promise<void> open;
     std::shared_future<void> opened = open.get_future().share();
+};
+
+// Ends the test process, instead of hanging the run, if the scope does not finish in time.
+class Watchdog
+{
+public:
+    Watchdog() : m_thread([done = m_done.get_future()]() {
+        if (done.wait_for(10s) == std::future_status::timeout) {
+            std::fputs("Watchdog: the shutdown did not finish\n", stderr);
+            std::abort();
+        }
+    })
+    {
+    }
+
+    ~Watchdog()
+    {
+        m_done.set_value();
+        m_thread.join();
+    }
+
+private:
+    std::promise<void> m_done;
+    std::thread m_thread;
 };
 
 }  // namespace
@@ -435,6 +461,88 @@ TEST_F(SqlConnectionPoolTest, ClosesAConnectionWhoseTransactionCannotBeRolledBac
         return scalar(database, "SELECT COUNT(*) FROM sqlite_temp_master");
     });
     EXPECT_EQ(count.value, "0") << count.error;
+}
+
+TEST_F(SqlConnectionPoolTest, ShutsDownAfterQuit)
+{
+    const Watchdog watchdog;
+    std::thread::id destroyedOn;
+    std::thread::id createdOn;
+    class Tracked final : public SqliteDatabase
+    {
+    public:
+        Tracked(const std::string& path, std::thread::id& destroyedOn) : SqliteDatabase(path), m_destroyedOn(destroyedOn) {}
+        ~Tracked() override { m_destroyedOn = std::this_thread::get_id(); }
+
+    private:
+        std::thread::id& m_destroyedOn;
+    };
+    SqlConnectionPool pool(
+        [&]() {
+            createdOn = std::this_thread::get_id();
+            return std::make_unique<Tracked>(path, destroyedOn);
+        },
+        {1, 0});
+    ASSERT_TRUE(run(pool, [](SqlDatabase&) {}).ok());
+
+    app->quit();
+    pool.shutdown();
+
+    EXPECT_EQ(destroyedOn, createdOn);
+    EXPECT_NE(destroyedOn, std::this_thread::get_id());
+}
+
+TEST_F(SqlConnectionPoolTest, ShutdownAfterQuitRunsRunningAndQueuedJobs)
+{
+    const Watchdog watchdog;
+    SqlConnectionPool pool(factory(), {2, 0});
+    Gate gate;
+    std::atomic<int> started{0};
+    std::atomic<int> ran{0};
+    for (int i = 0; i < 20; ++i) {
+        ASSERT_TRUE(pool.submit(
+            receiver,
+            [&, opened = gate.opened](SqlDatabase&) {
+                ++started;
+                opened.wait();
+                ++ran;
+            },
+            [](SqlPoolResult<void>) {}));
+    }
+    ASSERT_TRUE(loopUntil([&]() { return started.load() == 2; }));
+
+    app->quit();
+    gate.open.set_value();
+    pool.shutdown();
+
+    EXPECT_EQ(ran.load(), 20);
+}
+
+TEST_F(SqlConnectionPoolTest, CanBeDestroyedAfterQuit)
+{
+    const Watchdog watchdog;
+    std::atomic<int> ran{0};
+    {
+        SqlConnectionPool pool(factory(), {2, 0});
+        ASSERT_TRUE(run(pool, [](SqlDatabase&) {}).ok());
+        app->quit();
+        for (int i = 0; i < 5; ++i) {
+            ASSERT_TRUE(pool.submit(receiver, [&ran](SqlDatabase&) { ++ran; }, [](SqlPoolResult<void>) {}));
+        }
+    }
+    EXPECT_EQ(ran.load(), 5);
+}
+
+// The workers of the second pool may get the thread ids, and so the loops, of the first one.
+TEST_F(SqlConnectionPoolTest, APoolCreatedAfterAnotherShutsDownAfterQuit)
+{
+    const Watchdog watchdog;
+    { SqlConnectionPool first(factory(), {2, 0}); }
+    SqlConnectionPool second(factory(), {2, 0});
+
+    app->quit();
+    ASSERT_TRUE(run(second, [](SqlDatabase&) {}).ok());
+    second.shutdown();
 }
 
 TEST(SqlConnectionPoolWithoutApplication, ConstructionThrows)

@@ -91,6 +91,9 @@ struct SqlPoolResult<void> {
  * SQLite allows one writer at a time: use one connection, or have the factory
  * open the database and set `PRAGMA busy_timeout`.
  *
+ * `Application::quit()` does not stop the threads of the pool, so it can still
+ * be shut down, running the queued jobs, after it.
+ *
  * The pool must be destroyed before the Application, and not from one of its
  * own jobs.
  */

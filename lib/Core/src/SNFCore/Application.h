@@ -98,6 +98,9 @@ public:
     /**
      * @brief Requests all EventLoops to stop and unblocks `run()`.
      *
+     * The workers of a ThreadPool built with `OnQuit::KeepWorkersRunning` are
+     * not stopped: their pool stops them.
+     *
      * Safe to call from any thread or from within a signal handler.
      */
     void quit();
@@ -232,8 +235,15 @@ private:
 
     EventLoop* mainEventLoop() const;
 
+    //! EventLoop of a ThreadPool worker, called on that worker. A thread id can
+    //! be reused, so the loop may be one retired by an earlier pool.
+    EventLoop* claimWorkerEventLoop(bool stopsOnQuit);
+
+    EventLoop* currentThreadEventLoopLocked();
+
 private:
     friend class Node;
+    friend class ThreadPool;
     static Application* m_instance;
 
     std::thread::id m_threadId;

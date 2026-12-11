@@ -190,9 +190,10 @@ public:
     bool isRunning() const noexcept;
 
     /**
-     * @brief Marks the loop as permanently finished: it will never run again.
+     * @brief Marks the loop as finished: its thread will not run it again.
      *
-     * Thread-safe and irreversible. `ThreadPool::shutdown()` retires its
+     * Thread-safe. Only a new ThreadPool worker that reuses the thread id, and
+     * so the loop, clears the mark. `ThreadPool::shutdown()` retires its
      * worker loops before stopping them. `Node::moveToThread()` refuses a
      * retired target, so no node is stranded on a loop that no longer runs.
      */
@@ -237,6 +238,8 @@ public:
     bool hasPendingWork() const;
 
 private:
+    friend class Application;
+
     bool hasPendingWorkLocked() const;
     bool hasQueuedWork() const;
     bool hasDueSingleShotTimer() const;
@@ -292,6 +295,7 @@ private:
     std::atomic<std::chrono::steady_clock::rep> m_manualNow{0};
     std::atomic_bool m_running{false};
     std::atomic_bool m_retired{false};
+    bool m_stopsOnQuit = true;  // Guarded by the Application's event-loop mutex.
     const std::thread::id m_owner;
     TimeLapse* m_timeLapse = nullptr;
 };

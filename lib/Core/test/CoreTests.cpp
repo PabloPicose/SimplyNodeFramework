@@ -6,6 +6,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <future>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -971,6 +972,40 @@ TEST_F(CoreFixture, quitStopsMultipleWorkerEventLoopsWithPendingTimers)
         EXPECT_TRUE(runReturned[i].load(std::memory_order_acquire));
         EXPECT_LT(runDurations[i], 1s);
     }
+}
+
+TEST_F(CoreFixture, quitKeepsTheWorkersOfAPoolThatAsksForIt)
+{
+    ThreadPool kept(1, ThreadPool::OnQuit::KeepWorkersRunning);
+    EventLoop* loop = Application::instance()->getEventLoopByThreadId(kept.workerThreadIds().front());
+
+    Application::instance()->quit();
+
+    // Two rounds: a stopped loop would still drain the tasks that were queued when it left run().
+    for (int round = 0; round < 2; ++round) {
+        auto ran = std::make_shared<std::promise<void>>();
+        loop->post([ran]() { ran->set_value(); });
+        ASSERT_EQ(ran->get_future().wait_for(std::chrono::seconds(5)), std::future_status::ready);
+    }
+}
+
+// A new thread may get the id, and so the loop, of a worker of a pool that is gone.
+TEST_F(CoreFixture, quitStopsAThreadThatFollowsAKeptWorker)
+{
+    {
+        ThreadPool kept(1, ThreadPool::OnQuit::KeepWorkersRunning);
+    }
+
+    std::promise<EventLoop*> ready;
+    std::thread thread([&ready]() {
+        EventLoop* loop = Application::instance()->getOrCreateCurrentThreadEventLoop();
+        ready.set_value(loop);
+        loop->run();
+    });
+    ready.get_future().get();
+
+    Application::instance()->quit();
+    thread.join();
 }
 
 // ---- Generation ID tests ----

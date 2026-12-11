@@ -118,7 +118,10 @@ void Application::quit()
     m_quit = true;
     std::lock_guard<std::mutex> lock(m_eventLoopsMutex);
     for (auto& [threadId, loop] : m_eventLoops) {
-        loop->stop();
+        // A retired loop is stopped anyway: its thread id may now belong to another thread.
+        if (loop->m_stopsOnQuit || loop->isRetired()) {
+            loop->stop();
+        }
     }
 }
 
@@ -234,8 +237,23 @@ EventLoop* Application::mainEventLoop() const
 
 EventLoop* Application::getOrCreateCurrentThreadEventLoop()
 {
-    const std::thread::id currentThreadId = Application::threadId();
     std::lock_guard<std::mutex> lock(m_eventLoopsMutex);
+    return currentThreadEventLoopLocked();
+}
+
+EventLoop* Application::claimWorkerEventLoop(bool stopsOnQuit)
+{
+    // Under the same lock as the creation, so that quit() never sees the loop half configured.
+    std::lock_guard<std::mutex> lock(m_eventLoopsMutex);
+    EventLoop* loop = currentThreadEventLoopLocked();
+    loop->m_stopsOnQuit = stopsOnQuit;
+    loop->m_retired.store(false, std::memory_order_release);
+    return loop;
+}
+
+EventLoop* Application::currentThreadEventLoopLocked()
+{
+    const std::thread::id currentThreadId = Application::threadId();
     auto it = m_eventLoops.find(currentThreadId);
     if (it != m_eventLoops.end()) {
         return it->second.get();
