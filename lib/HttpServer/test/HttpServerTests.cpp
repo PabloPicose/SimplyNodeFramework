@@ -1,8 +1,12 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
+
+#include <unistd.h>
 
 #include "SNFCore/Application.h"
 #include "SNFCore/EventLoop.h"
@@ -600,4 +604,99 @@ TEST_F(HttpServerComponentTest, PlainRoutesStillWorkWithUpgradeRoutes)
     EXPECT_EQ(r.received.rfind("HTTP/1.1 200 OK", 0), 0u) << r.received;
     EXPECT_NE(r.received.find(R"({"ok":true})"), std::string::npos) << r.received;
     EXPECT_TRUE(r.closedByServer);
+}
+
+// ============================================================================
+// Static files: index.html of folders
+// ============================================================================
+
+namespace {
+
+class HttpServerStaticTest : public HttpServerComponentTest
+{
+public:
+    void SetUp() override
+    {
+        HttpServerComponentTest::SetUp();
+        root = std::filesystem::temp_directory_path() /
+               ("snf_static_" + std::to_string(::getpid()));
+        std::filesystem::create_directories(root / "sub");
+        std::filesystem::create_directories(root / "empty");
+        std::ofstream(root / "index.html") << "root";
+        std::ofstream(root / "sub" / "index.html") << "sub";
+    }
+
+    void TearDown() override
+    {
+        std::filesystem::remove_all(root);
+        HttpServerComponentTest::TearDown();
+    }
+
+    // GET @p path of a server with the folder under @p prefix; the raw answer.
+    std::string fetch(const std::string& path, const std::string& prefix = "/")
+    {
+        HttpServer server;
+        server.serve_static(prefix, root.string());
+        EXPECT_TRUE(server.listen(HostAddress::LocalHost, 0));
+
+        TcpSocket client;
+        std::string answer;
+        client.connected.connect(
+            [&]() { client.write("GET " + path + " HTTP/1.1\r\nHost: x\r\n\r\n"); });
+        client.readyRead.connect([&]() { answer += client.readAll().toString(); });
+        client.disconnected.connect([this]() { app->quit(); });
+        Timer::singleShot(std::chrono::milliseconds(2000), [this]() { app->quit(); });
+        client.connectToHost(HostAddress::LocalHost, server.serverPort());
+        app->run();
+        return answer;
+    }
+
+    std::filesystem::path root;
+};
+
+bool contains(const std::string& text, const std::string& part)
+{
+    return text.find(part) != std::string::npos;
+}
+
+} // namespace
+
+TEST_F(HttpServerStaticTest, FolderWithSlashServesItsIndex)
+{
+    const std::string answer = fetch("/sub/");
+    EXPECT_TRUE(contains(answer, "200 OK")) << answer;
+    EXPECT_TRUE(contains(answer, "Content-Type: text/html")) << answer;
+    EXPECT_TRUE(contains(answer, "\r\n\r\nsub")) << answer;
+}
+
+TEST_F(HttpServerStaticTest, FolderWithoutIndexIsNotListed)
+{
+    EXPECT_TRUE(contains(fetch("/empty/"), "404 Not Found"));
+    EXPECT_TRUE(contains(fetch("/empty"), "404 Not Found"));
+}
+
+TEST_F(HttpServerStaticTest, RootServesItsIndex)
+{
+    EXPECT_TRUE(contains(fetch("/"), "\r\n\r\nroot"));
+}
+
+TEST_F(HttpServerStaticTest, DotDotStaysInsideTheRoot)
+{
+    EXPECT_TRUE(contains(fetch("/sub/../index.html"), "\r\n\r\nroot"));
+    EXPECT_TRUE(contains(fetch("/../"), "404 Not Found"));
+}
+
+TEST_F(HttpServerStaticTest, FolderWithoutSlashIsRedirected)
+{
+    const std::string answer = fetch("/sub?a=1%202");
+    EXPECT_TRUE(contains(answer, "301 Moved Permanently")) << answer;
+    EXPECT_TRUE(contains(answer, "Location: /sub/?a=1%202\r\n")) << answer;
+    EXPECT_TRUE(contains(fetch("//sub"), "Location: /sub/\r\n"));
+}
+
+TEST_F(HttpServerStaticTest, PrefixWithoutSlashIsRedirected)
+{
+    EXPECT_TRUE(contains(fetch("/static", "/static"), "Location: /static/\r\n"));
+    EXPECT_TRUE(contains(fetch("/static/", "/static"), "\r\n\r\nroot"));
+    EXPECT_TRUE(contains(fetch("/static/sub/", "/static"), "\r\n\r\nsub"));
 }

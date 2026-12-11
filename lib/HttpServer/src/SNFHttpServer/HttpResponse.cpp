@@ -81,6 +81,8 @@ std::string HttpResponse::serialize() const
         statusText = "Created";
     else if (statusCode == 204)
         statusText = "No Content";
+    else if (statusCode == 301)
+        statusText = "Moved Permanently";
     else if (statusCode == 400)
         statusText = "Bad Request";
     else if (statusCode == 404)

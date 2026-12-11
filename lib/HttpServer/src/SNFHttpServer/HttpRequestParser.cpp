@@ -151,6 +151,7 @@ void HttpRequestParser::_parseRequestLine()
     {
         _request.path = path.substr(0, queryPos);
         std::string queryStr = path.substr(queryPos + 1);
+        _request.query = queryStr;
 
         // Parse key=value&key=value. Keys and values are decoded after
         // splitting, so an encoded '&' or '=' stays inside its value.

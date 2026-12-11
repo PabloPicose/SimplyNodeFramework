@@ -30,6 +30,9 @@ public:
     /** @brief Request path (e.g., "/api/status"). */
     std::string path;
 
+    /** @brief Query string as received, without the leading '?'; not decoded. */
+    std::string query;
+
     /**
      * @brief Query parameters parsed from the URL (e.g., ?a=1&b=2 → {a:1, b:2}).
      * @details Keys and values are already decoded as

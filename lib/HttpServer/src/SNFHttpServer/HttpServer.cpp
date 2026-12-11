@@ -48,6 +48,21 @@ HttpResponse upgradeRequired()
     return resp;
 }
 
+HttpResponse redirectToDirectory(const HttpRequest& request)
+{
+    // A single leading '/': "//name" would be read as another host.
+    const std::size_t first = request.path.find_first_not_of('/');
+    std::string location = "/";
+    if (first != std::string::npos)
+        location += request.path.substr(first) + "/";
+    if (!request.query.empty())
+        location += "?" + request.query;
+
+    HttpResponse resp(301);
+    resp.headers["Location"] = location;
+    return resp;
+}
+
 } // namespace
 
 HttpServer::HttpServer(Node* parent)
@@ -235,8 +250,24 @@ void HttpServer::_onSocketReadyRead(TcpSocket* socket)
                 if (request.path.substr(0, it->urlPrefix.length()) == it->urlPrefix)
                 {
                     std::string relativePath = request.path.substr(it->urlPrefix.length());
-                    if (relativePath.empty())
-                        relativePath = "index.html";
+                    // A folder asked without the trailing '/' is redirected to
+                    // it, so that the relative links of its index.html work.
+                    if (!request.path.empty() && request.path.back() != '/')
+                    {
+                        const std::string indexPath =
+                            relativePath.empty() ? "index.html" : relativePath + "/index.html";
+                        if (_fileExists(_resolvePath(it->urlPrefix, it->fsPath, indexPath)) &&
+                            _isDirectory(_resolvePath(it->urlPrefix, it->fsPath,
+                                                      relativePath)))
+                        {
+                            response = redirectToDirectory(request);
+                            staticHandled = true;
+                            break;
+                        }
+                    }
+
+                    if (relativePath.empty() || relativePath.back() == '/')
+                        relativePath += "index.html";
 
                     std::string resolvedPath = _resolvePath(it->urlPrefix, it->fsPath,
                                                               relativePath);
@@ -397,6 +428,12 @@ bool HttpServer::_fileExists(const std::string& path) const
     {
         return false;
     }
+}
+
+bool HttpServer::_isDirectory(const std::string& path) const
+{
+    std::error_code error;
+    return std::filesystem::is_directory(path, error);
 }
 
 std::string HttpServer::_readFile(const std::string& path) const

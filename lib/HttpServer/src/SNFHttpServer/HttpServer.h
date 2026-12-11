@@ -118,6 +118,10 @@ public:
      * the server attempts to serve the corresponding file from @p fsPath.
      * MIME types are inferred from file extensions.
      *
+     * A path that is a folder serves its `index.html`: with a trailing '/' the
+     * file is sent; without it the answer is `301` to the path with the '/'.
+     * Folders are never listed.
+     *
      * Multiple prefixes can be registered; they are checked in reverse registration order.
      */
     void serve_static(const std::string& urlPrefix, const std::string& fsPath);
@@ -227,6 +231,7 @@ private:
     void _handOff(TcpSocket* socket, const UpgradeHandler& handler);
     std::string _guessContentType(const std::string& filePath) const;
     bool _fileExists(const std::string& path) const;
+    bool _isDirectory(const std::string& path) const;
     std::string _readFile(const std::string& path) const;
     std::string _resolvePath(const std::string& urlPrefix, const std::string& fsPath,
                               const std::string& requestPath) const;
