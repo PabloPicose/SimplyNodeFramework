@@ -637,3 +637,62 @@ TEST_F(UdpSocketFixture, bindToUnavailableLocalAddressFails)
     EXPECT_EQ(socket.state(), UdpSocketState::Error);
     EXPECT_FALSE(errorText.empty());
 }
+
+// ============================================================================
+// UdpSocket — destination address of a datagram
+// ============================================================================
+
+TEST(NetworkDatagramTest, destinationIsEmptyWhenNotGiven)
+{
+    const NetworkDatagram datagram(ByteArray(), "127.0.0.1", 1);
+    EXPECT_TRUE(datagram.destinationHost().empty());
+}
+
+namespace {
+
+// Sends one datagram to each destination and returns the destinations the receiver reports.
+std::vector<std::string> receivedDestinations(const HostAddress& bindAddress,
+                                              const std::vector<HostAddress>& destinations)
+{
+    UdpSocket receiver;
+    UdpSocket sender;
+    if (!receiver.bind(bindAddress, 0) || !sender.bind(bindAddress, 0)) {
+        return {};
+    }
+
+    std::vector<std::string> seen;
+    Timer timer;
+    receiver.readyRead.connect([&]() {
+        while (receiver.hasPendingDatagram()) {
+            seen.push_back(receiver.pendingDatagram().destinationHost());
+        }
+        if (seen.size() == destinations.size()) {
+            Application::instance()->quit();
+        }
+    });
+    for (const HostAddress& destination : destinations) {
+        sender.sendDatagram(std::string("x"), destination, receiver.boundPort());
+    }
+    armShutdown(timer, 2000ms);
+    Application::instance()->run();
+    return seen;
+}
+
+}  // namespace
+
+TEST_F(UdpSocketFixture, datagramCarriesTheAddressItArrivedAt)
+{
+    const auto seen = receivedDestinations(HostAddress::AnyIPv4,
+                                           {HostAddress("127.0.0.1"), HostAddress("127.0.0.2")});
+    EXPECT_EQ(seen, (std::vector<std::string>{"127.0.0.1", "127.0.0.2"}));
+}
+
+TEST_F(UdpSocketFixture, datagramCarriesTheIPv6AddressItArrivedAt)
+{
+    UdpSocket probe;
+    if (!probe.bind(HostAddress::LocalHostIPv6, 0)) {
+        GTEST_SKIP() << "no IPv6";
+    }
+    const auto seen = receivedDestinations(HostAddress::AnyIPv6, {HostAddress::LocalHostIPv6});
+    EXPECT_EQ(seen, std::vector<std::string>{"::1"});
+}

@@ -76,6 +76,27 @@ std::uint16_t addressToPort(const sockaddr_storage& addr)
     return 0;
 }
 
+std::string destinationOf(msghdr& message)
+{
+    for (cmsghdr* header = CMSG_FIRSTHDR(&message); header != nullptr; header = CMSG_NXTHDR(&message, header)) {
+        char buffer[INET6_ADDRSTRLEN] = {};
+        if (header->cmsg_level == IPPROTO_IP && header->cmsg_type == IP_PKTINFO) {
+            in_pktinfo info;
+            std::memcpy(&info, CMSG_DATA(header), sizeof(info));
+            if (::inet_ntop(AF_INET, &info.ipi_addr, buffer, sizeof(buffer))) {
+                return buffer;
+            }
+        } else if (header->cmsg_level == IPPROTO_IPV6 && header->cmsg_type == IPV6_PKTINFO) {
+            in6_pktinfo info;
+            std::memcpy(&info, CMSG_DATA(header), sizeof(info));
+            if (::inet_ntop(AF_INET6, &info.ipi6_addr, buffer, sizeof(buffer))) {
+                return buffer;
+            }
+        }
+    }
+    return {};
+}
+
 template <typename Fn>
 bool invokeOnOwnerThreadAndWait(Executor* owner, Fn&& fn, bool fallback = false)
 {
@@ -218,6 +239,14 @@ bool UdpSocket::bind(const HostAddress& hostAddress, std::uint16_t port)
                 continue;
             }
         }
+
+        // Asks for the destination address of what is received. Without it that address is just unknown.
+        const int packetInfo = 1;
+        if (address->sa_family == AF_INET6) {
+            ::setsockopt(fd, IPPROTO_IPV6, IPV6_RECVPKTINFO, &packetInfo, sizeof(packetInfo));
+        }
+        // A dual-stack socket also receives IPv4, so this one is asked on both families.
+        ::setsockopt(fd, IPPROTO_IP, IP_PKTINFO, &packetInfo, sizeof(packetInfo));
 
         setDescriptor(fd);
 
@@ -526,19 +555,28 @@ void UdpSocket::handleReadable()
     bool appended = false;
     std::uint8_t buffer[4096];
     sockaddr_storage senderAddr;
-    socklen_t senderAddrLen = sizeof(senderAddr);
 
     while (true) {
         std::memset(&senderAddr, 0, sizeof(senderAddr));
-        senderAddrLen = sizeof(senderAddr);
 
-        const ssize_t readBytes = ::recvfrom(fd, buffer, sizeof(buffer), 0, reinterpret_cast<sockaddr*>(&senderAddr), &senderAddrLen);
+        iovec payload{buffer, sizeof(buffer)};
+        alignas(cmsghdr) std::uint8_t control[512];
+        msghdr message{};
+        message.msg_name = &senderAddr;
+        message.msg_namelen = sizeof(senderAddr);
+        message.msg_iov = &payload;
+        message.msg_iovlen = 1;
+        message.msg_control = control;
+        message.msg_controllen = sizeof(control);
+
+        const ssize_t readBytes = ::recvmsg(fd, &message, 0);
 
         if (readBytes > 0) {
             std::string senderHost = addressToString(senderAddr);
             std::uint16_t senderPort = addressToPort(senderAddr);
 
-            NetworkDatagram datagram(ByteArray(buffer, static_cast<std::size_t>(readBytes)), senderHost, senderPort);
+            NetworkDatagram datagram(ByteArray(buffer, static_cast<std::size_t>(readBytes)), senderHost, senderPort,
+                                     destinationOf(message));
 
             {
                 std::lock_guard<std::mutex> lock(m_mutex);
@@ -560,7 +598,7 @@ void UdpSocket::handleReadable()
             continue;
         }
 
-        failWithErrno("recvfrom() failed", errno);
+        failWithErrno("recvmsg() failed", errno);
         break;
     }
 

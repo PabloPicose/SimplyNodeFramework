@@ -35,7 +35,7 @@ public:
      * @param senderHost The IP address of the sender.
      * @param senderPort The port of the sender.
      */
-    NetworkDatagram(ByteArray data, std::string senderHost, std::uint16_t senderPort);
+    NetworkDatagram(ByteArray data, std::string senderHost, std::uint16_t senderPort, std::string destinationHost = {});
 
     /**
      * @brief Returns the datagram payload.
@@ -52,10 +52,14 @@ public:
      */
     std::uint16_t senderPort() const;
 
+    /** @brief Local address the datagram arrived at, empty if unknown. */
+    const std::string& destinationHost() const;
+
 private:
     ByteArray m_data;
     std::string m_senderHost;
     std::uint16_t m_senderPort = 0;
+    std::string m_destinationHost;
 };
 
 }  // namespace snf
