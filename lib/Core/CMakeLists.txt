@@ -55,6 +55,7 @@ target_sources(SNFCore
             "${SNFCORE_DIR}/Application.h"
             "${SNFCORE_DIR}/Node.h"
             "${SNFCORE_DIR}/NodePtr.h"
+            "${SNFCORE_DIR}/NodeLifetimeBlock.h"
             "${SNFCORE_DIR}/Timer.h"
             "${SNFCORE_DIR}/TimeLapse.h"
             "${SNFCORE_DIR}/EventLoop.h"
