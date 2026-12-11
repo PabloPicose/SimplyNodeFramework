@@ -89,6 +89,7 @@ endif()
 if(NOT SNF_WEB_ASSEMBLY)
     # SNFHttpServer is a development HTTP server; only for native builds.
     add_subdirectory(lib/HttpServer)
+    add_subdirectory(lib/HttpClient)
     if(SNF_ENABLE_SNMP)
         add_subdirectory(lib/Snmp)
     endif()
@@ -170,6 +171,7 @@ snf_install_package_config(SNFWebSocket)
 # ── Package config: native-only modules ──────────────────────────────────────
 if(NOT SNF_WEB_ASSEMBLY)
     snf_install_package_config(SNFHttpServer)
+    snf_install_package_config(SNFHttpClient)
 
     # Only install SNFSnmp package config if the target exists.
     # This avoids installing a config that references missing export files

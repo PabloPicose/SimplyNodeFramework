@@ -1,0 +1,14 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(SNFCore CONFIG REQUIRED)
+find_dependency(SNFNetwork CONFIG REQUIRED)
+find_dependency(SNFHttpServer CONFIG REQUIRED)
+
+include("${CMAKE_CURRENT_LIST_DIR}/SNFHttpClientTargets.cmake")
+
+if (TARGET SNFHttpClient AND NOT TARGET SNFHttpClient::SNFHttpClient)
+    add_library(SNFHttpClient::SNFHttpClient ALIAS SNFHttpClient)
+endif()
+
+check_required_components(SNFHttpClient)

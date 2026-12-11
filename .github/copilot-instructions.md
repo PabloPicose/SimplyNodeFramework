@@ -49,6 +49,7 @@ SimplyNodeFramework is a modular C++ 17 library providing an event-driven, node-
 | `SNFJson` | nlohmann/json wrapper | SNFCore |
 | `SNFDatabase` | SQLite wrapper + `SqlTableModel` (opt-in: `SNF_ENABLE_SQLITE=ON`) | SNFCore |
 | `SNFHttpServer` | HTTP server + request/response parser (Linux only) | SNFCore |
+| `SNFHttpClient` | Asynchronous HTTP/1.1 client, no TLS (Linux only) | SNFHttpServer |
 | `SNFWebSocket` | WebSocket client/server (Linux and WebAssembly) | SNFCore |
 | `SNFSnmp` | SNMP client/agent (opt-in: `SNF_ENABLE_SNMP=ON`, Linux only) | SNFCore, net-snmp |
 | `SNFWidgets` | Dear ImGui + GLFW integration (optional, desktop + WebAssembly) | SNFCore |
