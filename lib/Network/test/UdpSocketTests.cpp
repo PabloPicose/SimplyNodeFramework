@@ -696,3 +696,51 @@ TEST_F(UdpSocketFixture, datagramCarriesTheIPv6AddressItArrivedAt)
     const auto seen = receivedDestinations(HostAddress::AnyIPv6, {HostAddress::LocalHostIPv6});
     EXPECT_EQ(seen, std::vector<std::string>{"::1"});
 }
+
+// ============================================================================
+// UdpSocket — close()
+// ============================================================================
+
+TEST_F(UdpSocketFixture, closeReleasesThePortAndAllowsBindingAgain)
+{
+    UdpSocket socket;
+    socket.close();  // Unbound.
+    ASSERT_TRUE(socket.bind(HostAddress::LocalHost, 0));
+    const std::uint16_t port = socket.boundPort();
+
+    socket.close();
+    socket.close();
+
+    EXPECT_EQ(socket.state(), UdpSocketState::Unbound);
+    EXPECT_EQ(socket.boundPort(), 0);
+    UdpSocket other;
+    EXPECT_TRUE(other.bind(HostAddress::LocalHost, port));
+    other.close();
+    EXPECT_TRUE(socket.bind(HostAddress::LocalHost, port));
+}
+
+TEST_F(UdpSocketFixture, closeInsideReadyReadDiscardsPendingDatagrams)
+{
+    UdpSocket receiver;
+    UdpSocket sender;
+    ASSERT_TRUE(receiver.bind(HostAddress::LocalHost, 0));
+    ASSERT_TRUE(sender.bind(HostAddress::LocalHost, 0));
+    const std::uint16_t port = receiver.boundPort();
+
+    int reads = 0;
+    receiver.readyRead.connect([&]() {
+        ++reads;
+        receiver.close();
+    });
+    for (int i = 0; i < 5; ++i) {
+        sender.sendDatagram(std::string("x"), HostAddress::LocalHost, port);
+    }
+
+    Timer timer;
+    armShutdown(timer, 200ms);
+    app->run();
+
+    EXPECT_EQ(reads, 1);
+    EXPECT_FALSE(receiver.hasPendingDatagram());
+    EXPECT_EQ(receiver.state(), UdpSocketState::Unbound);
+}

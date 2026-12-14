@@ -275,6 +275,20 @@ bool UdpSocket::bind(const HostAddress& hostAddress, std::uint16_t port)
     return false;
 }
 
+void UdpSocket::close()
+{
+    if (Executor* owner = ownerExecutor(); owner && ! owner->isCurrent()) {
+        owner->post([self = NodePtr<UdpSocket>(this)]() {
+            if (self) {
+                self->close();
+            }
+        });
+        return;
+    }
+
+    transitionToUnbound();
+}
+
 std::uint16_t UdpSocket::boundPort() const
 {
     std::lock_guard<std::mutex> lock(m_mutex);
@@ -645,10 +659,22 @@ void UdpSocket::updateInterestForState()
 void UdpSocket::emitReadyRead()
 {
     if (Executor* owner = ownerExecutor()) {
-        owner->post([self = NodePtr<UdpSocket>(this)]() {
-            if (self) {
-                self->readyRead.emit();
+        std::uint64_t generation = 0;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            generation = m_generation;
+        }
+        owner->post([self = NodePtr<UdpSocket>(this), generation]() {
+            if (! self) {
+                return;
             }
+            {
+                std::lock_guard<std::mutex> lock(self->m_mutex);
+                if (self->m_generation != generation) {
+                    return;
+                }
+            }
+            self->readyRead.emit();
         });
         return;
     }
@@ -699,6 +725,7 @@ void UdpSocket::transitionToUnbound()
         std::lock_guard<std::mutex> lock(m_mutex);
         m_state = UdpSocketState::Unbound;
         m_boundPort = 0;
+        ++m_generation;
         std::queue<NetworkDatagram> empty;
         m_pendingDatagrams.swap(empty);
     }

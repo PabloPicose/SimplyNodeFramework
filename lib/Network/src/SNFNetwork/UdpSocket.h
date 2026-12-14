@@ -99,6 +99,15 @@ public:
     bool bind(const HostAddress& hostAddress, std::uint16_t port);
 
     /**
+     * @brief Closes the socket, releasing its port and multicast memberships.
+     *
+     * Pending datagrams are discarded and no more `readyRead` is emitted. The socket can `bind()` again. Safe to call
+     * from a `readyRead` slot, twice, or on an unbound socket. From a thread that is not the owner, the socket is
+     * closed later by the owner.
+     */
+    void close();
+
+    /**
      * @brief Returns the port to which the socket is bound.
      *
      * If the socket was bound with port 0, this returns the OS-assigned
@@ -190,6 +199,7 @@ private:
     bool m_reuseAddress = false;
     UdpSocketState m_state = UdpSocketState::Unbound;
     std::uint16_t m_boundPort = 0;
+    std::uint64_t m_generation = 0;  ///< Grows on each unbind, to drop notifications already posted.
     std::queue<NetworkDatagram> m_pendingDatagrams;
 };
 
