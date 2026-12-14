@@ -21,6 +21,7 @@ struct LayoutIssue {
         Overflow,   ///< A widget is drawn wider than the space given to it.
         Spacing,    ///< Two widgets of a box layout are closer than its spacing.
         Invisible,  ///< A visible widget takes no space or is outside the window.
+        Clipped,    ///< The bottom of a widget is cut by a container that does not scroll.
     };
 
     Kind kind;
@@ -33,6 +34,8 @@ struct LayoutIssue {
  * No window, GPU or display is needed, so it can run in unit tests and in CI.
  * @p window is the size of the area the screen is laid out in. A `Window`
  * widget keeps the size it configures for itself.
+ *
+ * Content that a container can scroll to is not reported as clipped.
  *
  * Only the widgets that are drawn are checked: closed tabs, hidden widgets and
  * rows scrolled out of a table are not.

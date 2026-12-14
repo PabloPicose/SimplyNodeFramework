@@ -19,6 +19,7 @@ struct LayoutRecord {
     int parent = -1;
     ImRect drawn = ImRect(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
     float slotRight = 0.0f;  ///< Right edge of the space given to the widget.
+    float visibleBottom = FLT_MAX;  ///< Below this, the widget is cut and cannot be scrolled to.
 };
 
 struct LayoutRecorder {

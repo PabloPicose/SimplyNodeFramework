@@ -25,6 +25,28 @@ LayoutRecorder*& activeLayoutRecorder()
     return recorder;
 }
 
+namespace {
+
+// The lowest point of @p window that the user can ever see.
+float visibleBottomOf(const ImGuiWindow* window)
+{
+    float bottom = FLT_MAX;
+    for (; window; window = window->ParentWindow) {
+        const bool scrolls = (window->Flags & ImGuiWindowFlags_NoScrollbar) == 0 ||
+                             (window->Flags & ImGuiWindowFlags_NoScrollWithMouse) == 0;
+        if (scrolls) {
+            break;
+        }
+        bottom = std::min(bottom, window->InnerRect.Max.y);
+        if ((window->Flags & ImGuiWindowFlags_ChildWindow) == 0) {
+            break;
+        }
+    }
+    return bottom;
+}
+
+}  // namespace
+
 LayoutRecordScope::LayoutRecordScope(const Widget* widget, float width) : m_recorder(activeLayoutRecorder())
 {
     if (! m_recorder) {
@@ -40,6 +62,8 @@ LayoutRecordScope::LayoutRecordScope(const Widget* widget, float width) : m_reco
     record.widget = widget;
     record.parent = m_recorder->current;
     record.slotRight = width > 0.0f ? m_window->DC.CursorPos.x + width : m_window->WorkRect.Max.x;
+
+    record.visibleBottom = visibleBottomOf(m_window);
 
     m_index = static_cast<int>(m_recorder->records.size());
     m_recorder->records.push_back(record);
@@ -154,6 +178,12 @@ std::vector<LayoutIssue> findIssues(const std::vector<detail::LayoutRecord>& rec
         if (record.drawn.Max.x > slotRight + k_tolerance) {
             issues.push_back({LayoutIssue::Kind::Overflow,
                               describe(record) + " exceeds its space by " + pixels(record.drawn.Max.x - slotRight)});
+        }
+
+        if (record.drawn.Max.y > record.visibleBottom + k_tolerance) {
+            issues.push_back(
+                {LayoutIssue::Kind::Clipped,
+                 describe(record) + " is cut at the bottom by " + pixels(record.drawn.Max.y - record.visibleBottom)});
         }
 
         // Compare with the next siblings.

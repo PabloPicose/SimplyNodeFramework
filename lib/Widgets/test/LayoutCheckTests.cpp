@@ -21,6 +21,7 @@
 #include "SNFWidgets/StackedWidget.h"
 #include "SNFWidgets/Tabs.h"
 #include "SNFWidgets/TextEdit.h"
+#include "SNFWidgets/Window.h"
 
 using namespace snf::widgets;
 
@@ -227,4 +228,64 @@ TEST_F(LayoutCheckFixture, reportsAnOverlap)
         overlap = overlap || issue.kind == LayoutIssue::Kind::Overlap;
     }
     EXPECT_TRUE(overlap);
+}
+
+namespace {
+
+bool hasIssue(const std::vector<LayoutIssue>& issues, LayoutIssue::Kind kind)
+{
+    for (const auto& issue : issues) {
+        if (issue.kind == kind) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// A window of 300x100 with more rows than fit in it.
+std::vector<LayoutIssue> checkTallWindow(bool scrollEnabled)
+{
+    Window window("Tall");
+    window.setInitialSize(300.0f, 100.0f);
+    window.setInitialPosition(0.0f, 0.0f);
+    window.setScrollEnabled(scrollEnabled);
+    auto* column = new VBoxLayout(&window);
+    for (int i = 0; i < 10; ++i) {
+        column->addWidget(new PushButton("Row"));
+    }
+    return checkLayout(window, {400.0f, 400.0f});
+}
+
+}  // namespace
+
+TEST_F(LayoutCheckFixture, reportsContentCutByAWindowWithoutScroll)
+{
+    EXPECT_TRUE(hasIssue(checkTallWindow(false), LayoutIssue::Kind::Clipped));
+}
+
+TEST_F(LayoutCheckFixture, acceptsContentThatCanBeScrolledTo)
+{
+    EXPECT_FALSE(hasIssue(checkTallWindow(true), LayoutIssue::Kind::Clipped));
+}
+
+TEST_F(LayoutCheckFixture, reportsWidgetTallerThanItsSizeHint)
+{
+    // A nested layout reserves the height of the hints, so the rest is cut.
+    class Understated : public TextEdit
+    {
+    public:
+        Size sizeHint() const override { return {100.0f, 20.0f}; }
+
+    protected:
+        void renderImGuiConstrained(float width, float) override { TextEdit::renderImGuiConstrained(width, 120.0f); }
+    };
+
+    VBoxLayout outer;
+    auto* row = new HBoxLayout();
+    auto* column = new VBoxLayout();
+    column->addWidget(new Understated());
+    row->addWidget(column, 1);
+    outer.addWidget(row);
+
+    EXPECT_TRUE(hasIssue(checkLayout(outer, {400.0f, 400.0f}), LayoutIssue::Kind::Clipped));
 }
