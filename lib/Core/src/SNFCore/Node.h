@@ -308,13 +308,12 @@ private:
     // itself to the current owner so the node is always destroyed on its
     // owner thread. Off the owner thread only @p block is read, never the
     // node, which the owner may destroy at any moment.
-    static void postDeleteToOwner(Node* node, std::shared_ptr<NodeLifetimeBlock> block, Executor* executor);
+    static void postDeleteToOwner(Node* node, const std::shared_ptr<NodeLifetimeBlock>& block);
 
     // Same forwarding scheme for a migration requested from outside the
     // owner: @p apply runs inside the node's owner, whichever it is by then.
     static void postMoveToOwner(Node* node,
-                                std::shared_ptr<NodeLifetimeBlock> block,
-                                Executor* executor,
+                                const std::shared_ptr<NodeLifetimeBlock>& block,
                                 std::function<void(Node*)> apply);
 
     // The two halves of a reparent, both inside this node's owner.

@@ -60,6 +60,17 @@ public:
     /** @brief Queues @p task to run inside this executor. Thread-safe. */
     virtual void post(Task task) = 0;
 
+    /**
+     * @brief Runs @p task, on this thread, once the current task has finished.
+     * @return `false`, without keeping @p task, if the calling thread is not
+     *         running one of this executor's tasks.
+     */
+    virtual bool deferUntilTaskEnds(Task task)
+    {
+        static_cast<void>(task);
+        return false;
+    }
+
     /** @brief Returns `true` if the calling thread is running inside this executor. */
     virtual bool isCurrent() const noexcept = 0;
 

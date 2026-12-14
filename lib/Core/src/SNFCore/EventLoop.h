@@ -204,6 +204,7 @@ public:
 
     /** @brief Same as isInThisThread(): the loop runs everything on its owner thread. */
     bool isCurrent() const noexcept override { return isInThisThread(); }
+    bool deferUntilTaskEnds(Task task) override;
 
     /** @brief Same as isRunning(). */
     bool isActive() const noexcept override { return isRunning(); }
@@ -243,6 +244,8 @@ private:
     bool hasDueSingleShotTimer() const;
     void drainQueuedWork();
     bool popNextTask(Task& task);
+    template <typename Work>
+    void dispatch(Work&& work);
     std::vector<detail::PendingDelete> takePendingDeletes();
 
     struct TimerEntry {
@@ -274,6 +277,8 @@ private:
     mutable std::mutex m_mutex;
     std::queue<Task> m_tasks;
     std::vector<detail::PendingDelete> m_nodesToDelete;
+    int m_dispatching = 0;          // only the loop's thread, as the next one
+    std::vector<Task> m_afterTask;  // see deferUntilTaskEnds()
     std::vector<Node*> m_nodes;
     std::vector<Node*> m_rootNodes;
     std::vector<TimerEntry> m_timers;

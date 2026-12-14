@@ -7,6 +7,10 @@
  */
 
 #include <atomic>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <mutex>
 
 namespace snf {
 
@@ -21,8 +25,11 @@ class Executor;
  * copy holds a second `shared_ptr` to the same block, keeping it alive even
  * after the Node object itself has been destroyed.
  *
- * All fields are `std::atomic`, so `NodePtr` liveness checks are completely
+ * Liveness and owner are `std::atomic`, so `NodePtr` checks are completely
  * lock-free and never touch the Application's global registry.
+ *
+ * The block also holds the node's inbox: the work posted to it, which runs in
+ * the order it was posted even if the node changes owner in between.
  *
  * Lifecycle:
  * - Created in `Node` constructor. Both fields start at their default values
@@ -42,6 +49,14 @@ struct NodeLifetimeBlock {
     std::atomic<bool> alive{true};
     std::atomic<bool> markedForDelete{false};
     std::atomic<Executor*> owner{nullptr};
+    /** Set while the old owner is still running the task that moved the node. */
+    std::atomic<bool> departing{false};
+    /** Set from that moment until the new owner has taken the node over. */
+    std::atomic<bool> inTransit{false};
+
+    std::mutex mutex;                         // guards the two members below
+    std::deque<std::function<void()>> inbox;  // cleared by ~Node()
+    std::uint64_t epoch = 0;                  // bumped when it migrates: older tokens are void
 };
 
 }  // namespace snf

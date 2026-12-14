@@ -103,6 +103,9 @@ public:
         return m_block ? m_block->owner.load(std::memory_order_acquire) : nullptr;
     }
 
+    /** @brief Returns the target's control block, or `nullptr` for a null pointer. */
+    const std::shared_ptr<NodeLifetimeBlock>& lifetimeBlock() const { return m_block; }
+
     /**
      * @brief Returns the owner as an EventLoop, or `nullptr` if the owner is
      *        not an EventLoop (or for a null pointer).
@@ -196,29 +199,69 @@ private:
 
 namespace detail {
 
+inline void runDelivery(Executor* executor, const std::shared_ptr<NodeLifetimeBlock>& block, std::uint64_t epoch);
+
+// One token per queued delivery: whichever runs first takes the oldest one.
+inline void postDeliveryToken(Executor* executor, std::shared_ptr<NodeLifetimeBlock> block, std::uint64_t epoch)
+{
+    executor->post([executor, block = std::move(block), epoch]() { runDelivery(executor, block, epoch); });
+}
+
+inline void runDelivery(Executor* executor, const std::shared_ptr<NodeLifetimeBlock>& block, std::uint64_t epoch)
+{
+    std::function<void()> task;
+    {
+        std::lock_guard<std::mutex> lock(block->mutex);
+        // A token left behind by a migration does nothing: the move posted a new
+        // one for each delivery that was waiting.
+        if (! block->alive.load(std::memory_order_acquire) || block->epoch != epoch || block->inbox.empty() ||
+            block->owner.load(std::memory_order_acquire) != executor ||
+            block->inTransit.load(std::memory_order_acquire)) {
+            return;
+        }
+        task = std::move(block->inbox.front());
+        block->inbox.pop_front();
+    }
+    task();
+}
+
+/**
+ * @brief Runs @p task later, inside the owner of the node of @p block.
+ *
+ * The deliveries of one node run in the order they were made and never while
+ * an earlier owner is still working on it. Dropped if the node is destroyed.
+ */
+inline void deliverToNode(const std::shared_ptr<NodeLifetimeBlock>& block, std::function<void()> task)
+{
+    Executor* owner = nullptr;
+    std::uint64_t epoch = 0;
+    {
+        std::lock_guard<std::mutex> lock(block->mutex);
+        owner = block->owner.load(std::memory_order_acquire);
+        if (! owner || ! block->alive.load(std::memory_order_acquire)) {
+            return;
+        }
+        block->inbox.push_back(std::move(task));
+        epoch = block->epoch;
+    }
+    postDeliveryToken(owner, block, epoch);
+}
+
 /**
  * @brief Runs `task(*node)` later, inside the node's owner.
  *
- * Follows the node if it migrates before the task runs, and drops the task if
- * it is destroyed. For what a node posts to itself, such as its own signals.
+ * For what a node posts to itself, such as its own signals.
  */
 template <typename T, typename Task>
 void postToNodeOwner(const NodePtr<T>& node, Task task)
 {
-    Executor* const target = node.ownerExecutor();
-    if (! target) {
-        return;
+    if (node.lifetimeBlock()) {
+        deliverToNode(node.lifetimeBlock(), [node, task = std::move(task)]() mutable {
+            if (node) {
+                task(*node);
+            }
+        });
     }
-    target->post([target, node, task = std::move(task)]() mutable {
-        if (! node) {
-            return;
-        }
-        if (node.ownerExecutor() != target) {
-            postToNodeOwner(node, std::move(task));
-            return;
-        }
-        task(*node);
-    });
 }
 
 }  // namespace detail

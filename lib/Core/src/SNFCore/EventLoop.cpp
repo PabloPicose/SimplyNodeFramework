@@ -175,6 +175,37 @@ void EventLoop::stop()
     m_ioPoller->wakeUp();
 }
 
+bool EventLoop::deferUntilTaskEnds(Task task)
+{
+    if (! isInThisThread() || m_dispatching == 0) {
+        return false;
+    }
+    m_afterTask.push_back(std::move(task));
+    return true;
+}
+
+// Runs one piece of work, then whatever it left for when it ended.
+template <typename Work>
+void EventLoop::dispatch(Work&& work)
+{
+    struct Scope {
+        EventLoop& loop;
+        ~Scope()
+        {
+            if (--loop.m_dispatching == 0) {
+                std::vector<Task> after;
+                after.swap(loop.m_afterTask);
+                for (Task& task : after) {
+                    task();
+                }
+            }
+        }
+    };
+    ++m_dispatching;
+    const Scope scope{*this};
+    work();
+}
+
 void EventLoop::runPendingWork()
 {
     snf::profiler::detail::onEventLoopProcessingBegin();
@@ -183,22 +214,24 @@ void EventLoop::runPendingWork()
     // Drain task queue.
     Task task;
     while (popNextTask(task)) {
-        task();
+        dispatch(task);
         m_timeLapse->touch();
     }
 
     // Drain deferred deletes.
     for (const detail::PendingDelete& pending : takePendingDeletes()) {
         // A node that moved away is deleted by its new owner.
+        // One still in transit is queued again when it arrives.
         if (pending.block->alive.load(std::memory_order_acquire) &&
-            pending.block->owner.load(std::memory_order_acquire) == this) {
-            delete pending.node;
+            pending.block->owner.load(std::memory_order_acquire) == this &&
+            ! pending.block->inTransit.load(std::memory_order_acquire)) {
+            dispatch([&pending]() { delete pending.node; });
             m_timeLapse->touch();
         }
     }
 
     // Fire any timers whose deadline has passed.
-    dispatchDueTimers();
+    dispatch([this]() { dispatchDueTimers(); });
 
     // Deliver ready I/O.
     for (const ReadyIOEntry& readyIO : pollReadyIO()) {
@@ -213,7 +246,7 @@ void EventLoop::runPendingWork()
             callback = it->second.callback;
         }
         if (callback) {
-            callback(readyIO.events);
+            dispatch([&]() { callback(readyIO.events); });
             m_timeLapse->touch();
         }
     }
@@ -225,7 +258,7 @@ void EventLoop::runPendingWork()
         roots = m_rootNodes;
     }
     for (Node* node : roots) {
-        node->run();
+        dispatch([node]() { node->run(); });
         m_timeLapse->touch();
     }
 

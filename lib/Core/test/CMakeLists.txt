@@ -29,6 +29,7 @@ add_executable(SNFCoreTests
     UnixSignalTests.cpp
     DeferredDeleteTests.cpp
     ReparentTests.cpp
+    HandoffTests.cpp
 )
 
 target_link_libraries(SNFCoreTests

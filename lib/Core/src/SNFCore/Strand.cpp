@@ -140,12 +140,43 @@ void Strand::runPendingDeletes()
         deletes.swap(m_pendingDeletes);
         for (const PendingDelete& pending : deletes) {
             // A node that moved away is deleted by its new owner.
+            // One still in transit is queued again when it arrives.
             if (pending.block->alive.load(std::memory_order_acquire) &&
-                pending.block->owner.load(std::memory_order_acquire) == this) {
+                pending.block->owner.load(std::memory_order_acquire) == this &&
+                ! pending.block->inTransit.load(std::memory_order_acquire)) {
                 delete pending.node;
             }
         }
     }
+}
+
+bool Strand::deferUntilTaskEnds(Task task)
+{
+    if (! isCurrent() || ! m_inTask) {
+        return false;
+    }
+    m_afterTask.push_back(std::move(task));
+    return true;
+}
+
+template <typename Work>
+void Strand::runTask(Work&& work)
+{
+    struct Scope {
+        Strand& strand;
+        ~Scope()
+        {
+            strand.m_inTask = false;
+            std::vector<Task> after;
+            after.swap(strand.m_afterTask);
+            for (Task& task : after) {
+                task();
+            }
+        }
+    };
+    m_inTask = true;
+    const Scope scope{*this};
+    work();
 }
 
 void Strand::drain()
@@ -166,7 +197,7 @@ void Strand::drain()
             // Caught here, not by the pool: an escaping exception would leave
             // m_scheduled set and the strand would never run again.
             try {
-                task();
+                runTask(task);
             } catch (const std::exception& error) {
                 sError() << "Strand: task threw an exception: " << error.what();
             } catch (...) {
@@ -174,7 +205,7 @@ void Strand::drain()
             }
         }
 
-        runPendingDeletes();
+        runTask([this]() { runPendingDeletes(); });
     }
 
     bool more = false;

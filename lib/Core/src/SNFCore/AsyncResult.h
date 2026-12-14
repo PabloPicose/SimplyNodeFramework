@@ -127,7 +127,10 @@ public:
             if (owner == nullptr || ! detail::canInvokeReceiver(receiver)) {
                 return;
             }
-            auto task = std::make_shared<std::function<void()>>([callable, next, value = std::move(value)]() {
+            std::function<void()> task = [receiver, callable, next, value = std::move(value)]() {
+                if (! detail::canInvokeReceiver(receiver)) {
+                    return;  // marked for deletion since it was queued
+                }
                 const auto invoke = [&]() -> R {
                     if constexpr (std::is_void_v<V>) {
                         return (*callable)();
@@ -145,8 +148,8 @@ public:
                 } else {
                     next.resolve(invoke());
                 }
-            });
-            detail::postToReceiverOwner(owner, receiver, std::move(task));
+            };
+            detail::deliverToNode(receiver.lifetimeBlock(), std::move(task));
         });
 
         return chained;

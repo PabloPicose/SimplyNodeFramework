@@ -34,6 +34,13 @@ Node::~Node()
     // the freed memory.
     detail::NodeRegistry::instance().unregisterNode(this);
 
+    // Drop what was never delivered: it holds NodePtrs to this very block.
+    std::deque<std::function<void()>> undelivered;
+    {
+        std::lock_guard<std::mutex> lock(m_lifetimeBlock->mutex);
+        undelivered.swap(m_lifetimeBlock->inbox);
+    }
+
     const auto app = Application::instance();
     Executor* const owner = ownerExecutor();
     if (m_isRoot && owner) {
@@ -109,7 +116,7 @@ void Node::deleteLater()
         const std::shared_ptr<NodeLifetimeBlock> block = m_lifetimeBlock;
         app->markToDelete(this);
         block->markedForDelete.store(true, std::memory_order_release);
-        postDeleteToOwner(this, block, owner);
+        postDeleteToOwner(this, block);
         return;
     }
 
@@ -130,41 +137,17 @@ void Node::deleteLater()
     }
 }
 
-void Node::postDeleteToOwner(Node* node, std::shared_ptr<NodeLifetimeBlock> block, Executor* executor)
+void Node::postDeleteToOwner(Node* node, const std::shared_ptr<NodeLifetimeBlock>& block)
 {
-    executor->post([executor, node, block = std::move(block)]() {
-        if (! block->alive.load(std::memory_order_acquire)) {
-            return;
-        }
-        Executor* owner = block->owner.load(std::memory_order_acquire);
-        if (owner && owner != executor) {
-            // The node migrated after deleteLater() was requested.
-            postDeleteToOwner(node, block, owner);
-            return;
-        }
-        executor->enqueueDelete(node);
-    });
+    detail::deliverToNode(block, [node]() { node->ownerExecutor()->enqueueDelete(node); });
 }
 
 void Node::postMoveToOwner(Node* node,
-                           std::shared_ptr<NodeLifetimeBlock> block,
-                           Executor* executor,
+                           const std::shared_ptr<NodeLifetimeBlock>& block,
                            std::function<void(Node*)> apply)
 {
-    executor->post([node, block = std::move(block), executor, apply = std::move(apply)]() {
-        if (! block->alive.load(std::memory_order_acquire)) {
-            return;
-        }
-        Executor* owner = block->owner.load(std::memory_order_acquire);
-        if (owner && owner != executor) {
-            // The node migrated again before this request ran: apply it on
-            // the current owner instead.
-            postMoveToOwner(node, block, owner, apply);
-            return;
-        }
-        // Inside the owner from here on.
-        apply(node);
-    });
+    // Runs inside the owner, following the node if it migrates before.
+    detail::deliverToNode(block, [node, apply = std::move(apply)]() { apply(node); });
 }
 
 void Node::update() { std::cerr << "Pure virtual function called from Node::update()" << std::endl; }
@@ -291,7 +274,7 @@ bool Node::migrateToParent(Node* parent, std::shared_ptr<NodeLifetimeBlock> pare
     applyMoveTo(target);
 
     // From here on the destination may destroy the node: only the copies.
-    postMoveToOwner(this, block, target, [parent, parentBlock = std::move(parentBlock), request](Node* child) {
+    postMoveToOwner(this, block, [parent, parentBlock = std::move(parentBlock), request](Node* child) {
         if (child->m_parentRequest != request) {
             return;  // replaced by a later setParent()
         }
@@ -490,7 +473,7 @@ bool Node::moveToThread(std::thread::id targetThreadId)
         return false;
     }
 
-    if (currentOwner->isCurrent()) {
+    if (currentOwner->isCurrent() && ! m_lifetimeBlock->departing.load(std::memory_order_acquire)) {
         // Synchronous path: execute migration immediately.
         applyMoveTo(targetLoop);
         return true;
@@ -500,7 +483,7 @@ bool Node::moveToThread(std::thread::id targetThreadId)
     // migrates again before the request runs). The preconditions were checked
     // here; the node may have been re-parented since then, and the target may
     // have been retired.
-    postMoveToOwner(this, m_lifetimeBlock, currentOwner, [targetLoop](Node* node) {
+    postMoveToOwner(this, m_lifetimeBlock, [targetLoop](Node* node) {
         if (node->m_parent && node->m_parent->ownerEventLoop() != targetLoop) {
             return;  // never split a child from its parent
         }
@@ -580,7 +563,7 @@ void Node::applyMoveTo(Executor* target)
     std::shared_future<void> ownersSet = ownersReady->get_future().share();
     EventLoop* const oldLoop = old ? old->eventLoop() : nullptr;
     const bool isRoot = m_isRoot;
-    target->post([this, target, oldLoop, isRoot, nodes, blocks, ownersSet]() {
+    Executor::Task arrival = [this, target, oldLoop, isRoot, nodes, blocks, ownersSet]() {
         // Step 4 below is a handful of atomic stores on the moving thread.
         ownersSet.wait();
         if (isRoot && blocks.front()->alive.load(std::memory_order_acquire)) {
@@ -601,7 +584,47 @@ void Node::applyMoveTo(Executor* target)
                 target->enqueueDelete(nodes[i]);
             }
         }
+        // Arrived: the deliveries queued behind this task can run.
+        for (const auto& block : blocks) {
+            if (block->owner.load(std::memory_order_acquire) == target) {
+                block->inTransit.store(false, std::memory_order_release);
+            }
+        }
+    };
+
+    // Posts again, on the new owner, what each node has waiting: the tokens
+    // left on the old one are void. Only once the owners are set.
+    const auto repost = [target, blocks]() {
+        for (const auto& block : blocks) {
+            std::size_t waiting = 0;
+            std::uint64_t epoch = 0;
+            {
+                std::lock_guard<std::mutex> lock(block->mutex);
+                epoch = ++block->epoch;
+                waiting = block->inbox.size();
+            }
+            for (; waiting > 0; --waiting) {
+                detail::postDeliveryToken(target, block, epoch);
+            }
+        }
+    };
+
+    // The task running now may go on using the node: the destination must not
+    // start before it ends.
+    const bool deferred = old && old->deferUntilTaskEnds([target, blocks, arrival, repost]() {
+        for (const auto& block : blocks) {
+            block->departing.store(false, std::memory_order_release);
+        }
+        target->post(arrival);
+        repost();
     });
+    for (const auto& block : blocks) {
+        block->departing.store(deferred, std::memory_order_release);
+        block->inTransit.store(true, std::memory_order_release);
+    }
+    if (! deferred) {
+        target->post(std::move(arrival));
+    }
 
     // 4. Hand the subtree over. The root is registered right away, so that
     //    the destination's shutdown destroys the subtree even if the task
@@ -619,6 +642,9 @@ void Node::applyMoveTo(Executor* target)
         target->addRootNode(this);
     }
     ownersReady->set_value();
+    if (! deferred) {
+        repost();
+    }
 }
 
 void Node::notifyAboutToMove(EventLoop* newLoop)
