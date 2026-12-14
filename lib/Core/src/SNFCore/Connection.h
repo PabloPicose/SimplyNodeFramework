@@ -202,6 +202,10 @@ public:
                 if (! state->connected.load() || ! detail::canInvokeReceiver(receiver)) {
                     return;
                 }
+                // A task of the owner even if no dispatch is running: should the
+                // slot move the node, the new owner waits for it to return.
+                Executor* const current = receiver.ownerExecutor();
+                const detail::TaskScope task(current && current->isCurrent() ? current : nullptr);
                 (*callable)(*receiver, std::forward<Args>(forwardedArgs)...);
             };
 

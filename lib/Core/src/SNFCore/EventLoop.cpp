@@ -184,25 +184,24 @@ bool EventLoop::deferUntilTaskEnds(Task task)
     return true;
 }
 
+void EventLoop::beginTask() { ++m_dispatching; }
+
+void EventLoop::endTask()
+{
+    if (--m_dispatching == 0) {
+        std::vector<Task> after;
+        after.swap(m_afterTask);
+        for (Task& task : after) {
+            task();
+        }
+    }
+}
+
 // Runs one piece of work, then whatever it left for when it ended.
 template <typename Work>
 void EventLoop::dispatch(Work&& work)
 {
-    struct Scope {
-        EventLoop& loop;
-        ~Scope()
-        {
-            if (--loop.m_dispatching == 0) {
-                std::vector<Task> after;
-                after.swap(loop.m_afterTask);
-                for (Task& task : after) {
-                    task();
-                }
-            }
-        }
-    };
-    ++m_dispatching;
-    const Scope scope{*this};
+    const detail::TaskScope scope(this);
     work();
 }
 

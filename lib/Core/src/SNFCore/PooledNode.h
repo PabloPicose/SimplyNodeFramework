@@ -48,8 +48,8 @@ class TaskPool;
  * The order and the "never two at a time" promise hold across migrations: the
  * new owner starts only once the slot that moved the node has returned. So
  * that slot must not wait for work of the node on the new owner. It does not
- * cover what bypasses the owner: `Direct` connections, direct method calls and
- * slots run by an `emit()` made outside any task of the owner.
+ * cover what bypasses the owner: `Direct` connections emitted from another
+ * thread and direct method calls.
  *
  * Signals emitted inside the node to nodes of the same subtree are delivered
  * synchronously (`Auto`); to other nodes they are queued to the receiver.

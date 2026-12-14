@@ -205,6 +205,10 @@ public:
     /** @brief Same as isInThisThread(): the loop runs everything on its owner thread. */
     bool isCurrent() const noexcept override { return isInThisThread(); }
     bool deferUntilTaskEnds(Task task) override;
+    /** @cond INTERNAL */
+    void beginTask() override;
+    void endTask() override;
+    /** @endcond */
 
     /** @brief Same as isRunning(). */
     bool isActive() const noexcept override { return isRunning(); }

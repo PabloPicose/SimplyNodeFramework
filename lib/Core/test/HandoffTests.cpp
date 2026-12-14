@@ -172,4 +172,86 @@ TEST_F(HandoffFixture, queuedOrderSurvivesMovingToAnotherThread)
     EXPECT_EQ(orderAcross([worker](Probe& node) { return node.moveToThread(worker); }), "ABC");
 }
 
+// The slot runs on the caller, outside any task of the node's owner.
+TEST_F(HandoffFixture, noOverlapWhenTheMovingSlotIsCalledOutsideAnyTask)
+{
+    for (const ConnectionType type : {ConnectionType::Auto, ConnectionType::Direct}) {
+        auto* node = new Probe();
+        std::atomic<bool> nextRan{false};
+        std::atomic<bool> overlapped{false};
+        Signal<> go;
+        Signal<> next;
+        next.connect(NodePtr<Probe>(node), [&](Probe&) { nextRan = true; });
+        go.connect(
+            NodePtr<Probe>(node),
+            [&](Probe& self) {
+                EXPECT_TRUE(self.moveToTaskPool());
+                next.emit();
+                const auto deadline = std::chrono::steady_clock::now() + 100ms;
+                while (! nextRan && std::chrono::steady_clock::now() < deadline) {
+                    std::this_thread::sleep_for(1ms);
+                }
+                overlapped = nextRan.load();
+            },
+            type);
+
+        go.emit();  // straight from here: no event loop is dispatching
+
+        EXPECT_TRUE(pumpUntil([&]() { return nextRan.load(); }));
+        EXPECT_FALSE(overlapped.load()) << (type == ConnectionType::Auto ? "Auto" : "Direct");
+    }
+}
+
+// ── Limits: what does not go through the owner is not serialised ────────────
+
+// Runs @p bypass on this thread while a slot of the pooled @p node is running.
+// Returns whether it ran before that slot had finished.
+bool runsAlongsideASlot(Probe* node, const std::function<void()>& bypass, const std::atomic<bool>& bypassed)
+{
+    std::atomic<bool> inside{false};
+    std::atomic<bool> alongside{false};
+    std::atomic<bool> done{false};
+    Signal<> work;
+    work.connect(NodePtr<Probe>(node), [&](Probe&) {
+        inside = true;
+        const auto deadline = std::chrono::steady_clock::now() + 2s;
+        while (! bypassed && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(1ms);
+        }
+        alongside = bypassed.load();
+        done = true;
+    });
+    work.emit();
+    while (! inside) {
+        std::this_thread::sleep_for(1ms);
+    }
+    bypass();
+    while (! done) {
+        std::this_thread::sleep_for(1ms);
+    }
+    return alongside;
+}
+
+// By design: `Direct` asks for the emitter's thread, so the receiver must be thread-safe.
+TEST_F(HandoffFixture, aDirectConnectionRunsAlongsideTheNodesSlots)
+{
+    auto* node = new Probe();
+    ASSERT_TRUE(node->moveToTaskPool());
+    std::atomic<bool> ran{false};
+    Signal<> direct;
+    direct.connect(NodePtr<Probe>(node), [&](Probe&) { ran = true; }, ConnectionType::Direct);
+
+    EXPECT_TRUE(runsAlongsideASlot(node, [&]() { direct.emit(); }, ran));
+}
+
+// By design: the framework does not see plain C++ calls.
+TEST_F(HandoffFixture, aMethodCallRunsAlongsideTheNodesSlots)
+{
+    auto* node = new Probe();
+    ASSERT_TRUE(node->moveToTaskPool());
+    std::atomic<bool> ran{false};
+
+    EXPECT_TRUE(runsAlongsideASlot(node, [&]() { ran = true; }, ran));
+}
+
 }  // namespace
