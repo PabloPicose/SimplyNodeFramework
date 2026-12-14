@@ -64,10 +64,11 @@ Each module lives under `lib/<ModuleName>/` with its own `CMakeLists.txt`, `src/
 **`NodePtr<T>`** — safe reference wrapper with a generation counter. Goes `false` when the target is deleted. Always prefer `NodePtr<T>` over raw pointers when storing references to nodes.
 
 **Signal/slot system** — type-safe via `Signal<Args...>`. Two delivery modes:
-- `ConnectionType::Direct` (default): synchronous, on the emitter's thread.
-- `ConnectionType::Queued`: posted to the receiver's `EventLoop`; required for cross-thread connections.
+- `ConnectionType::Auto` (default): `Direct` on the receiver's thread, `Queued` from other threads.
+- `ConnectionType::Direct`: synchronous, on the emitter's thread.
+- `ConnectionType::Queued`: posted to the receiver's `EventLoop`.
 
-**Thread affinity** — each node is bound to the thread that created it. Call `node->moveToThread(threadId)` to rebind. Use `Queued` connections for cross-thread signal delivery. See `docs/guides/thread-affinity.md` for details.
+**Thread affinity** — each node is bound to the thread that created it. Call `node->moveToThread(threadId)` to rebind. `Auto` connections handle cross-thread signal delivery. See `docs/guides/thread-affinity.md` for details.
 
 **Application / EventLoop** — `Application::run()` blocks until `quit()`. Additional threads get their own loop via `app.getOrCreateCurrentThreadEventLoop()`.
 
@@ -75,7 +76,8 @@ Each module lives under `lib/<ModuleName>/` with its own `CMakeLists.txt`, `src/
 
 - All framework types are in `namespace snf`.
 - Headers use `#pragma once`.
-- Subclasses of `Node` must override `update()`, which is called once per event-loop iteration.
+- Subclasses of `Node` may override `update()`, which is called once per event-loop iteration.
+- List every new public header in `docs/AI.md`; CI checks it.
 - Use `deleteLater()` for deferred, safe node deletion; never `delete` a node directly from a signal handler.
 - The `SNF_PLATFORM_WEB` compile definition is set only for SNFCore's own TUs in WebAssembly mode; downstream code should use the standard `__EMSCRIPTEN__` macro.
 - Optional features are controlled by CMake options: `SNF_ENABLE_SQLITE`, `SNF_ENABLE_SNMP`, `SNF_EXPERIMENTAL`, `SNF_ENABLE_PROFILING`. These default `OFF`; the `native-debug` preset enables SQLite.

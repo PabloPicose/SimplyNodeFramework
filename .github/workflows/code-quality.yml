@@ -12,6 +12,18 @@ env:
   BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
 
 jobs:
+  ai-catalog:
+    name: AI catalog
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Check that every header is listed in docs/AI.md
+      run: .github/scripts/check-ai-catalog.sh
+
   clang-format:
     name: clang-format
     runs-on: ubuntu-latest

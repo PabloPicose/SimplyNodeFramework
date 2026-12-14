@@ -151,6 +151,7 @@ To be fair, thanks to AI we have also added quite a lot of functionality, backed
 | **`SNFHttpClient`** | Asynchronous HTTP/1.1 client, without TLS (Linux only)                           | SNFHttpServer          |
 | **`SNFWebSocket`**  | WebSocket client and server implementation (Linux and WebAssembly)               | SNFCore                |
 | **`SNFJson`**       | JSON wrapper around nlohmann/json                                                | SNFCore, nlohmann_json |
+| **`SNFProfiler`**   | Tracing, memory tracking and dashboard server (Linux only)                       | SNFCore, SNFWebSocket  |
 
 ---
 
@@ -202,6 +203,25 @@ cmake --install build --prefix /usr/local
 find_package(SNFCore CONFIG REQUIRED)
 target_link_libraries(app PRIVATE SNFCore::SNFCore)
 ```
+
+---
+
+## Using SNF with a coding assistant
+
+Assistants do not explore dependencies on their own, so they tend to rewrite what SNF already has.
+[docs/AI.md](docs/AI.md) lists what exists, by need. Add this to the instruction file of **your** project,
+with the path that matches how you integrate SNF:
+
+```markdown
+Before writing any utility, class or wrapper, read the SNF catalog and use what it lists:
+deps/SimplyNodeFramework/docs/AI.md
+```
+
+| Integration    | Catalog path                                        |
+| -------------- | --------------------------------------------------- |
+| git clone      | `deps/SimplyNodeFramework/docs/AI.md`               |
+| FetchContent   | `<build>/_deps/simplynodeframework-src/docs/AI.md`  |
+| `cmake --install` | `<prefix>/share/doc/SimplyNodeFramework/AI.md`   |
 
 ---
 
@@ -475,7 +495,7 @@ doxygen docs/Doxyfile
 ### Network
 - [x] UDP socket
 - [x] WebSocket
-- [ ] HTTP client
+- [x] HTTP client
 - [ ] Serial port
 
 ### Widgets

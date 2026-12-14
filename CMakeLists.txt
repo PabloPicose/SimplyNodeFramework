@@ -139,6 +139,9 @@ if(SNF_WEB_ASSEMBLY AND SNF_ENABLE_WEB_TESTS)
     add_test(NAME SNFWebAssemblySmokeTests COMMAND SNFWebAssemblySmokeTests)
 endif()
 
+# ── Catalog for coding assistants ────────────────────────────────────────────
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/docs/AI.md" DESTINATION "${CMAKE_INSTALL_DATADIR}/doc/SimplyNodeFramework")
+
 # ── Package config helpers ───────────────────────────────────────────────────
 function(snf_install_package_config module_name)
     configure_package_config_file(

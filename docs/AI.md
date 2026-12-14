@@ -1,0 +1,168 @@
+# SimplyNodeFramework: catalog for coding assistants
+
+Read this before writing code on top of SNF. If SNF already provides something, use it instead of writing
+your own or reaching for Qt, Boost or raw POSIX. This file only says what exists; open the header for the
+exact signatures. Everything is in `namespace snf` (widgets in `snf::widgets`).
+
+## Rules that are easy to get wrong
+
+- Create one `Application` first, then `return app.run();`.
+- `Node` is the base of the ownership tree: a parent destroys its children. Create with `new` when a node
+  has a parent or calls `deleteLater()`.
+- Delete nodes with `deleteLater()`, never `delete` from a slot.
+- Keep references to nodes you do not own in `NodePtr<T>`, not in raw pointers.
+- Signals are `Signal<Args...>` members, connected with `connect()`. There is no MOC and no `emit` keyword.
+- The default `ConnectionType` is `Auto`: direct on the receiver's thread, queued from any other.
+  Pass a `NodePtr` receiver, otherwise the slot runs on the emitter's thread.
+- Never block an event loop. Heavy work goes to `TaskPool`.
+- `moveToThreadPool()` pins a node to one thread. To spread work, derive from `PooledNode` and call
+  `moveToTaskPool()`. `Process` cannot live in a `PooledNode`.
+
+## SNFCore
+
+| Need | Use | Header |
+| --- | --- | --- |
+| Application, main loop, Unix signals (`unixSignal`) | `Application` | `<SNFCore/Application.h>` |
+| Object with owner and lifetime | `Node` | `<SNFCore/Node.h>` |
+| Safe reference to a node | `NodePtr<T>` | `<SNFCore/NodePtr.h>` |
+| Signals and slots | `Signal<Args...>`, `Connection` | `<SNFCore/Connection.h>` |
+| Repeating or one-shot timer | `Timer`, `Timer::singleShot` | `<SNFCore/Timer.h>` |
+| Post work to a thread | `EventLoop::post` | `<SNFCore/EventLoop.h>` |
+| Background job | `TaskPool::globalInstance()->start` | `<SNFCore/TaskPool.h>` |
+| Node served by any free thread | `PooledNode` | `<SNFCore/PooledNode.h>` |
+| Node pinned to a worker thread | `ThreadPool`, `Node::moveToThreadPool` | `<SNFCore/ThreadPool.h>` |
+| Job object with a `finished` signal | `Runnable` | `<SNFCore/Runnable.h>` |
+| Value that arrives later, chained with `then` | `AsyncResult<T>` | `<SNFCore/AsyncResult.h>` |
+| Recoverable error | `Result<T, E>` | `<SNFCore/Result.h>` |
+| Dynamically typed value | `Variant` | `<SNFCore/Variant.h>` |
+| Byte buffer with a read offset | `ByteArray` | `<SNFCore/ByteArray.h>` |
+| Read-only view of contiguous data | `Span<const T>` | `<SNFCore/Span.h>` |
+| Read, write, remove files | `File` | `<SNFCore/File.h>` |
+| Temporary file | `TempFile` | `<SNFCore/TempFile.h>` |
+| INI configuration | `IniParser` | `<SNFCore/IniParser.h>` |
+| Command line arguments | `CommandLineParser` | `<SNFCore/CommandLineParser.h>` |
+| One command line option | `CommandLineOption` | `<SNFCore/CommandLineOption.h>` |
+| Child processes | `Process` | `<SNFCore/Process.h>` |
+| Elapsed time | `TimeLapse` | `<SNFCore/TimeLapse.h>` |
+| Per-thread instance of a value | `ThreadStorage<T>` | `<SNFCore/ThreadStorage.h>` |
+| Table data for views | `AbstractTableModel` | `<SNFCore/AbstractTableModel.h>` |
+| Cell position in a model | `ModelIndex` | `<SNFCore/ModelIndex.h>` |
+
+### Logging
+
+Use `sDebug()`, `sInfo()`, `sWarning()`, `sError()`, `sCritical()` from `<SNFCore/Logging.h>`, not `std::cout`.
+Add sinks with `app.logger().addSink(...)`. See [guides/logging.md](guides/logging.md).
+
+| Need | Header |
+| --- | --- |
+| Central logger | `<SNFCore/Logger.h>` |
+| Console output | `<SNFCore/ConsoleLogSink.h>` |
+| Rotating log files | `<SNFCore/RotatingFileLogSink.h>` |
+| Receive log messages as a signal | `<SNFCore/SignalLogSink.h>` |
+| Custom sink | `<SNFCore/LogSink.h>` |
+| Log record and level | `<SNFCore/LogMessage.h>`, `<SNFCore/LogLevel.h>` |
+
+### Advanced and internal
+
+Application code rarely needs these: `<SNFCore/Executor.h>`, `<SNFCore/Strand.h>`,
+`<SNFCore/WorkerSelectionPolicy.h>` (custom `ThreadPool` placement), `<SNFCore/IoService.h>`,
+`<SNFCore/TimerService.h>`, `<SNFCore/EpollPoller.h>`, `<SNFCore/NodeRegistry.h>`,
+`<SNFCore/NodeLifetimeBlock.h>`.
+
+## SNFNetwork (Linux)
+
+| Need | Use | Header |
+| --- | --- | --- |
+| TCP server | `TcpServer` | `<SNFNetwork/TcpServer.h>` |
+| TCP client or accepted socket | `TcpSocket` | `<SNFNetwork/TcpSocket.h>` |
+| UDP, multicast | `UdpSocket` | `<SNFNetwork/UdpSocket.h>` |
+| Received UDP datagram | `NetworkDatagram` | `<SNFNetwork/NetworkDatagram.h>` |
+| Unix domain sockets | `LocalServer`, `LocalSocket` | `<SNFNetwork/LocalServer.h>`, `<SNFNetwork/LocalSocket.h>` |
+| Host or address | `HostAddress` | `<SNFNetwork/HostAddress.h>` |
+| Watch your own file descriptor | `IOEvent` | `<SNFNetwork/IOEvent.h>` |
+
+`<SNFNetwork/ByteArray.h>` only forwards to `<SNFCore/ByteArray.h>`.
+
+## SNFHttpServer and SNFHttpClient (Linux)
+
+| Need | Use | Header |
+| --- | --- | --- |
+| HTTP server, static files, protocol upgrade | `HttpServer` | `<SNFHttpServer/HttpServer.h>` |
+| Request and response | `HttpRequest`, `HttpResponse` | `<SNFHttpServer/HttpRequest.h>`, `<SNFHttpServer/HttpResponse.h>` |
+| Asynchronous HTTP client, no TLS | `HttpClient` | `<SNFHttpClient/HttpClient.h>` |
+| Parsers, normally internal | `HttpRequestParser`, `HttpResponseParser` | `<SNFHttpServer/HttpRequestParser.h>`, `<SNFHttpClient/HttpResponseParser.h>` |
+
+## SNFWebSocket (Linux and WebAssembly)
+
+| Need | Use | Header |
+| --- | --- | --- |
+| WebSocket client or accepted peer | `WebSocket` | `<SNFWebSocket/WebSocket.h>` |
+| WebSocket server | `WebSocketServer` | `<SNFWebSocket/WebSocketServer.h>` |
+
+Internal: `<SNFWebSocket/WebSocketBackend.h>`, `<SNFWebSocket/WebSocketFrame.h>`,
+`<SNFWebSocket/WebSocketHandshake.h>`.
+
+## SNFJson
+
+Do not include nlohmann/json directly.
+
+| Need | Use | Header |
+| --- | --- | --- |
+| Parse, load, save | `JsonDocument` | `<SNFJson/JsonDocument.h>` |
+| Values | `JsonValue`, `JsonObject`, `JsonArray` | `<SNFJson/JsonValue.h>`, `<SNFJson/JsonObject.h>`, `<SNFJson/JsonArray.h>` |
+| Parse error details | `JsonParseError` | `<SNFJson/JsonParseError.h>` |
+| Convert to and from `Variant` | `toVariant`, `toJsonValue` | `<SNFJson/JsonVariant.h>` |
+
+Internal: `<SNFJson/JsonStorage.h>`.
+
+## SNFDatabase (`SNF_ENABLE_SQLITE`, `SNF_ENABLE_MYSQL`)
+
+| Need | Use | Header |
+| --- | --- | --- |
+| Common database interface | `SqlDatabase` | `<SNFDatabase/SqlDatabase.h>` |
+| SQLite | `SqliteDatabase` | `<SNFDatabase/SqliteDatabase.h>` |
+| MySQL, ping and reconnect | `MySqlDatabase` | `<SNFDatabase/MySqlDatabase.h>` |
+| Queries and prepared statements | `SqlQuery` | `<SNFDatabase/SqlQuery.h>` |
+| Queries off the event loop | `SqlConnectionPool` | `<SNFDatabase/SqlConnectionPool.h>` |
+| Editable table model | `SqlTableModel` | `<SNFDatabase/SqlTableModel.h>` |
+| Supplier of a database instance | `SqlDatabaseProvider`, `MySqlDatabaseManager` | `<SNFDatabase/SqlDatabaseProvider.h>`, `<SNFDatabase/MySqlDatabaseManager.h>` |
+
+## SNFSnmp (`SNF_ENABLE_SNMP`, Linux)
+
+| Need | Use | Header |
+| --- | --- | --- |
+| SNMPv3 get, set, walk | `SnmpV3Session` | `<SNFSnmp/SnmpV3Session.h>` |
+| Receive traps | `SnmpTrapReceiver` | `<SNFSnmp/SnmpTrapReceiver.h>` |
+| Configuration and credentials | `SnmpV3Config`, `SnmpV3Credentials` | `<SNFSnmp/SnmpV3Config.h>`, `<SNFSnmp/SnmpV3Credentials.h>` |
+| Data types | OID, value, variable binding, trap | `<SNFSnmp/SnmpOid.h>`, `<SNFSnmp/SnmpValue.h>`, `<SNFSnmp/SnmpVarBind.h>`, `<SNFSnmp/SnmpTrapInfo.h>`, `<SNFSnmp/SnmpTypes.h>` |
+
+## SNFWidgets (Dear ImGui, desktop and WebAssembly)
+
+| Need | Header |
+| --- | --- |
+| Application window and frame loop | `<SNFWidgets/ApplicationNode.h>`, `<SNFWidgets/WebApplicationNode.h>` |
+| Base widget | `<SNFWidgets/Widget.h>` |
+| Window, popup, modal | `<SNFWidgets/Window.h>` |
+| Layouts | `<SNFWidgets/Layout.h>`, `<SNFWidgets/Splitter.h>`, `<SNFWidgets/ScrollArea.h>` |
+| Pages | `<SNFWidgets/Tabs.h>`, `<SNFWidgets/StackedWidget.h>` |
+| Text | `<SNFWidgets/Label.h>`, `<SNFWidgets/LineEdit.h>`, `<SNFWidgets/TextEdit.h>` |
+| Buttons and choices | `<SNFWidgets/PushButton.h>`, `<SNFWidgets/CheckBox.h>`, `<SNFWidgets/RadioButton.h>`, `<SNFWidgets/ComboBox.h>` |
+| Numbers and progress | `<SNFWidgets/SpinBox.h>`, `<SNFWidgets/Slider.h>`, `<SNFWidgets/ProgressBar.h>` |
+| Dialogs and files | `<SNFWidgets/MessageBox.h>`, `<SNFWidgets/FileOpenButton.h>`, `<SNFWidgets/FileSaveButton.h>` |
+| Table view and form binding | `<SNFWidgets/TableView.h>`, `<SNFWidgets/DataWidgetMapper.h>` |
+| Dear ImGui demo | `<SNFWidgets/ImGuiDemoWindow.h>` |
+
+## SNFProfiler (`SNF_ENABLE_PROFILING`, Linux)
+
+| Need | Header |
+| --- | --- |
+| `TRACE_EVENT` and memory macros | `<Profiler/Macros.h>` |
+| Stream data to the dashboard | `<Profiler/ProfilerServer.h>` |
+| Host CPU, memory and network samples | `<Profiler/SysMonitor.h>` |
+
+Internal: `<Profiler/TraceEvent.h>`, `<Profiler/TraceBuffer.h>`, `<Profiler/MemoryTracker.h>`,
+`<Profiler/ProfilerNode.h>`, `<Profiler/Serialization.h>`, `<Profiler/integration.h>`.
+
+## Experimental (`SNF_EXPERIMENTAL`, API may change)
+
+`<SNFExperimental/AsyncTask.h>`, `<SNFExperimental/AsyncTaskSequence.h>`.
