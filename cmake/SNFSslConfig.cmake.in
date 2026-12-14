@@ -1,0 +1,14 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(OpenSSL 1.1.1)
+find_dependency(SNFCore CONFIG REQUIRED)
+find_dependency(SNFNetwork CONFIG REQUIRED)
+
+include("${CMAKE_CURRENT_LIST_DIR}/SNFSslTargets.cmake")
+
+if(TARGET SNFSsl AND NOT TARGET SNFSsl::SNFSsl)
+    add_library(SNFSsl::SNFSsl ALIAS SNFSsl)
+endif()
+
+check_required_components(SNFSsl)

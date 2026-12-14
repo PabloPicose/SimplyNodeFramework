@@ -33,6 +33,9 @@ option(SNF_ENABLE_MYSQL
 option(SNF_ENABLE_SNMP
     "Build the SNFSnmp module (requires net-snmp / libsnmp-dev)"
     OFF)
+option(SNF_ENABLE_SSL
+    "Build the SNFSsl module (requires OpenSSL 1.1.1 or newer)"
+    OFF)
 option(SNF_ENABLE_PROFILING
     "Build the SNFProfiler module (profiling with WebSocket dashboard)"
     OFF)
@@ -92,6 +95,9 @@ if(NOT SNF_WEB_ASSEMBLY)
     add_subdirectory(lib/HttpClient)
     if(SNF_ENABLE_SNMP)
         add_subdirectory(lib/Snmp)
+    endif()
+    if(SNF_ENABLE_SSL)
+        add_subdirectory(lib/Ssl)
     endif()
 endif()
 
@@ -181,6 +187,10 @@ if(NOT SNF_WEB_ASSEMBLY)
     # when net-snmp is unavailable and lib/Snmp returns early.
     if(TARGET SNFSnmp)
         snf_install_package_config(SNFSnmp)
+    endif()
+
+    if(TARGET SNFSsl)
+        snf_install_package_config(SNFSsl)
     endif()
 endif()
 
