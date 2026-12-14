@@ -5,6 +5,7 @@
  * @brief JSON document parsing, loading, saving, and formatting.
  */
 
+#include "SNFCore/Result.h"
 #include "SNFJson/JsonArray.h"
 #include "SNFJson/JsonObject.h"
 #include "SNFJson/JsonParseError.h"
@@ -29,6 +30,14 @@ public:
 
     static JsonDocument parse(std::string_view content);
     static JsonDocument fromFile(const std::string& filePath);
+
+    /**
+     * @brief Like parse(), but returns the error instead of throwing it.
+     *
+     * Errors without a position, such as a number out of range, have byte(),
+     * line() and column() equal to 0.
+     */
+    static Result<JsonDocument, JsonParseError> tryParse(std::string_view content);
 
     bool loadFromString(std::string_view content);
     bool load(const std::string& filePath);

@@ -224,10 +224,11 @@ void WebSocketServer::processPendingBuffer(const std::shared_ptr<PendingUpgrade>
     }
 
     if (!m_allowedOrigins.empty()) {
-        websocket::detail::HttpMessage message;
-        websocket::detail::parseHttpMessage(request, message, errorMessage);
-        const auto it = message.headers.find("origin");
-        if (it != message.headers.end()) {
+        // Cannot fail: the same request was parsed to validate it.
+        const auto parsed = websocket::detail::parseHttpMessage(request);
+        const auto& headers = parsed.value().headers;
+        const auto it = headers.find("origin");
+        if (it != headers.end()) {
             const std::string origin = toLowerAscii(it->second);
             if (std::find(m_allowedOrigins.begin(), m_allowedOrigins.end(), origin) == m_allowedOrigins.end()) {
                 pending->socket->write(std::string(kForbiddenResponse));

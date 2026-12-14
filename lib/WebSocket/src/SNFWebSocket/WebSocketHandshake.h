@@ -4,6 +4,8 @@
 #include <map>
 #include <string>
 
+#include "SNFCore/Result.h"
+
 namespace snf::websocket::detail {
 
 struct HttpMessage {
@@ -21,7 +23,7 @@ std::string buildClientHandshakeRequest(const std::string& host,
 
 std::string buildServerHandshakeResponse(const std::string& clientKey);
 
-bool parseHttpMessage(const std::string& raw, HttpMessage& message, std::string& errorMessage);
+Result<HttpMessage, std::string> parseHttpMessage(const std::string& raw);
 
 bool validateServerHandshakeResponse(const std::string& rawResponse,
                                      const std::string& expectedClientKey,

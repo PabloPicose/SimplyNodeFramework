@@ -93,6 +93,19 @@ JsonDocument JsonDocument::fromFile(const std::string& filePath)
     return parse(readFile(filePath));
 }
 
+Result<JsonDocument, JsonParseError> JsonDocument::tryParse(std::string_view content)
+{
+    using ParseResult = Result<JsonDocument, JsonParseError>;
+
+    try {
+        return ParseResult::ok(parse(content));
+    } catch (const JsonParseError& error) {
+        return ParseResult::err(error);
+    } catch (const nlohmann::json::exception& error) {
+        return ParseResult::err(JsonParseError(error.what(), 0, 0, 0));
+    }
+}
+
 bool JsonDocument::loadFromString(std::string_view content)
 {
     try {

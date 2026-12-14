@@ -112,3 +112,28 @@ TEST_F(JsonDocumentTest, LoadReturnsFalseForMissingFile)
     ASSERT_FALSE(document.load(path.string()));
     EXPECT_NE(document.errorText().find("Failed to open JSON file"), std::string::npos);
 }
+
+TEST_F(JsonDocumentTest, TryParseReturnsDocument)
+{
+    const auto result = JsonDocument::tryParse(R"({"name":"demo"})");
+
+    ASSERT_TRUE(result.isOk());
+    EXPECT_TRUE(result.value().isObject());
+}
+
+TEST_F(JsonDocumentTest, TryParseReturnsErrorWithPosition)
+{
+    const auto result = JsonDocument::tryParse("{\n  \"name\": }");
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().line(), 2u);
+    EXPECT_GT(result.error().column(), 1u);
+}
+
+TEST_F(JsonDocumentTest, TryParseReturnsErrorForNumberOutOfRange)
+{
+    const auto result = JsonDocument::tryParse("1e400");
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().line(), 0u);
+}

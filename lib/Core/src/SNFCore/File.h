@@ -7,6 +7,7 @@
  */
 
 #include "SNFCore/ByteArray.h"
+#include "SNFCore/Result.h"
 #include "SNFCore/Node.h"
 
 #include <cstdio>
@@ -52,6 +53,13 @@ public:
         PositionFailed
     };
 
+    /** @brief Cause of a failed static operation. */
+    struct Error
+    {
+        FileError code = FileError::NoError;
+        std::string message;  ///< Includes the path and, when known, the system error.
+    };
+
     explicit File(Node* parent = nullptr);
     explicit File(std::string filePath, Node* parent = nullptr);
     ~File() override;
@@ -77,6 +85,8 @@ public:
 
     static bool exists(const std::string& filePath);
     static std::optional<ByteArray> readAll(const std::string& filePath);
+    /** @brief Like readAll(), but returns why the file could not be read. */
+    static Result<ByteArray, Error> tryReadAll(const std::string& filePath);
     static bool readAll(const std::string& filePath, ByteArray& output);
     static bool writeAll(const std::string& filePath, const ByteArray& data);
     static bool remove(const std::string& filePath);

@@ -4,6 +4,7 @@
 #include "SNFCore/File.h"
 
 #include <chrono>
+#include <cstring>
 #include <cstddef>
 #include <filesystem>
 #include <string>
@@ -167,4 +168,46 @@ TEST_F(FileFixture, ReadsBinaryDataWithEmbeddedNullBytes)
 
     ASSERT_TRUE(content.has_value());
     EXPECT_EQ(toUInt8Vector(*content), expected);
+}
+
+TEST(FileTryReadAllTest, ReturnsContent)
+{
+    const auto path = std::filesystem::temp_directory_path() /
+                      ("snf_try_read_all_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    ASSERT_TRUE(File::writeAll(path.string(), ByteArray(std::string("hello"))));
+
+    const auto result = File::tryReadAll(path.string());
+    std::filesystem::remove(path);
+
+    ASSERT_TRUE(result.isOk());
+    EXPECT_EQ(result.value().toString(), "hello");
+}
+
+TEST(FileTryReadAllTest, ReportsMissingFileWithSystemError)
+{
+    const auto result = File::tryReadAll("/nonexistent/snf_missing");
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, File::FileError::OpenFailed);
+    EXPECT_NE(result.error().message.find("/nonexistent/snf_missing"), std::string::npos);
+    EXPECT_NE(result.error().message.find(std::strerror(ENOENT)), std::string::npos);
+}
+
+TEST(FileTryReadAllTest, ReportsEmptyPath)
+{
+    const auto result = File::tryReadAll("");
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, File::FileError::InvalidFilePath);
+}
+
+TEST(FileTryReadAllTest, RejectsDirectory)
+{
+    const std::string directory = std::filesystem::temp_directory_path().string();
+
+    const auto result = File::tryReadAll(directory);
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, File::FileError::ReadFailed);
+    EXPECT_FALSE(File::readAll(directory).has_value());
 }

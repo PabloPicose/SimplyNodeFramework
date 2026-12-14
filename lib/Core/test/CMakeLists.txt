@@ -18,6 +18,7 @@ add_executable(SNFCoreTests
     TempFileTests.cpp
     ByteArrayTests.cpp
     SpanTests.cpp
+    ResultTests.cpp
     LoggingTests.cpp
     LoggingStandaloneTests.cpp
     RotatingFileLogSinkTests.cpp

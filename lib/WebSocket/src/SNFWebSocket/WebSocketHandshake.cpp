@@ -338,20 +338,18 @@ std::string buildServerHandshakeResponse(const std::string& clientKey)
     return stream.str();
 }
 
-bool parseHttpMessage(const std::string& raw, HttpMessage& message, std::string& errorMessage)
+Result<HttpMessage, std::string> parseHttpMessage(const std::string& raw)
 {
-    message = {};
-    errorMessage.clear();
+    using ParseResult = Result<HttpMessage, std::string>;
+    HttpMessage message;
 
     std::istringstream stream(raw);
     if (!std::getline(stream, message.startLine)) {
-        errorMessage = "Missing HTTP start line";
-        return false;
+        return ParseResult::err("Missing HTTP start line");
     }
     message.startLine = trim(message.startLine);
     if (message.startLine.empty()) {
-        errorMessage = "Empty HTTP start line";
-        return false;
+        return ParseResult::err("Empty HTTP start line");
     }
 
     std::string line;
@@ -363,24 +361,27 @@ bool parseHttpMessage(const std::string& raw, HttpMessage& message, std::string&
 
         const auto colon = line.find(':');
         if (colon == std::string::npos) {
-            errorMessage = "Invalid HTTP header line";
-            return false;
+            return ParseResult::err("Invalid HTTP header line");
         }
 
         message.headers[toLower(trim(line.substr(0, colon)))] = trim(line.substr(colon + 1));
     }
 
-    return true;
+    return ParseResult::ok(std::move(message));
 }
 
 bool validateServerHandshakeResponse(const std::string& rawResponse,
                                      const std::string& expectedClientKey,
                                      std::string& errorMessage)
 {
-    HttpMessage message;
-    if (!parseHttpMessage(rawResponse, message, errorMessage)) {
+    errorMessage.clear();
+
+    const auto parsed = parseHttpMessage(rawResponse);
+    if (!parsed) {
+        errorMessage = parsed.error();
         return false;
     }
+    const HttpMessage& message = parsed.value();
 
     std::istringstream startLine(message.startLine);
     std::string protocol;
@@ -414,10 +415,14 @@ bool validateClientHandshakeRequest(const std::string& rawRequest,
 {
     clientKey.clear();
 
-    HttpMessage message;
-    if (!parseHttpMessage(rawRequest, message, errorMessage)) {
+    errorMessage.clear();
+
+    const auto parsed = parseHttpMessage(rawRequest);
+    if (!parsed) {
+        errorMessage = parsed.error();
         return false;
     }
+    const HttpMessage& message = parsed.value();
 
     std::istringstream startLine(message.startLine);
     std::string method;

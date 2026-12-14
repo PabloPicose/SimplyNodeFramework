@@ -96,3 +96,19 @@ TEST(WebSocketHandshakeTest, RejectsServerResponseWithWrongAccept)
     std::string error;
     EXPECT_FALSE(validateServerHandshakeResponse(response, "dGhlIHNhbXBsZSBub25jZQ==", error));
 }
+
+TEST(WebSocketHandshakeTest, ParsesHttpMessage)
+{
+    const auto result = parseHttpMessage("GET / HTTP/1.1\r\nHost:  example \r\n\r\n");
+
+    ASSERT_TRUE(result.isOk());
+    EXPECT_EQ(result.value().startLine, "GET / HTTP/1.1");
+    EXPECT_EQ(result.value().headers.at("host"), "example");
+}
+
+TEST(WebSocketHandshakeTest, ReportsInvalidHttpMessage)
+{
+    EXPECT_EQ(parseHttpMessage("").error(), "Missing HTTP start line");
+    EXPECT_EQ(parseHttpMessage("\r\n").error(), "Empty HTTP start line");
+    EXPECT_EQ(parseHttpMessage("GET / HTTP/1.1\r\nbroken\r\n\r\n").error(), "Invalid HTTP header line");
+}

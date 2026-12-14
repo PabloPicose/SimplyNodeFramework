@@ -352,19 +352,48 @@ bool File::exists(const std::string& filePath)
 
 std::optional<ByteArray> File::readAll(const std::string& filePath)
 {
-    if (filePath.empty()) {
+    auto result = tryReadAll(filePath);
+    if (! result) {
         return std::nullopt;
+    }
+
+    return std::move(result).value();
+}
+
+Result<ByteArray, File::Error> File::tryReadAll(const std::string& filePath)
+{
+    using ReadResult = Result<ByteArray, Error>;
+
+    if (filePath.empty()) {
+        return ReadResult::err({FileError::InvalidFilePath, "File path is empty"});
     }
 
     errno = 0;
     std::FILE* handle = std::fopen(filePath.c_str(), "rb");
     if (handle == nullptr) {
-        return std::nullopt;
+        return ReadResult::err({FileError::OpenFailed, systemErrorString("Failed to open file", filePath)});
     }
 
-    auto result = readAllFromHandle(handle, false);
+    // fopen() accepts a directory, whose reported size is not the size of any content.
+    struct stat status
+    {
+    };
+    if (::fstat(::fileno(handle), &status) == 0 && S_ISDIR(status.st_mode)) {
+        std::fclose(handle);
+        errno = EISDIR;
+        return ReadResult::err({FileError::ReadFailed, systemErrorString("Failed to read file", filePath)});
+    }
+
+    errno = 0;
+    auto content = readAllFromHandle(handle, false);
+    if (! content) {
+        Error error{FileError::ReadFailed, systemErrorString("Failed to read file", filePath)};
+        std::fclose(handle);
+        return ReadResult::err(std::move(error));
+    }
+
     std::fclose(handle);
-    return result;
+    return ReadResult::ok(std::move(*content));
 }
 
 bool File::readAll(const std::string& filePath, ByteArray& output)
