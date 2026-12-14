@@ -1,6 +1,6 @@
 # Plan: conexiones cifradas y certificados (SNFSsl)
 
-Estado: fases 1 a 4 hechas.
+Estado: fases 1 a 5 hechas.
 
 ## Objetivo
 
@@ -60,7 +60,7 @@ Ofrecer TLS y gestión de certificados con una API parecida a la de Qt (`QSslSoc
 ### 5. Empaquetado y CI
 
 - [x] `cmake/SNFSslConfig.cmake.in` con `find_dependency(OpenSSL)`.
-- [ ] Paquetes de desarrollo de OpenSSL en los workflows.
+- [x] Paquetes de desarrollo de OpenSSL en los workflows y `SNF_ENABLE_SSL` en el preset `actions`.
 
 ## Pendiente de decidir
 

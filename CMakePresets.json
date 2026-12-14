@@ -48,6 +48,7 @@
       "inherits": "native-debug",
       "binaryDir": "${sourceDir}/build/actions",
       "cacheVariables": {
+        "SNF_ENABLE_SSL": true,
         "CMAKE_BUILD_TYPE": "Debug",
         "SNF_ENABLE_TESTS": true,
         "SNF_WEB_ASSEMBLY": false,
