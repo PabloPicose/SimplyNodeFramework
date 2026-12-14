@@ -1,12 +1,13 @@
 #include "EventLoop.h"
 
+#include <SNFCore/EpollPoller.h>
 #include <SNFCore/Node.h>
 #include <SNFCore/NodePtr.h>
 #include <SNFCore/TimeLapse.h>
 #include <SNFCore/Timer.h>
-#include <SNFCore/EpollPoller.h>
 
 #include <algorithm>
+#include <limits>
 #include <memory>
 #include <utility>
 
@@ -26,7 +27,6 @@ EventLoop::EventLoop()
 
 EventLoop::~EventLoop()
 {
-    stopIoThread();
     delete m_timeLapse;
     m_timeLapse = nullptr;
 
@@ -67,8 +67,8 @@ void EventLoop::enqueueDelete(Node* node)
             }
         }
         m_nodesToDelete.push_back(node);
+        m_ioPoller->wakeUp();
     }
-    m_condition.notify_one();
 }
 
 void EventLoop::addNode(Node* node)
@@ -85,11 +85,8 @@ void EventLoop::removeNode(Node* node)
 
 void EventLoop::addRootNode(Node* node)
 {
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_rootNodes.push_back(node);
-    }
-    m_condition.notify_one();
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_rootNodes.push_back(node);
 }
 
 void EventLoop::removeRootNode(Node* node)
@@ -123,92 +120,47 @@ void EventLoop::run()
     // run again afterwards.
     m_running.store(true, std::memory_order_release);
     for (;;) {
+        runPendingWork();
 
-        // ── Active processing phase (measured by the profiler) ────────────
-        snf::profiler::detail::onEventLoopProcessingBegin();
-        m_timeLapse->start();
-
-        // Drain task queue.
-        Task task;
-        while (popNextTask(task)) {
-            task();
-            m_timeLapse->touch();
-        }
-
-        // Drain deferred deletes.
-        for (Node* node : takePendingDeletes()) {
-            NodePtr nodePtr(node);
-            if (nodePtr) {
-                delete node;
-                m_timeLapse->touch();
-            }
-        }
-
-        dispatchDueTimers();
-
-        for (ReadyIOEntry& readyIO : takeReadyIO()) {
-            if (readyIO.callback) {
-                readyIO.callback(readyIO.events);
-                m_timeLapse->touch();
-            }
-            markReadyIOHandled(readyIO.fd);
-        }
-
-        // Tick all root nodes.
-        std::vector<Node*> roots;
+        int timeoutMs = 0;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
-            roots = m_rootNodes;
-        }
-        for (Node* node : roots) {
-            node->run();
-            m_timeLapse->touch();
-        }
-
-        // ── End of active processing phase ───────────────────────────────
-        m_timeLapse->stop();
-        snf::profiler::detail::onEventLoopProcessingEnd();
-
-        // Block until there is work, a timer deadline, or a stop request.
-        // File-descriptor readiness is handled by the dedicated I/O thread,
-        // which posts tasks back to this owner loop.
-        bool stopRequested = false;
-        {
-            std::unique_lock<std::mutex> lock(m_mutex);
-            if (m_stop) {
-                stopRequested = true;
-                m_stop = false;
-            } else {
-                std::chrono::steady_clock::time_point nextDeadline;
-                if (m_manualTime.load()) {
-                    // The deadlines are not in real time: only queued work can wake the loop.
-                    m_condition.wait(lock, [this]() {
-                        return m_stop || ! m_tasks.empty() || ! m_nodesToDelete.empty() || ! m_readyIO.empty();
-                    });
-                } else if (nextTimerDeadlineLocked(nextDeadline)) {
-                    m_condition.wait_until(lock, nextDeadline, [this]() {
-                        return m_stop || ! m_tasks.empty() || ! m_nodesToDelete.empty() || ! m_readyIO.empty();
-                    });
-                } else {
-                    // A timer may be added from another thread between the
-                    // nextTimerDeadlineLocked check and this wait.  Include
-                    // !m_timers.empty() in the predicate so that the notify_one()
-                    // inside scheduleTimer() breaks us out — the next iteration will
-                    // then use wait_until with the proper deadline.
-                    m_condition.wait(lock, [this]() {
-                        return m_stop || ! m_tasks.empty() || ! m_nodesToDelete.empty() || ! m_readyIO.empty() || ! m_timers.empty();
-                    });
-                }
-                stopRequested = m_stop;
-                m_stop = false;
+            if (! m_stop) {
+                timeoutMs = waitTimeoutMsLocked();
             }
         }
 
-        if (stopRequested) {
+        // Block until fd readiness, a timer deadline or a wakeUp(). The events
+        // are discarded here: they are level-triggered, and runPendingWork()
+        // collects them again after running tasks and timers, which may have
+        // changed the set of watches.
+        m_ioPoller->wait(timeoutMs);
+
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_stop) {
+            m_stop = false;
             break;
         }
     }
     m_running.store(false, std::memory_order_release);
+}
+
+int EventLoop::waitTimeoutMsLocked() const
+{
+    if (! m_tasks.empty() || ! m_nodesToDelete.empty()) {
+        return 0;
+    }
+
+    // With manual time the deadlines are not in real time: only I/O and queued work wake the loop.
+    std::chrono::steady_clock::time_point deadline;
+    if (m_manualTime.load() || ! nextTimerDeadlineLocked(deadline)) {
+        return -1;
+    }
+
+    // Round up so that the loop never wakes before the deadline.
+    const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+    constexpr std::chrono::milliseconds::rep maxTimeout = std::numeric_limits<int>::max();
+    return static_cast<int>(std::clamp<std::chrono::milliseconds::rep>(remaining.count(), 0, maxTimeout));
 }
 
 void EventLoop::stop()
@@ -220,7 +172,6 @@ void EventLoop::stop()
     std::lock_guard<std::mutex> lock(m_mutex);
     m_stop = true;
     m_ioPoller->wakeUp();
-    m_condition.notify_all();
 }
 
 void EventLoop::runPendingWork()
@@ -247,13 +198,22 @@ void EventLoop::runPendingWork()
     // Fire any timers whose deadline has passed.
     dispatchDueTimers();
 
-    // Deliver I/O callbacks posted by the dedicated I/O thread.
-    for (ReadyIOEntry& readyIO : takeReadyIO()) {
-        if (readyIO.callback) {
-            readyIO.callback(readyIO.events);
+    // Deliver ready I/O.
+    for (const ReadyIOEntry& readyIO : pollReadyIO()) {
+        std::function<void(std::uint32_t)> callback;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            const auto it = m_ioWatches.find(readyIO.fd);
+            // An earlier callback may have removed this watch, or reused the fd.
+            if (it == m_ioWatches.end() || it->second.generation != readyIO.generation) {
+                continue;
+            }
+            callback = it->second.callback;
+        }
+        if (callback) {
+            callback(readyIO.events);
             m_timeLapse->touch();
         }
-        markReadyIOHandled(readyIO.fd);
     }
 
     // Tick all root nodes.
@@ -275,9 +235,14 @@ void EventLoop::post(EventLoop::Task t)
 {
     {
         std::lock_guard<std::mutex> lock(m_mutex);
+        // The loop never sleeps with tasks queued, so only the first one has to
+        // wake it. A syscall per post would let a busy producer starve the loop.
+        const bool wasEmpty = m_tasks.empty();
         m_tasks.push(std::move(t));
+        if (wasEmpty) {
+            m_ioPoller->wakeUp();
+        }
     }
-    m_condition.notify_one();
 }
 
 std::size_t EventLoop::pendingDeleteCount() const
@@ -317,20 +282,17 @@ void EventLoop::scheduleTimer(Timer* timer, std::chrono::steady_clock::time_poin
                 m_timers.begin(), m_timers.end(), [timer](const TimerEntry& entry) { return entry.timer == timer; }),
             m_timers.end());
         m_timers.push_back(TimerEntry{timer, deadline, generation});
+        m_ioPoller->wakeUp();
     }
-    m_condition.notify_one();
 }
 
 void EventLoop::cancelTimer(Timer* timer)
 {
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_timers.erase(
-            std::remove_if(
-                m_timers.begin(), m_timers.end(), [timer](const TimerEntry& entry) { return entry.timer == timer; }),
-            m_timers.end());
-    }
-    m_condition.notify_one();
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_timers.erase(
+        std::remove_if(
+            m_timers.begin(), m_timers.end(), [timer](const TimerEntry& entry) { return entry.timer == timer; }),
+        m_timers.end());
 }
 
 std::chrono::steady_clock::time_point EventLoop::now() const
@@ -349,7 +311,7 @@ void EventLoop::enableManualTime()
     }
     m_manualNow.store(std::chrono::steady_clock::now().time_since_epoch().count());
     m_manualTime.store(true);
-    m_condition.notify_one();
+    m_ioPoller->wakeUp();
 }
 
 void EventLoop::advanceTime(std::chrono::milliseconds delay)
@@ -411,12 +373,10 @@ void EventLoop::registerIO(int fd, std::uint32_t events, std::function<void(std:
 
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        m_ioWatches[fd] = IOWatchEntry{events, std::move(callback), false};
+        m_ioWatches[fd] = IOWatchEntry{events, std::move(callback), ++m_ioGeneration};
     }
 
     m_ioPoller->addOrUpdate(fd, events);
-    m_ioPoller->wakeUp();
-    ensureIoThreadRunning();
 }
 
 void EventLoop::modifyIO(int fd, std::uint32_t events)
@@ -435,7 +395,6 @@ void EventLoop::modifyIO(int fd, std::uint32_t events)
     }
 
     m_ioPoller->addOrUpdate(fd, events);
-    m_ioPoller->wakeUp();
 }
 
 void EventLoop::unregisterIO(int fd)
@@ -451,14 +410,9 @@ void EventLoop::unregisterIO(int fd)
             return;
         }
         m_ioWatches.erase(it);
-        m_readyIO.erase(std::remove_if(m_readyIO.begin(),
-                                       m_readyIO.end(),
-                                       [fd](const ReadyIOEntry& entry) { return entry.fd == fd; }),
-                        m_readyIO.end());
     }
 
     m_ioPoller->remove(fd);
-    m_ioPoller->wakeUp();
 }
 
 bool EventLoop::hasIOWatch(int fd) const
@@ -472,15 +426,13 @@ bool EventLoop::hasPendingWork() const
 {
     // Caller must not hold m_mutex.
     std::lock_guard<std::mutex> lock(m_mutex);
-    return ! m_tasks.empty() || ! m_nodesToDelete.empty() || ! m_timers.empty() || ! m_ioWatches.empty()
-        || ! m_readyIO.empty();
+    return ! m_tasks.empty() || ! m_nodesToDelete.empty() || ! m_timers.empty() || ! m_ioWatches.empty();
 }
 
 bool EventLoop::hasPendingWorkLocked() const
 {
     // Caller must hold m_mutex.
-    return ! m_tasks.empty() || ! m_nodesToDelete.empty() || ! m_timers.empty() || ! m_ioWatches.empty()
-        || ! m_readyIO.empty();
+    return ! m_tasks.empty() || ! m_nodesToDelete.empty() || ! m_timers.empty() || ! m_ioWatches.empty();
 }
 
 bool EventLoop::popNextTask(Task& task)
@@ -552,94 +504,21 @@ void EventLoop::dispatchDueTimers()
     }
 }
 
-std::vector<EventLoop::ReadyIOEntry> EventLoop::takeReadyIO()
+std::vector<EventLoop::ReadyIOEntry> EventLoop::pollReadyIO()
 {
-    std::lock_guard<std::mutex> lock(m_mutex);
+    const std::vector<EpollPoller::Event> nativeEvents = m_ioPoller->wait(0);
+
     std::vector<ReadyIOEntry> ready;
-    ready.swap(m_readyIO);
-    return ready;
-}
-
-void EventLoop::markReadyIOHandled(int fd)
-{
-    if (fd < 0) {
-        return;
-    }
+    ready.reserve(nativeEvents.size());
 
     std::lock_guard<std::mutex> lock(m_mutex);
-    auto it = m_ioWatches.find(fd);
-    if (it != m_ioWatches.end()) {
-        it->second.queued = false;
-    }
-}
-
-void EventLoop::ensureIoThreadRunning()
-{
-#if !defined(SNF_PLATFORM_WEB)
-    bool shouldStart = false;
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        if (! m_ioThreadStarted) {
-            m_ioThreadStarted = true;
-            m_ioThreadStop.store(false);
-            shouldStart = true;
+    for (const EpollPoller::Event& event : nativeEvents) {
+        const auto it = m_ioWatches.find(event.fd);
+        if (it != m_ioWatches.end()) {
+            ready.push_back(ReadyIOEntry{event.fd, event.events, it->second.generation});
         }
     }
-
-    if (shouldStart) {
-        m_ioThread = std::thread([this]() { ioThreadMain(); });
-    }
-#endif
-}
-
-void EventLoop::stopIoThread()
-{
-#if !defined(SNF_PLATFORM_WEB)
-    m_ioThreadStop.store(true);
-    if (m_ioPoller) {
-        m_ioPoller->wakeUp();
-    }
-
-    if (m_ioThread.joinable() && m_ioThread.get_id() != std::this_thread::get_id()) {
-        m_ioThread.join();
-    }
-
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_ioThreadStarted = false;
-    }
-#endif
-}
-
-void EventLoop::ioThreadMain()
-{
-#if !defined(SNF_PLATFORM_WEB)
-    while (! m_ioThreadStop.load()) {
-        const std::vector<EpollPoller::Event> nativeEvents = m_ioPoller->wait(-1);
-        if (nativeEvents.empty()) {
-            continue;
-        }
-
-        bool queuedWork = false;
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            for (const EpollPoller::Event& event : nativeEvents) {
-                auto it = m_ioWatches.find(event.fd);
-                if (it == m_ioWatches.end() || it->second.queued) {
-                    continue;
-                }
-
-                it->second.queued = true;
-                m_readyIO.push_back(ReadyIOEntry{event.fd, event.events, it->second.callback});
-                queuedWork = true;
-            }
-        }
-
-        if (queuedWork) {
-            m_condition.notify_one();
-        }
-    }
-#endif
+    return ready;
 }
 
 }  // namespace snf

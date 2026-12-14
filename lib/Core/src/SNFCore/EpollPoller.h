@@ -3,6 +3,11 @@
 #include <cstdint>
 #include <vector>
 
+#ifdef __EMSCRIPTEN__
+#include <condition_variable>
+#include <mutex>
+#endif
+
 namespace snf {
 
 class EpollPoller
@@ -27,6 +32,11 @@ private:
 private:
     int m_epollFd = -1;
     int m_wakeupFd = -1;
+#ifdef __EMSCRIPTEN__
+    std::mutex m_mutex;
+    std::condition_variable m_condition;
+    bool m_wakeupPending = false;
+#endif
 };
 
 }  // namespace snf
