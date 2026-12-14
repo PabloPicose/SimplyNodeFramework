@@ -113,6 +113,9 @@ public:
     Application* app = nullptr;
 };
 
+// Socket signals are delivered in a later turn of the loop.
+void runPendingWork() { Application::instance()->getOrCreateCurrentThreadEventLoop()->runPendingWork(); }
+
 }  // namespace
 
 // ============================================================================
@@ -134,6 +137,8 @@ TEST_F(LocalSocketPlainFixture, connectToNonExistentPathEmitsError)
 
     socket.connectToPath("/tmp/snf_no_such_socket_XXXXXX.sock");
 
+    runPendingWork();
+
     // Error state must be set synchronously (path doesn't exist).
     EXPECT_EQ(socket.state(), LocalSocketState::Error);
     EXPECT_FALSE(receivedError.empty());
@@ -148,6 +153,7 @@ TEST_F(LocalSocketPlainFixture, connectToTooLongPathEmitsError)
 
     // 108 chars exceeds the 107-byte limit for sun_path on Linux.
     socket.connectToPath(std::string(108, 'x'));
+    runPendingWork();
 
     EXPECT_TRUE(gotError);
     EXPECT_EQ(socket.state(), LocalSocketState::Error);
@@ -229,6 +235,8 @@ TEST_F(LocalSocketExternalFixture, connectToPathSucceeds)
     socket.connectToPath(m_serverPath);
 
     // UNIX domain sockets connect synchronously.
+    EXPECT_EQ(socket.state(), LocalSocketState::Connected);
+    runPendingWork();
     EXPECT_TRUE(connectedSignal);
     EXPECT_EQ(socket.state(), LocalSocketState::Connected);
 }
@@ -241,11 +249,13 @@ TEST_F(LocalSocketExternalFixture, closeTransitionsToDisconnected)
     socket.connected.connect([&] { connectedSignal = true; });
     socket.connectToPath(m_serverPath);
 
+    runPendingWork();
     ASSERT_TRUE(connectedSignal);
 
     bool disconnectedSignal = false;
     socket.disconnected.connect([&] { disconnectedSignal = true; });
     socket.close();
+    runPendingWork();
 
     EXPECT_EQ(socket.state(), LocalSocketState::Disconnected);
     EXPECT_TRUE(disconnectedSignal);
@@ -261,8 +271,10 @@ TEST_F(LocalSocketExternalFixture, disconnectedSignalEmittedOnClose)
     socket.connected.connect([&] { connectedSignal = true; });
     socket.connectToPath(m_serverPath);
 
+    runPendingWork();
     ASSERT_TRUE(connectedSignal);
     socket.close();
+    runPendingWork();
     EXPECT_TRUE(disconnected);
 }
 
@@ -354,11 +366,12 @@ TEST_F(LocalSocketFixture, connectAndReceiveConnectedSignal)
     bool connectedSignal = false;
     client.connected.connect([&] { connectedSignal = true; });
 
-    // UNIX domain sockets connect synchronously — signal fires before app->run().
+    // UNIX domain sockets connect synchronously; the signal comes with the loop.
     client.connectToPath(m_serverPath);
 
-    EXPECT_TRUE(connectedSignal);
     EXPECT_EQ(client.state(), LocalSocketState::Connected);
+    runPendingWork();
+    EXPECT_TRUE(connectedSignal);
 
     // Give the server one pass to accept (cleanup).
     Timer t;
@@ -593,6 +606,7 @@ TEST_F(LocalSocketPlainFixture, queuedByteArraysFlushInFifoOrder)
         }
     }
 
+    runPendingWork();
     ::close(descriptors[1]);
 
     ASSERT_EQ(received.size(), firstSize + secondSize + thirdSize);
@@ -650,7 +664,10 @@ TEST_F(LocalSocketPlainFixture, closeClearsPendingByteArrayQueue)
     ::close(descriptors[1]);
 
     EXPECT_EQ(socket.state(), LocalSocketState::Disconnected);
-    EXPECT_EQ(totalBytesWritten, received.size());
+    // close() sends what fits without waiting and drops the rest.
+    runPendingWork();
+    EXPECT_EQ(socket.bytesToWrite(), 0u);
+    EXPECT_LE(totalBytesWritten, received.size());
     EXPECT_LT(received.size(), first.size() + second.size());
     EXPECT_TRUE(std::all_of(received.begin(), received.end(),
                             [](std::uint8_t byte) { return byte == static_cast<std::uint8_t>('A'); }));

@@ -54,12 +54,6 @@
  */
 
 /**
- * @defgroup SNFNetwork_IO I/O Events
- * @ingroup SNFNetwork
- * @brief File-descriptor watcher base class (IOEvent) and associated flags.
- */
-
-/**
  * @defgroup SNFNetwork_TCP TCP Networking
  * @ingroup SNFNetwork
  * @brief Non-blocking TCP server (TcpServer) and client/accepted socket

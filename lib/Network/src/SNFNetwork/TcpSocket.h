@@ -6,16 +6,14 @@
  * @ingroup SNFNetwork_TCP
  */
 
-#include "SNFNetwork/ByteArray.h"
-#include "SNFNetwork/HostAddress.h"
-#include "SNFNetwork/IOEvent.h"
-
 #include <cstddef>
 #include <cstdint>
-#include <deque>
-#include <mutex>
 #include <string>
 #include <vector>
+
+#include "SNFCore/StreamDevice.h"
+#include "SNFNetwork/ByteArray.h"
+#include "SNFNetwork/HostAddress.h"
 
 struct sockaddr_storage;
 
@@ -59,7 +57,7 @@ enum class TcpSocketState {
  * @note A `TcpSocket` is bound to its owner thread. All signal emissions and
  *       I/O callbacks occur on that thread.
  */
-class TcpSocket : public IOEvent
+class TcpSocket : public StreamDevice
 {
 public:
     /**
@@ -78,12 +76,6 @@ public:
     explicit TcpSocket(int adoptedFd, bool blocking = false, Node* parent = nullptr);
     ~TcpSocket() override;
 
-    /** @brief Switches the socket between blocking and non-blocking mode. */
-    void setBlocking(bool blocking);
-
-    /** @brief Returns `true` if the socket is in blocking mode. */
-    bool isBlocking() const;
-
     /**
      * @brief Initiates a non-blocking connection to @p hostAddress on @p port.
      *
@@ -97,41 +89,6 @@ public:
     /** @brief Overload accepting a raw host string. */
     void connectToHost(const std::string& host, std::uint16_t port);
 
-    /**
-     * @brief Closes the connection and resets the socket to `Disconnected`.
-     *
-     * `disconnected` is emitted if the socket was connected.
-     */
-    void close();
-
-    /**
-     * @brief Queues @p data for asynchronous transmission.
-     * @return Number of bytes accepted into the write buffer.
-     */
-    std::size_t write(ByteArray data);
-
-    /** @brief Overload accepting an unsigned-byte vector. */
-    std::size_t write(const std::vector<std::uint8_t>& data);
-
-    /** @brief Overload accepting a UTF-8 string. */
-    std::size_t write(const std::string& data);
-
-    /**
-     * @brief Returns the number of queued bytes not yet handed to the kernel.
-     *
-     * `close()` tries once to send them and discards the rest; callers that need
-     * a graceful shutdown can wait for `bytesWritten` until this returns 0.
-     */
-    std::size_t bytesToWrite() const;
-
-    /**
-     * @brief Reads and returns all data currently in the read buffer.
-     *
-     * Typically called from a `readyRead` slot. Returns an empty vector if
-     * no data is available.
-     */
-    ByteArray readAll();
-
     /** @brief Returns the current connection state. */
     TcpSocketState state() const;
 
@@ -141,93 +98,13 @@ public:
     /** @brief Returns the connected peer port, or 0 if disconnected. */
     std::uint16_t peerPort() const;
 
-    Signal<>            connected;     ///< Emitted when the TCP handshake completes.
-    Signal<>            disconnected;  ///< Emitted when the connection is closed.
-    Signal<>            readyRead;     ///< Emitted when data is available in the read buffer.
-    Signal<std::size_t> bytesWritten;  ///< Emitted with the number of bytes successfully sent.
-    Signal<std::string> errorOccurred; ///< Emitted with a message when an error occurs.
-
 protected:
-    /** @cond INTERNAL */
-    void handleEvents(std::uint32_t nativeEvents) override;
-    /** @endcond */
-
-    /**
-     * @brief Transforms bytes received from the network before they are buffered.
-     * @return Bytes to append to the read buffer. An empty result emits no `readyRead`.
-     */
-    virtual ByteArray decodeIncoming(ByteArray data);
-
-    /**
-     * @brief Transforms bytes passed to `write()` before they are queued for sending.
-     * @return Bytes to send. Return an empty array to hold the data back.
-     */
-    virtual ByteArray encodeOutgoing(ByteArray data);
-
-    /** @brief Called when the connection is established, before `connected` is emitted. */
-    virtual void onConnectionEstablished();
-
-    /**
-     * @brief Called by `close()` on a connected socket, while `writeRaw()` still works.
-     */
-    virtual void onAboutToClose();
-
-    /**
-     * @brief Called once when a connecting or connected socket stops being so,
-     *        whether it was closed, lost or failed.
-     */
-    virtual void onConnectionClosed();
-
-    /**
-     * @brief Ends the connection once the current `decodeIncoming()` result has
-     *        been buffered, as if the peer had closed it.
-     * @note Only meaningful when called from `decodeIncoming()`.
-     */
-    void closeAfterDelivery();
-
-    /**
-     * @brief Called when @p wireBytes have been sent. The default emits `bytesWritten`.
-     *
-     * Subclasses that change the data size override this and report the
-     * application byte count through `notifyBytesWritten()`.
-     */
-    virtual void onBytesSent(std::size_t wireBytes);
-
-    /**
-     * @brief Queues bytes for sending without passing them through `encodeOutgoing()`.
-     * @note Must be called on the owner thread.
-     */
-    void writeRaw(ByteArray data);
-
-    /** @brief Emits `bytesWritten` with @p written. */
-    void notifyBytesWritten(std::size_t written);
+    void onConnectFailed(int errorCode) override;
 
 private:
     void connectNextCandidate(int lastError);
-    bool flushPendingWrites();
-    void handleReadable();
-    void deliverAndDisconnect(bool hasNewData);
-    void drainWriteQueue();
-    void handleWritable();
-    void applyConnectedState();
-    void applyDisconnectedState(bool emitSignal);
-    bool transitionToDisconnected(bool emitSignal);
-    void failWithErrno(const std::string& prefix, int errorCode);
-    void updateInterestForState();
-    void emitConnected();
-    void emitDisconnected();
-    void emitReadyRead();
-    void emitBytesWritten(std::size_t written);
-    void emitErrorOccurred(std::string message);
-    void adoptConnectedDescriptor(int fd);
 
 private:
-    mutable std::mutex m_mutex;
-    bool m_blocking = false;
-    bool m_closeAfterDelivery = false;  ///< Owner thread only.
-    TcpSocketState m_state = TcpSocketState::Disconnected;
-    ByteArray::Storage m_readBuffer;
-    std::deque<ByteArray> m_writeQueue;
     std::vector<sockaddr_storage> m_candidates;  ///< Resolved addresses. Owner thread only.
     std::size_t m_nextCandidate = 0;             ///< Owner thread only.
 };
