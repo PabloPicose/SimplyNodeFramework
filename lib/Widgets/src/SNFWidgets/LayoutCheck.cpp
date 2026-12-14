@@ -1,6 +1,7 @@
 #include "SNFWidgets/LayoutCheck.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <typeinfo>
@@ -135,7 +136,7 @@ std::string describe(const detail::LayoutRecord& record)
     return text + rect;
 }
 
-std::string pixels(float value) { return std::to_string(static_cast<int>(value + 0.5f)) + " px"; }
+std::string pixels(float value) { return std::to_string(std::lround(value)) + " px"; }
 
 bool scrollsHorizontally(const Widget& widget)
 {
