@@ -220,14 +220,13 @@ void TcpSocket::close()
         return;
     }
 
-    const bool wasConnected = state() == TcpSocketState::Connected;
-    if (wasConnected) {
+    if (state() == TcpSocketState::Connected) {
         onAboutToClose();
         drainWriteQueue();
     }
 
-    // A send failure inside onAboutToClose() already left the Connected state.
-    const bool shouldEmit = transitionToDisconnected(true) || wasConnected;
+    // False if a send failure above already disconnected.
+    const bool shouldEmit = transitionToDisconnected(true);
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_readBuffer.clear();
@@ -463,7 +462,8 @@ bool TcpSocket::flushPendingWrites()
             continue;
         }
 
-        failWithErrno("send() failed", errno);
+        // Not failWithErrno(): leaving Connected first would suppress `disconnected`.
+        emitErrorOccurred(std::string("send() failed: ") + std::strerror(errno));
         applyDisconnectedState(true);
         return false;
     }
@@ -524,7 +524,7 @@ void TcpSocket::handleReadable()
     }
 
     if (readError != 0) {
-        failWithErrno("recv() failed", readError);
+        emitErrorOccurred(std::string("recv() failed: ") + std::strerror(readError));
         deliverAndDisconnect(appended);
         return;
     }
