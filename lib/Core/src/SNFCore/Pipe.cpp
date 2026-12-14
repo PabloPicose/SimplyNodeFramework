@@ -1,5 +1,6 @@
 #include "SNFCore/Pipe.h"
 
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <unistd.h>
@@ -57,7 +58,16 @@ ssize_t Pipe::writeSome(int fd, const void* data, std::size_t size, bool /*dontW
     return written;
 }
 
-ssize_t Pipe::readSome(int fd, void* buffer, std::size_t size) { return ::read(fd, buffer, size); }
+ssize_t Pipe::readSome(int fd, void* buffer, std::size_t size)
+{
+    // read() would wait on a blocking pipe with nothing to deliver.
+    pollfd ready{fd, POLLIN, 0};
+    if (::poll(&ready, 1, 0) == 0) {
+        errno = EAGAIN;
+        return -1;
+    }
+    return ::read(fd, buffer, size);
+}
 
 void Pipe::onWriteFailed(int errorCode)
 {

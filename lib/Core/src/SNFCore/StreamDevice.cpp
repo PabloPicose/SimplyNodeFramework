@@ -60,6 +60,7 @@ bool StreamDevice::openDescriptor(int fd)
         return false;
     }
 
+    ++m_descriptorChanges;
     m_watcher->setDescriptor(fd);
     return true;
 }
@@ -88,6 +89,7 @@ void StreamDevice::adoptDescriptor(int fd)
 
 void StreamDevice::releaseDescriptor()
 {
+    ++m_descriptorChanges;
     m_watcher->stop();
     m_watcher->setDescriptor(-1);
 }
@@ -129,7 +131,11 @@ ssize_t StreamDevice::writeSome(int fd, const void* data, std::size_t size, bool
     return ::send(fd, data, size, flags);
 }
 
-ssize_t StreamDevice::readSome(int fd, void* buffer, std::size_t size) { return ::recv(fd, buffer, size, 0); }
+ssize_t StreamDevice::readSome(int fd, void* buffer, std::size_t size)
+{
+    // The caller reads until there is nothing left, also on a blocking socket.
+    return ::recv(fd, buffer, size, MSG_DONTWAIT);
+}
 
 void StreamDevice::handleEvents(std::uint32_t nativeEvents)
 {
@@ -160,8 +166,10 @@ void StreamDevice::handleEvents(std::uint32_t nativeEvents)
     // the disconnect itself once the read returns 0.
     if (m_readable && (nativeEvents & (EPOLLIN | failureEvents)) != 0u && streamState() == StreamState::Connected) {
         const NodePtr<StreamDevice> self(this);
+        const std::uint64_t changes = m_descriptorChanges;
         handleReadable();
-        if (! self || streamState() != StreamState::Connected) {
+        // A slot may have reopened the device: the rest of this wakeup belongs to the old descriptor.
+        if (! self || changes != m_descriptorChanges || streamState() != StreamState::Connected) {
             return;
         }
     }

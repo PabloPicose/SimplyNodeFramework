@@ -92,8 +92,8 @@ public:
      *
      * The data is written and synced to a temporary file that is then renamed over the target, so a
      * crash leaves the old content or the new one. The permissions are kept and symbolic links are
-     * followed; other hard links keep the old content. Devices, pipes and files whose directory
-     * does not allow creating the temporary are overwritten in place.
+     * followed; other hard links keep the old content. A file without write permission is not replaced. Devices, pipes
+     * and files whose directory does not allow creating the temporary are overwritten in place.
      */
     static bool writeAll(const std::string& filePath, const ByteArray& data);
     static bool remove(const std::string& filePath);

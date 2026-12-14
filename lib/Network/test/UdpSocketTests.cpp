@@ -744,3 +744,26 @@ TEST_F(UdpSocketFixture, closeInsideReadyReadDiscardsPendingDatagrams)
     EXPECT_FALSE(receiver.hasPendingDatagram());
     EXPECT_EQ(receiver.state(), UdpSocketState::Unbound);
 }
+
+TEST_F(UdpSocketFixture, receivingOnABlockingSocketDoesNotBlockTheLoop)
+{
+    UdpSocket sender;
+    UdpSocket receiver(true);
+    ASSERT_TRUE(receiver.bind(HostAddress::LocalHost, 0));
+    ASSERT_TRUE(sender.bind(HostAddress::LocalHost, 0));
+
+    std::string received;
+    receiver.readyRead.connect([&]() {
+        received += receiver.pendingDatagram().data().toString();
+        if (EventLoop* loop = receiver.ownerEventLoop()) {
+            loop->post([loop]() { loop->stop(); });
+        }
+    });
+    sender.sendDatagram("hi", HostAddress::LocalHost, receiver.boundPort());
+
+    Timer shutdown;
+    armShutdown(shutdown, 2s);
+    app->run();
+
+    EXPECT_EQ(received, "hi");
+}

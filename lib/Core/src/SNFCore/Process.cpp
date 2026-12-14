@@ -191,6 +191,11 @@ bool Process::waitForFinished(int timeoutMs)
             return true;
         }
 
+        if (m_exitStatus) {
+            finishExit();
+            return true;
+        }
+
         const int pid = processId();
         if (pid <= 0) {
             return state() == ProcessState::NotRunning;
@@ -596,10 +601,26 @@ void Process::handleChildExit(int waitStatus)
     }
 
     m_stdin->close();
+    m_exitStatus = waitStatus;
+    finishExit();
+}
 
+void Process::finishExit()
+{
+    // Delivering the remaining output runs slots. One that calls waitForFinished() completes the
+    // exit there, and may start the process again: nothing is left to do for this run then.
     m_stdout->readPending();
-    m_stdout->close();
+    if (! m_exitStatus) {
+        return;
+    }
     m_stderr->readPending();
+    if (! m_exitStatus) {
+        return;
+    }
+
+    const int waitStatus = *m_exitStatus;
+    m_exitStatus.reset();
+    m_stdout->close();
     m_stderr->close();
 
     ProcessExitStatus exitStatus = ProcessExitStatus::CrashExit;

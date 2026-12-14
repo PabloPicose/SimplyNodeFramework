@@ -307,3 +307,55 @@ TEST_F(ProcessFixture, writingToAChildThatClosedItsInputDoesNotKillTheParent)
     process.terminate();
     EXPECT_TRUE(runWithTimeout(4s));
 }
+
+namespace {
+
+/** Restarts @p process from the first output it delivers, and collects the output of the second run. */
+void restartOnFirstOutput(Process& process, int& runs, std::string& secondOutput)
+{
+    process.readyReadStandardOutput.connect([&]() {
+        const std::string output = process.readAllStandardOutput().toString();
+        if (runs == 1) {
+            runs = 2;
+            EXPECT_TRUE(process.waitForFinished(1000));
+            EXPECT_TRUE(process.start("/bin/sh", {"-c", "sleep 0.2; echo second"}));
+        } else {
+            secondOutput += output;
+        }
+    });
+    process.finished.connect([&](int, ProcessExitStatus) {
+        if (runs == 2 && ! secondOutput.empty()) {
+            if (EventLoop* loop = process.ownerEventLoop()) {
+                loop->stop();
+            }
+        }
+    });
+}
+
+}  // namespace
+
+TEST_F(ProcessFixture, canBeRestartedFromItsOutputSlot)
+{
+    Process process;
+    int runs = 1;
+    std::string secondOutput;
+    restartOnFirstOutput(process, runs, secondOutput);
+
+    ASSERT_TRUE(process.start("/bin/sh", {"-c", "echo first"}));
+    std::this_thread::sleep_for(100ms);  // output and hang-up in the same wakeup
+    EXPECT_TRUE(runWithTimeout(3s));
+    EXPECT_EQ(secondOutput, "second\n");
+}
+
+TEST_F(ProcessFixture, canBeRestartedWhileItsExitIsBeingDelivered)
+{
+    Process process;
+    int runs = 1;
+    std::string secondOutput;
+    restartOnFirstOutput(process, runs, secondOutput);
+
+    ASSERT_TRUE(process.start("/bin/sh", {"-c", "echo first"}));
+    EXPECT_TRUE(process.waitForFinished(2000));  // delivers the output itself
+    EXPECT_TRUE(runWithTimeout(3s));
+    EXPECT_EQ(secondOutput, "second\n");
+}

@@ -822,3 +822,28 @@ TEST(LocalSocketPeerClose, DataSentJustBeforeCloseIsDelivered)
     EXPECT_EQ(received, "bye");
     EXPECT_EQ(socket.state(), LocalSocketState::Disconnected);
 }
+
+// Reading must stop when there is nothing left, or a blocking socket holds the loop forever.
+TEST(LocalSocketBlocking, receivingDataDoesNotBlockTheLoop)
+{
+    Application app(0, nullptr);
+
+    int fds[2] = {-1, -1};
+    ASSERT_EQ(::socketpair(AF_UNIX, SOCK_STREAM, 0, fds), 0);
+
+    LocalSocket socket(fds[0], true);
+    std::string received;
+    socket.readyRead.connect([&]() {
+        received += socket.readAll().toString();
+        app.quit();
+    });
+    ASSERT_EQ(::send(fds[1], "hi", 2, MSG_NOSIGNAL), 2);
+
+    Timer timer;
+    armShutdown(timer, 2s);
+    app.run();
+
+    EXPECT_EQ(received, "hi");
+    socket.close();
+    ::close(fds[1]);
+}

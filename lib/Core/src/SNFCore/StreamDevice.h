@@ -124,7 +124,7 @@ protected:
     /** @brief One write attempt; with @p dontWait it must not block. send(2) by default. */
     virtual ssize_t writeSome(int fd, const void* data, std::size_t size, bool dontWait);
 
-    /** @brief One read attempt. recv(2) by default. */
+    /** @brief One read attempt, which must not block. recv(2) by default. */
     virtual ssize_t readSome(int fd, void* buffer, std::size_t size);
 
     virtual ByteArray decodeIncoming(ByteArray data);
@@ -168,6 +168,7 @@ private:
     bool m_closeAfterDelivery = false;  ///< Owner thread only.
     bool m_directSignals = false;
     bool m_readable = true;
+    std::uint64_t m_descriptorChanges = 0;  ///< Owner thread only.
     StreamState m_state = StreamState::Disconnected;
     ByteArray::Storage m_readBuffer;
     std::deque<ByteArray> m_writeQueue;

@@ -583,7 +583,7 @@ void UdpSocket::handleReadable()
         message.msg_control = control;
         message.msg_controllen = sizeof(control);
 
-        const ssize_t readBytes = ::recvmsg(fd, &message, 0);
+        const ssize_t readBytes = ::recvmsg(fd, &message, MSG_DONTWAIT);
 
         if (readBytes > 0) {
             std::string senderHost = addressToString(senderAddr);

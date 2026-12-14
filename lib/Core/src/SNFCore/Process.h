@@ -6,13 +6,14 @@
  * @ingroup SNFCore_Process
  */
 
-#include <SNFCore/Connection.h>
 #include <SNFCore/ByteArray.h>
+#include <SNFCore/Connection.h>
 #include <SNFCore/Node.h>
 
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -109,6 +110,7 @@ private:
     void beginExitPolling();
     void pollChildExit();
     void handleChildExit(int waitStatus);
+    void finishExit();
 
     void cleanupProcessResources();
 
@@ -125,6 +127,7 @@ private:
 
     ProcessState m_state = ProcessState::NotRunning;
     int m_pid = -1;
+    std::optional<int> m_exitStatus;  ///< Set while the exit is being delivered.
 
     bool m_mergedChannels = false;
     bool m_inheritParentEnvironment = true;

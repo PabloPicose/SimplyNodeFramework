@@ -1,4 +1,6 @@
 #include <gtest/gtest.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <chrono>
 #include <cstddef>
@@ -268,4 +270,63 @@ TEST_F(FileFixture, writeAllDoesNotReplaceADevice)
 {
     ASSERT_TRUE(File::writeAll("/dev/null", ByteArray(std::string("x"))));
     EXPECT_TRUE(std::filesystem::is_character_file("/dev/null"));
+}
+
+TEST_F(FileFixture, writeAllDoesNotReplaceAReadOnlyFile)
+{
+    if (::geteuid() == 0) {
+        GTEST_SKIP() << "root may write any file";
+    }
+
+    const auto path = newTempPath();
+    ASSERT_TRUE(File::writeAll(path.string(), ByteArray(std::string("old"))));
+    std::filesystem::permissions(path, std::filesystem::perms::owner_read);
+
+    EXPECT_FALSE(File::writeAll(path.string(), ByteArray(std::string("new"))));
+    EXPECT_EQ(File::readAll(path.string())->toString(), "old");
+}
+
+// A device that never reaches the end of file must not be read until the memory runs out.
+TEST_F(FileFixture, readingAnEndlessDeviceReturnsNothing)
+{
+    const auto content = File::readAll("/dev/zero");
+    ASSERT_TRUE(content.has_value());
+    EXPECT_EQ(content->remainingSize(), 0u);
+
+    File file("/dev/zero");
+    ASSERT_TRUE(file.open(File::OpenMode::ReadOnly));
+    const auto read = file.readAll();
+    ASSERT_TRUE(read.has_value());
+    EXPECT_EQ(read->remainingSize(), 0u);
+}
+
+// A rename gives the path a new inode; rewriting in place would keep it.
+TEST_F(FileFixture, writeAllStaysAtomicWithALongNameOrLeftoverTemporaries)
+{
+    const auto directory = newTempPath();
+    std::filesystem::create_directory(directory);
+    const std::string longName = (directory / std::string(250, 'n')).string();
+    const std::string plain = (directory / "data").string();
+
+    const auto inode = [](const std::string& path) {
+        struct stat status{};
+        EXPECT_EQ(::stat(path.c_str(), &status), 0);
+        return status.st_ino;
+    };
+
+    ASSERT_TRUE(File::writeAll(longName, ByteArray(std::string("old"))));
+    ASSERT_TRUE(File::writeAll(plain, ByteArray(std::string("old"))));
+    // Temporaries that a crashed process with the same pid would have left.
+    for (int i = 0; i < 64; ++i) {
+        const std::string leftover = ".snf-tmp-" + std::to_string(::getpid()) + "-" + std::to_string(i);
+        ASSERT_TRUE(File::writeAll((directory / "seed").string(), ByteArray(std::string("x"))));
+        std::filesystem::rename(directory / "seed", directory / leftover);
+    }
+
+    for (const std::string& path : {longName, plain}) {
+        const auto before = inode(path);
+        ASSERT_TRUE(File::writeAll(path, ByteArray(std::string("new"))));
+        EXPECT_NE(inode(path), before) << path;
+    }
+    std::filesystem::remove_all(directory);
 }

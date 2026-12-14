@@ -79,6 +79,12 @@ std::optional<std::uintmax_t> sizeForPath(const std::string& filePath)
  */
 std::optional<ByteArray> readToEnd(const FileDescriptor& file, bool fromStart)
 {
+    // A character device may have no end (/dev/zero, a terminal): it has no content to return.
+    struct stat status{};
+    if (::fstat(file.get(), &status) == 0 && S_ISCHR(status.st_mode)) {
+        return ByteArray();
+    }
+
     ByteArray::Storage storage;
     std::byte buffer[16384];
     while (true) {
@@ -408,15 +414,31 @@ bool File::writeAll(const std::string& filePath, const ByteArray& data)
         return writeInPlace(target, data);
     }
 
-    static std::atomic<unsigned> counter{0};
-    const std::string temporary =
-        target + ".tmp-" + std::to_string(::getpid()) + "-" + std::to_string(counter.fetch_add(1));
+    // The rename only asks for permission on the directory: respect the one of the file.
+    if (exists && ::faccessat(AT_FDCWD, target.c_str(), W_OK, AT_EACCESS) != 0) {
+        return false;
+    }
 
-    FileDescriptor file = FileDescriptor::open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL);
+    // Not named after the target, which may leave no room for a suffix.
+    static std::atomic<unsigned> counter{0};
+    const std::filesystem::path parent = std::filesystem::path(target).parent_path();
+    const std::string directoryPath = parent.empty() ? "." : parent.string();
+
+    // Private until it gets the permissions of the file it replaces.
+    const mode_t mode = exists ? 0600 : 0666;
+    std::string temporary;
+    FileDescriptor file;
+    do {
+        temporary =
+            directoryPath + "/.snf-tmp-" + std::to_string(::getpid()) + "-" + std::to_string(counter.fetch_add(1));
+        file = FileDescriptor::open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL, mode);
+    } while (! file.isValid() && errno == EEXIST);
+
     if (! file.isValid()) {
-        // A writable file in a read-only directory, or in /proc or /sys. Not on a full disk,
-        // where truncating the file would lose it.
-        return errno != ENOSPC && errno != EDQUOT && writeInPlace(target, data);
+        // The directory does not take new files (read-only, /proc, /sys). Other errors, such as a
+        // full disk, must not truncate the file.
+        const bool notAllowed = errno == EACCES || errno == EPERM || errno == EROFS || errno == ENOENT;
+        return notAllowed && writeInPlace(target, data);
     }
 
     bool ok = true;
@@ -437,9 +459,7 @@ bool File::writeAll(const std::string& filePath, const ByteArray& data)
     }
 
     // Makes the rename durable. The file is already complete if this fails.
-    const std::filesystem::path parent = std::filesystem::path(target).parent_path();
-    const FileDescriptor directory =
-        FileDescriptor::open(parent.empty() ? "." : parent.c_str(), O_RDONLY | O_DIRECTORY);
+    const FileDescriptor directory = FileDescriptor::open(directoryPath.c_str(), O_RDONLY | O_DIRECTORY);
     if (directory.isValid()) {
         ::fsync(directory.get());
     }
