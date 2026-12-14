@@ -55,7 +55,7 @@ class TcpSocket;
  *
  * @code
  * HttpServer server;
- * 
+ *
  * server.on_started.connect([](uint16_t port) {
  *     std::cout << "Server started on port " << port << "\n";
  * });
