@@ -1,9 +1,10 @@
 #include "SNFWidgets/LineEdit.h"
 
-#include "imgui.h"
-
 #include <algorithm>
 #include <array>
+
+#include "imgui.h"
+#include "imgui_internal.h"
 
 namespace snf {
 namespace widgets {
@@ -316,7 +317,11 @@ void LineEdit::renderWithAvailableWidth(float width)
 
     const float available = width > 0.0f ? width : ImGui::GetContentRegionAvail().x;
     const bool hasAvailableWidth = available > 0.0f;
-    const float minimumInput = std::max(1.0f, effectiveMinimumInputWidth());
+    // A narrow space wins over the minimum input width.
+    float minimumInput = std::max(1.0f, effectiveMinimumInputWidth());
+    if (hasAvailableWidth) {
+        minimumInput = std::max(1.0f, std::min(minimumInput, available));
+    }
     const float inputGaps = spacing * static_cast<float>(textPartCount);
     float textBudget = naturalTextWidth;
     float inputWidth = m_preferredInputWidth > 0.0f ? m_preferredInputWidth : 0.0f;
@@ -362,11 +367,22 @@ void LineEdit::renderWithAvailableWidth(float width)
         remainingTextWidth = std::max(0.0f, remainingTextWidth - part.allocatedWidth);
     }
 
+    if (hasAvailableWidth) {
+        // Only the text that is shown needs room next to the input.
+        float textSpace = 0.0f;
+        for (const auto& part : parts) {
+            if (part.allocatedWidth > 0.0f) {
+                textSpace += part.allocatedWidth + spacing;
+            }
+        }
+        inputWidth = std::max(1.0f, std::min(inputWidth, available - textSpace));
+    }
+
     const ImVec2 start = ImGui::GetCursorScreenPos();
     const float frameHeight = ImGui::GetFrameHeight();
     float x = start.x;
     for (const auto& part : parts) {
-        if (part.text && part.beforeInput) {
+        if (part.text && part.beforeInput && part.allocatedWidth > 0.0f) {
             renderCompanionText(*part.text, part.allocatedWidth);
             x += part.allocatedWidth + spacing;
         }
@@ -376,20 +392,23 @@ void LineEdit::renderWithAvailableWidth(float width)
     renderInputText(inputWidth);
     x += inputWidth;
 
-    if (labelRight) {
+    if (labelRight && parts[0].allocatedWidth > 0.0f) {
         x += spacing;
         ImGui::SetCursorScreenPos(ImVec2(x, start.y));
         renderCompanionText(labelText, parts[0].allocatedWidth);
         x += parts[0].allocatedWidth;
     }
 
-    if (hasAuxiliary) {
+    if (hasAuxiliary && parts[1].allocatedWidth > 0.0f) {
         x += spacing;
         ImGui::SetCursorScreenPos(ImVec2(x, start.y));
         renderCompanionText(m_auxiliaryText, parts[1].allocatedWidth);
+        x += parts[1].allocatedWidth;
     }
 
-    ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + frameHeight));
+    // Advance like any other item, so the item spacing applies below.
+    ImGui::SetCursorScreenPos(start);
+    ImGui::ItemSize(ImVec2(x - start.x, frameHeight), ImGui::GetStyle().FramePadding.y);
 
     ImGui::PopID();
 }

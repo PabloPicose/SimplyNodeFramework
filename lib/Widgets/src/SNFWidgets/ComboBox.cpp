@@ -1,8 +1,9 @@
 #include "SNFWidgets/ComboBox.h"
 
-#include "imgui.h"
-
 #include <algorithm>
+
+#include "../private/Fitting.h"
+#include "imgui.h"
 
 namespace snf {
 namespace widgets {
@@ -125,40 +126,41 @@ std::string ComboBox::currentText() const
 void ComboBox::renderImGuiConstrained(float width, float height)
 {
     (void)height;
-
-    // Compute the minimum width needed so that all item texts fit without
-    // clipping inside the popup window.  BeginCombo internally constrains the
-    // popup to CalcItemWidth(), so we must ensure that value is large enough.
-    float minWidth = width > 0.0f ? width : 0.0f;
-    if (ImGui::GetCurrentContext() != nullptr) {
-        const ImGuiStyle& style   = ImGui::GetStyle();
-        const float       padding = style.FramePadding.x * 2.0f
-                                    + style.ScrollbarSize;  // popup may have a scrollbar
-        for (const auto& item : m_items) {
-            minWidth = std::max(minWidth,
-                                ImGui::CalcTextSize(item.c_str()).x + padding);
-        }
-    }
-
-    if (minWidth > 0.0f) {
-        ImGui::SetNextItemWidth(minWidth);
-    }
-    renderImGui();
+    // Without a given width the box is just wide enough for its items.
+    render(width, itemsWidth() > 0.0f ? itemsWidth() : ImGui::CalcItemWidth());
 }
 
-void ComboBox::renderImGui()
+void ComboBox::renderImGui() { render(-1.0f, ImGui::CalcItemWidth()); }
+
+float ComboBox::itemsWidth() const
+{
+    // The popup may have a scrollbar.
+    const float padding = ImGui::GetStyle().FramePadding.x * 2.0f + ImGui::GetStyle().ScrollbarSize;
+    float width = 0.0f;
+    for (const auto& item : m_items) {
+        width = std::max(width, ImGui::CalcTextSize(item.c_str()).x + padding);
+    }
+    return width;
+}
+
+void ComboBox::render(float width, float naturalWidth)
 {
     ImGui::PushID(this);
     const std::string displayLabel =
         (m_textPlacement == TextPlacement::Hidden) ? std::string{"##"} : m_label;
 
+    detail::labelledControl(displayLabel, width, naturalWidth, [this](const char* label) { drawCombo(label); });
+    ImGui::PopID();
+}
+
+void ComboBox::drawCombo(const char* label)
+{
     if (m_items.empty()) {
         // Render a disabled combo when the list is empty.
         ImGui::BeginDisabled();
         const char* placeholder = "(empty)";
-        ImGui::BeginCombo(displayLabel.c_str(), placeholder);
+        ImGui::BeginCombo(label, placeholder);
         ImGui::EndDisabled();
-        ImGui::PopID();
         return;
     }
 
@@ -167,7 +169,13 @@ void ComboBox::renderImGui()
 
     const char* previewText = (m_currentIndex >= 0) ? m_items[static_cast<std::size_t>(m_currentIndex)].c_str() : "";
 
-    if (ImGui::BeginCombo(displayLabel.c_str(), previewText)) {
+    // The popup stays wide enough for the items even when the box is narrower.
+    const float popupRows = 8.0f;
+    const float popupHeight = (ImGui::GetFontSize() + ImGui::GetStyle().ItemSpacing.y) * popupRows -
+                              ImGui::GetStyle().ItemSpacing.y + ImGui::GetStyle().WindowPadding.y * 2.0f;
+    ImGui::SetNextWindowSizeConstraints(ImVec2(itemsWidth(), 0.0f), ImVec2(FLT_MAX, popupHeight));
+
+    if (ImGui::BeginCombo(label, previewText)) {
         for (int i = 0; i < static_cast<int>(m_items.size()); ++i) {
             const bool selected = (i == m_currentIndex);
             if (ImGui::Selectable(m_items[static_cast<std::size_t>(i)].c_str(), selected)) {
@@ -179,8 +187,6 @@ void ComboBox::renderImGui()
         }
         ImGui::EndCombo();
     }
-
-    ImGui::PopID();
 
     if (m_currentIndex != prevIndex) {
         currentIndexChanged.emit(m_currentIndex);

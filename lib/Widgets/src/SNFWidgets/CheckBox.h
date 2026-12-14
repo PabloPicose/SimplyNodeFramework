@@ -86,8 +86,10 @@ public:
 
 protected:
     void renderImGui() override;
+    void renderImGuiConstrained(float width, float height) override;
 
 private:
+    void render(float width);
     std::string m_label;
     bool        m_checked = false;
     TextPlacement m_textPlacement = TextPlacement::Right;

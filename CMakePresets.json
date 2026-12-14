@@ -23,7 +23,8 @@
         "SNF_ENABLE_PROFILING": true,
         "SNF_ENABLE_MYSQL": true,
         "SNF_ENABLE_SNMP": false,
-        "SNF_ENABLE_WIDGETS": true
+        "SNF_ENABLE_WIDGETS": true,
+        "SNF_WIDGETS_TEST_ENGINE": true
       }
     },
     {

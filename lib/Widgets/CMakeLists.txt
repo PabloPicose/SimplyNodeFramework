@@ -94,6 +94,46 @@ else()
     target_link_libraries(SNFWidgets_imgui PRIVATE glfw OpenGL::GL)
 endif()
 
+# ── Dear ImGui Test Engine (tests only) ──────────────────────────────────────
+#
+# Drives the widgets through real mouse and keyboard input, without a display.
+# It compiles ImGui with test hooks, so it is off unless requested.
+# The tag must match the Dear ImGui tag above.
+option(SNF_WIDGETS_TEST_ENGINE "Build SNFWidgets tests based on Dear ImGui Test Engine" OFF)
+if(SNF_WIDGETS_TEST_ENGINE)
+    FetchContent_Declare(
+        snf_imgui_test_engine
+        GIT_REPOSITORY https://github.com/ocornut/imgui_test_engine.git
+        GIT_TAG        v1.92.7
+        GIT_SHALLOW    TRUE
+    )
+    FetchContent_GetProperties(snf_imgui_test_engine)
+    if(NOT snf_imgui_test_engine_POPULATED)
+        FetchContent_Populate(snf_imgui_test_engine)
+    endif()
+    set(SNF_TE_DIR "${snf_imgui_test_engine_SOURCE_DIR}/imgui_test_engine")
+
+    find_package(Threads REQUIRED)
+    target_sources(SNFWidgets_imgui PRIVATE
+        ${SNF_TE_DIR}/imgui_capture_tool.cpp
+        ${SNF_TE_DIR}/imgui_te_context.cpp
+        ${SNF_TE_DIR}/imgui_te_coroutine.cpp
+        ${SNF_TE_DIR}/imgui_te_engine.cpp
+        ${SNF_TE_DIR}/imgui_te_exporters.cpp
+        ${SNF_TE_DIR}/imgui_te_perftool.cpp
+        ${SNF_TE_DIR}/imgui_te_ui.cpp
+        ${SNF_TE_DIR}/imgui_te_utils.cpp
+    )
+    target_include_directories(SNFWidgets_imgui PUBLIC ${snf_imgui_test_engine_SOURCE_DIR})
+    target_compile_definitions(SNFWidgets_imgui PUBLIC
+        IMGUI_ENABLE_TEST_ENGINE
+        IMGUI_TEST_ENGINE_ENABLE_COROUTINE_STDTHREAD_IMPL=1
+        IMGUI_TEST_ENGINE_ENABLE_STD_FUNCTION=1
+        IMGUI_TEST_ENGINE_ENABLE_CAPTURE=0
+    )
+    target_link_libraries(SNFWidgets_imgui PRIVATE Threads::Threads)
+endif()
+
 # ── SNFWidgets library ────────────────────────────────────────────────────────
 set(SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src")
 set(SNFWIDGETS_DIR "${SRC_DIR}/SNFWidgets")
@@ -105,6 +145,7 @@ target_sources(SNFWidgets
         "${SNFWIDGETS_DIR}/ApplicationNode.cpp"
         "${SNFWIDGETS_DIR}/Widget.cpp"
         "${SNFWIDGETS_DIR}/Layout.cpp"
+        "${SNFWIDGETS_DIR}/LayoutCheck.cpp"
         "${SNFWIDGETS_DIR}/Tabs.cpp"
         "${SNFWIDGETS_DIR}/ScrollArea.cpp"
         "${SNFWIDGETS_DIR}/Splitter.cpp"
@@ -134,6 +175,7 @@ target_sources(SNFWidgets
             "${SNFWIDGETS_DIR}/WebApplicationNode.h"
             "${SNFWIDGETS_DIR}/Widget.h"
             "${SNFWIDGETS_DIR}/Layout.h"
+            "${SNFWIDGETS_DIR}/LayoutCheck.h"
             "${SNFWIDGETS_DIR}/Tabs.h"
             "${SNFWIDGETS_DIR}/ScrollArea.h"
             "${SNFWIDGETS_DIR}/Splitter.h"

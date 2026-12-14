@@ -436,6 +436,7 @@ TaskPool::globalInstance()->start([]() { crunchNumbers(); });
 | `SNF_ENABLE_EXAMPLES` | `ON` if top-level | Build in-tree examples                                          |
 | `SNF_WEB_ASSEMBLY`    | `OFF`             | Build `SNFCore` for WebAssembly (requires Emscripten toolchain) |
 | `SNF_ENABLE_WIDGETS`  | `ON`              | Build `SNFWidgets` (Dear ImGui + GLFW)                          |
+| `SNF_WIDGETS_TEST_ENGINE` | `OFF`         | UI tests of `SNFWidgets` with Dear ImGui Test Engine            |
 | `SNF_ENABLE_SQLITE`   | `OFF`             | Build `SNFDatabase` with SQLite support                         |
 | `SNF_SQLITE_STATIC`   | `ON`              | SQLite built into `SNFDatabase`; `OFF` uses the system one      |
 | `SNF_ENABLE_MYSQL`    | `OFF`             | Build `SNFDatabase` with MySQL support                          |

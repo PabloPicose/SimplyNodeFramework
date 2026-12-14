@@ -373,45 +373,54 @@ void HBoxLayout::renderImGui()
     const ImVec2 start = ImGui::GetCursorScreenPos();
     const float availableWidth = ImGui::GetContentRegionAvail().x;
 
-    float fixedWidth = 0.0f;
+    // A widget without a preferred width and without stretch takes a share of
+    // the free space, starting from a usable minimum.
+    const float nominalWidth = ImGui::GetFrameHeight() * 3.0f;
+
+    std::vector<float> widths(active.size(), 0.0f);
+    std::vector<int> stretches(active.size(), 0);
+    float widgetWidth = 0.0f;
+    float spacerWidth = 0.0f;
     float maxHintHeight = 0.0f;
     int totalStretch = 0;
-    for (const auto& item : active) {
+    for (std::size_t i = 0; i < active.size(); ++i) {
+        const auto& item = active[i];
+        stretches[i] = item.stretch;
         if (item.type == LayoutItemType::Widget) {
-            Widget* widget = item.widget.get();
-            const Size hint = widget ? widget->sizeHint() : Size{};
-            fixedWidth += std::max(0.0f, hint.width);
+            const Size hint = item.widget ? item.widget->sizeHint() : Size{};
+            widths[i] = std::max(0.0f, hint.width);
+            if (widths[i] <= 0.0f && item.stretch <= 0) {
+                widths[i] = nominalWidth;
+                stretches[i] = 1;
+            }
+            widgetWidth += widths[i];
             maxHintHeight = std::max(maxHintHeight, hint.height);
-            totalStretch += item.stretch;
         } else if (item.type == LayoutItemType::FixedSpacer) {
-            fixedWidth += item.fixedSize;
-        } else if (item.type == LayoutItemType::StretchSpacer) {
-            totalStretch += item.stretch;
+            widths[i] = item.fixedSize;
+            spacerWidth += item.fixedSize;
         }
+        totalStretch += stretches[i];
     }
 
     const float totalSpacing = effectiveSpacing * static_cast<float>(active.size() > 1 ? active.size() - 1 : 0);
-    const float remainingWidth = std::max(0.0f, availableWidth - fixedWidth - totalSpacing);
+    const float budget = std::max(0.0f, availableWidth - spacerWidth - totalSpacing);
     const float layoutHeight = maxHintHeight > 0.0f ? maxHintHeight : ImGui::GetFrameHeight();
 
+    // Widgets that do not fit shrink in proportion; free space follows stretch.
+    const float shrink = widgetWidth > budget ? budget / widgetWidth : 1.0f;
+    const float remainingWidth = std::max(0.0f, budget - widgetWidth);
+
     float x = start.x;
-    for (const auto& item : active) {
-        float itemWidth = 0.0f;
+    for (std::size_t i = 0; i < active.size(); ++i) {
+        const auto& item = active[i];
+        float itemWidth = item.type == LayoutItemType::Widget ? widths[i] * shrink : widths[i];
+        if (totalStretch > 0 && stretches[i] > 0) {
+            itemWidth += remainingWidth * static_cast<float>(stretches[i]) / static_cast<float>(totalStretch);
+        }
+
         if (item.type == LayoutItemType::Widget) {
-            Widget* widget = item.widget.get();
-            const Size hint = widget ? widget->sizeHint() : Size{};
-            const float extraWidth = (totalStretch > 0 && item.stretch > 0)
-                ? remainingWidth * static_cast<float>(item.stretch) / static_cast<float>(totalStretch)
-                : 0.0f;
-            itemWidth = std::max(0.0f, hint.width) + extraWidth;
             ImGui::SetCursorScreenPos(ImVec2(x, start.y));
-            renderWidget(widget, itemWidth > 0.0f ? itemWidth : -1.0f, -1.0f);
-        } else if (item.type == LayoutItemType::FixedSpacer) {
-            itemWidth = item.fixedSize;
-        } else if (item.type == LayoutItemType::StretchSpacer) {
-            itemWidth = totalStretch > 0
-                ? remainingWidth * static_cast<float>(item.stretch) / static_cast<float>(totalStretch)
-                : 0.0f;
+            renderWidget(item.widget.get(), std::max(1.0f, itemWidth), -1.0f);
         }
 
         x += itemWidth + effectiveSpacing;
@@ -552,7 +561,8 @@ void FormLayout::renderImGui()
 
             ImGui::TableSetColumnIndex(1);
             const float width = row.stretch > 0 ? ImGui::GetContentRegionAvail().x : -1.0f;
-            renderWidget(row.widget.get(), width);
+            const float hintHeight = row.widget->sizeHint().height;
+            renderWidget(row.widget.get(), width, hintHeight > 0.0f ? hintHeight : -1.0f);
         }
 
         ImGui::EndTable();

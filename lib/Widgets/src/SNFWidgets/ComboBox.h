@@ -134,6 +134,10 @@ protected:
     void renderImGuiConstrained(float width, float height) override;
 
 private:
+    void render(float width, float naturalWidth);
+    void drawCombo(const char* label);
+    float itemsWidth() const;
+
     std::string              m_label;
     std::vector<std::string> m_items;
     int                      m_currentIndex = -1;

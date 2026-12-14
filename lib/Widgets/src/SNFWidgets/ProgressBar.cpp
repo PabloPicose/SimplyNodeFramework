@@ -69,7 +69,15 @@ Size ProgressBar::sizeHint() const
     return Size{0.0f, ImGui::GetFrameHeight()};
 }
 
-void ProgressBar::renderImGui()
+void ProgressBar::renderImGui() { render(-1.0f); }
+
+void ProgressBar::renderImGuiConstrained(float width, float height)
+{
+    (void) height;
+    render(width);
+}
+
+void ProgressBar::render(float width)
 {
     // Protect against minimum == maximum: treat as fully filled.
     const float fraction = (m_minimum == m_maximum)
@@ -80,7 +88,7 @@ void ProgressBar::renderImGui()
     // Pass nullptr for overlay to let ImGui show the default percentage text;
     // pass the overlay string when the user has set one.
     const char* overlay = m_overlayText.empty() ? nullptr : m_overlayText.c_str();
-    ImGui::ProgressBar(fraction, ImVec2(-FLT_MIN, 0.0f), overlay);
+    ImGui::ProgressBar(fraction, ImVec2(width > 0.0f ? width : -FLT_MIN, 0.0f), overlay);
 }
 
 }  // namespace widgets

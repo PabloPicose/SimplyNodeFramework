@@ -1,5 +1,6 @@
 #include "SNFWidgets/Label.h"
 
+#include "../private/Fitting.h"
 #include "imgui.h"
 
 namespace snf {
@@ -30,10 +31,23 @@ Size Label::sizeHint() const
     return Size{textSize.x, ImGui::GetFrameHeight()};
 }
 
-void Label::renderImGui()
+void Label::renderImGui() { render(-1.0f); }
+
+void Label::renderImGuiConstrained(float width, float height)
 {
+    (void) height;
+    render(width);
+}
+
+void Label::render(float width)
+{
+    const float available = detail::slotWidth(width);
+    if (ImGui::CalcTextSize(m_text.c_str()).x > available + 0.5f) {
+        detail::clippedText(m_text, available, ImGui::GetStyle().FramePadding.y);
+        return;
+    }
+
     ImGui::AlignTextToFramePadding();
-    // Use %s to avoid interpreting m_text as a format string.
     ImGui::TextUnformatted(m_text.c_str());
 }
 

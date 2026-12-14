@@ -8,8 +8,12 @@
 
 #include <SNFCore/Node.h>
 
+#include <vector>
+
 namespace snf {
 namespace widgets {
+
+struct LayoutIssue;
 
 struct Size
 {
@@ -152,6 +156,7 @@ private:
     friend class StackedWidget;
     friend class Tabs;
     friend class Window;
+    friend std::vector<LayoutIssue> checkLayout(Widget& screen, Size window);
 
     bool m_enabled = true;
     bool m_visible = true;

@@ -1,5 +1,6 @@
 #include "SNFWidgets/Widget.h"
 
+#include "../private/LayoutRecorder.h"
 #include "imgui.h"
 
 namespace snf {
@@ -94,7 +95,10 @@ void Widget::renderWidget()
         ImGui::BeginDisabled();
     }
 
-    renderImGui();
+    {
+        const detail::LayoutRecordScope record(this, -1.0f);
+        renderImGui();
+    }
 
     if (disabled) {
         ImGui::EndDisabled();
@@ -112,7 +116,10 @@ void Widget::renderWidgetConstrained(float width, float height)
         ImGui::BeginDisabled();
     }
 
-    renderImGuiConstrained(width, height);
+    {
+        const detail::LayoutRecordScope record(this, width);
+        renderImGuiConstrained(width, height);
+    }
 
     if (disabled) {
         ImGui::EndDisabled();

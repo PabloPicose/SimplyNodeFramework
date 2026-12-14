@@ -90,8 +90,11 @@ public:
 
 protected:
     void renderImGui() override;
+    void renderImGuiConstrained(float width, float height) override;
 
 private:
+    void render(float width);
+
     std::string m_label;
     int         m_value   = 0;
     int         m_minimum = 0;

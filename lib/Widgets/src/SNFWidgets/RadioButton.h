@@ -94,8 +94,10 @@ public:
 
 protected:
     void renderImGui() override;
+    void renderImGuiConstrained(float width, float height) override;
 
 private:
+    void render(float width);
     void setSelectedInternal(bool selected, bool emitSignals);
     void addLinkedPeer(RadioButton* other);
     std::vector<RadioButton*> linkedPeers() const;

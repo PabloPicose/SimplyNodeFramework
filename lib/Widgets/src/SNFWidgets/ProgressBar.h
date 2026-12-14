@@ -79,8 +79,11 @@ public:
 
 protected:
     void renderImGui() override;
+    void renderImGuiConstrained(float width, float height) override;
 
 private:
+    void render(float width);
+
     int         m_value   = 0;
     int         m_minimum = 0;
     int         m_maximum = 100;

@@ -1,8 +1,9 @@
 #include "SNFWidgets/Slider.h"
 
-#include "imgui.h"
-
 #include <algorithm>
+
+#include "../private/Fitting.h"
+#include "imgui.h"
 
 namespace snf {
 namespace widgets {
@@ -70,14 +71,24 @@ Size Slider::sizeHint() const
     return Size{0.0f, ImGui::GetFrameHeight()};
 }
 
-void Slider::renderImGui()
+void Slider::renderImGui() { render(-1.0f); }
+
+void Slider::renderImGuiConstrained(float width, float height)
 {
-    const int prev = m_value;
-    if (ImGui::SliderInt(m_label.c_str(), &m_value, m_minimum, m_maximum)) {
-        if (m_value != prev) {
-            valueChanged.emit(m_value);
+    (void) height;
+    render(width);
+}
+
+void Slider::render(float width)
+{
+    detail::labelledControl(m_label, width, ImGui::CalcItemWidth(), [this](const char* label) {
+        const int prev = m_value;
+        if (ImGui::SliderInt(label, &m_value, m_minimum, m_maximum)) {
+            if (m_value != prev) {
+                valueChanged.emit(m_value);
+            }
         }
-    }
+    });
 }
 
 }  // namespace widgets

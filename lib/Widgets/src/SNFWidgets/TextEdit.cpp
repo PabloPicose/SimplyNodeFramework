@@ -1,8 +1,9 @@
 #include "SNFWidgets/TextEdit.h"
 
-#include "imgui.h"
-
 #include <algorithm>
+
+#include "../private/Fitting.h"
+#include "imgui.h"
 
 namespace snf {
 namespace widgets {
@@ -116,7 +117,12 @@ void TextEdit::renderInput(float width, float height)
 
     if (! m_label.empty()) {
         const ImVec2 labelPos = ImGui::GetCursorScreenPos();
-        ImGui::TextUnformatted(m_label.c_str());
+        const float available = detail::slotWidth(width);
+        if (ImGui::CalcTextSize(m_label.c_str()).x > available + 0.5f) {
+            detail::clippedText(m_label, available, 0.0f);
+        } else {
+            ImGui::TextUnformatted(m_label.c_str());
+        }
         // TextUnformatted resets the cursor X to the window's left edge.
         // Restore it so InputTextMultiline renders in the correct column.
         const ImVec2 afterLabel = ImGui::GetCursorScreenPos();

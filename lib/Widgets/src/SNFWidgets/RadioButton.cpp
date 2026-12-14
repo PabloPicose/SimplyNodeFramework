@@ -1,9 +1,10 @@
 #include "SNFWidgets/RadioButton.h"
 
-#include "imgui.h"
-
 #include <algorithm>
 #include <vector>
+
+#include "../private/Fitting.h"
+#include "imgui.h"
 
 namespace snf {
 namespace widgets {
@@ -147,17 +148,27 @@ Size RadioButton::sizeHint() const
     return Size{width, frameHeight};
 }
 
-void RadioButton::renderImGui()
+void RadioButton::renderImGui() { render(-1.0f); }
+
+void RadioButton::renderImGuiConstrained(float width, float height)
+{
+    (void) height;
+    render(width);
+}
+
+void RadioButton::render(float width)
 {
     // ImGui::RadioButton(label, active) renders a single radio button that
     // returns true when clicked regardless of its previous state. We track
     // state ourselves to detect actual changes and emit only on real change.
     ImGui::PushID(this);
-    if (ImGui::RadioButton(visibleLabel(m_label).c_str(), m_selected)) {
-        if (!m_selected) {
-            setSelectedInternal(true, true);
+    detail::toggleControl(visibleLabel(m_label), width, [this](const char* label) {
+        if (ImGui::RadioButton(label, m_selected)) {
+            if (! m_selected) {
+                setSelectedInternal(true, true);
+            }
         }
-    }
+    });
     ImGui::PopID();
 }
 

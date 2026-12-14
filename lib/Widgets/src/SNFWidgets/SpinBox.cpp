@@ -1,12 +1,13 @@
 #include "SNFWidgets/SpinBox.h"
 
-#include "imgui.h"
-
 #include <algorithm>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+
+#include "imgui.h"
+#include "imgui_internal.h"
 
 namespace snf {
 namespace widgets {
@@ -373,14 +374,24 @@ void SpinBox::renderWithAvailableWidth(float width)
     const float frameHeight = ImGui::GetFrameHeight();
     const float available = width > 0.0f ? width : ImGui::GetContentRegionAvail().x;
     const bool hasSideText = ! m_label.empty() && m_textPlacement != TextPlacement::Hidden;
-    const float textWidth = hasSideText ? sideTextWidth() : 0.0f;
-    const float buttonWidth = m_buttonsVisible ? buttonsWidth() : 0.0f;
-    const int gapCount = static_cast<int>(hasSideText) + static_cast<int>(m_buttonsVisible);
-    const float gaps = spacing * static_cast<float>(gapCount);
-    const float minimumInput = std::max(1.0f, effectiveMinimumInputWidth());
-    float inputWidth = available > 0.0f
-        ? std::max(minimumInput, available - textWidth - buttonWidth - gaps)
-        : m_preferredInputWidth;
+    const float naturalTextWidth = hasSideText ? sideTextWidth() : 0.0f;
+    // In a narrow space the buttons go first, then the text is cut.
+    const bool showButtons =
+        m_buttonsVisible && (available <= 0.0f || available >= buttonsWidth() + spacing + frameHeight);
+    const float buttonWidth = showButtons ? buttonsWidth() + spacing : 0.0f;
+
+    float minimumInput = std::max(1.0f, effectiveMinimumInputWidth());
+    if (available > 0.0f) {
+        minimumInput = std::max(1.0f, std::min(minimumInput, available - buttonWidth));
+    }
+    float textWidth = naturalTextWidth;
+    if (available > 0.0f) {
+        textWidth = std::min(textWidth, std::max(0.0f, available - minimumInput - buttonWidth - spacing));
+    }
+    const bool showText = hasSideText && textWidth > 0.0f;
+    const float textSpace = showText ? textWidth + spacing : 0.0f;
+
+    float inputWidth = available > 0.0f ? std::max(1.0f, available - textSpace - buttonWidth) : m_preferredInputWidth;
     if (m_preferredInputWidth > 0.0f && available > 0.0f) {
         inputWidth = std::min(inputWidth, std::max(minimumInput, m_preferredInputWidth));
     }
@@ -388,7 +399,7 @@ void SpinBox::renderWithAvailableWidth(float width)
     const ImVec2 start = ImGui::GetCursorScreenPos();
     float x = start.x;
 
-    if (hasSideText && m_textPlacement == TextPlacement::Left) {
+    if (showText && m_textPlacement == TextPlacement::Left) {
         renderSideText(textWidth);
         x += textWidth + spacing;
     }
@@ -397,7 +408,7 @@ void SpinBox::renderWithAvailableWidth(float width)
     renderInput(inputWidth);
     x += inputWidth;
 
-    if (m_buttonsVisible) {
+    if (showButtons) {
         x += spacing;
         const float singleButtonWidth = ImGui::GetFrameHeight();
         ImGui::SetCursorScreenPos(ImVec2(x, start.y));
@@ -412,13 +423,16 @@ void SpinBox::renderWithAvailableWidth(float width)
         x += singleButtonWidth;
     }
 
-    if (hasSideText && m_textPlacement == TextPlacement::Right) {
+    if (showText && m_textPlacement == TextPlacement::Right) {
         x += spacing;
         ImGui::SetCursorScreenPos(ImVec2(x, start.y));
         renderSideText(textWidth);
+        x += textWidth;
     }
 
-    ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + frameHeight));
+    // Advance like any other item, so the item spacing applies below.
+    ImGui::SetCursorScreenPos(start);
+    ImGui::ItemSize(ImVec2(x - start.x, frameHeight), ImGui::GetStyle().FramePadding.y);
     ImGui::PopID();
 }
 

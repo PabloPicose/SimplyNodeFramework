@@ -1,5 +1,6 @@
 #include "SNFWidgets/CheckBox.h"
 
+#include "../private/Fitting.h"
 #include "imgui.h"
 
 namespace snf {
@@ -69,17 +70,27 @@ Size CheckBox::sizeHint() const
     return Size{width, frameHeight};
 }
 
-void CheckBox::renderImGui()
+void CheckBox::renderImGui() { render(-1.0f); }
+
+void CheckBox::renderImGuiConstrained(float width, float height)
+{
+    (void) height;
+    render(width);
+}
+
+void CheckBox::render(float width)
 {
     const bool prev = m_checked;
     ImGui::PushID(this);
     const std::string displayLabel =
         (m_textPlacement == TextPlacement::Hidden) ? std::string{} : visibleLabel(m_label);
-    if (ImGui::Checkbox(displayLabel.c_str(), &m_checked)) {
-        if (m_checked != prev) {
-            stateChanged.emit(m_checked);
+    detail::toggleControl(displayLabel, width, [this, prev](const char* label) {
+        if (ImGui::Checkbox(label, &m_checked)) {
+            if (m_checked != prev) {
+                stateChanged.emit(m_checked);
+            }
         }
-    }
+    });
     ImGui::PopID();
 }
 
