@@ -11,6 +11,7 @@ target_sources(SNFSsl
     PRIVATE
         "${SNFSSL_DIR}/SslCertificate.cpp"
         "${SNFSSL_DIR}/SslKey.cpp"
+        "${SNFSSL_DIR}/SslServer.cpp"
         "${SNFSSL_DIR}/SslSocket.cpp"
     PUBLIC
         FILE_SET HEADERS
@@ -20,6 +21,7 @@ target_sources(SNFSsl
             "${SNFSSL_DIR}/SslConfiguration.h"
             "${SNFSSL_DIR}/SslError.h"
             "${SNFSSL_DIR}/SslKey.h"
+            "${SNFSSL_DIR}/SslServer.h"
             "${SNFSSL_DIR}/SslSocket.h"
 )
 

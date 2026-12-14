@@ -2,7 +2,7 @@
 
 /**
  * @file SslSocket.h
- * @brief TLS client socket.
+ * @brief TLS socket.
  * @ingroup SNFSsl
  */
 
@@ -17,12 +17,14 @@
 #include "SNFSsl/SslConfiguration.h"
 #include "SNFSsl/SslError.h"
 
+struct ssl_st;
+
 namespace snf {
 
 /**
  * @class SslSocket
  * @ingroup SNFSsl
- * @brief A `TcpSocket` that can encrypt its connection with TLS (client side).
+ * @brief A `TcpSocket` that can encrypt its connection with TLS.
  *
  * Once encryption starts, `write()` takes and `readAll()` returns plaintext,
  * and `bytesWritten` counts plaintext bytes. Data written before `encrypted`
@@ -42,6 +44,9 @@ class SslSocket : public TcpSocket
 {
 public:
     explicit SslSocket(Node* parent = nullptr);
+
+    /** @brief Wraps a connected descriptor, which the socket then owns. */
+    explicit SslSocket(int adoptedFd, Node* parent = nullptr);
     ~SslSocket() override;
 
     /** @brief Sets the configuration used by the next handshake. */
@@ -63,6 +68,14 @@ public:
      * Unread plaintext is discarded, so it cannot pass as encrypted data.
      */
     void startClientEncryption(const std::string& peerVerifyName);
+
+    /**
+     * @brief Starts TLS as the server on an already connected socket.
+     *
+     * The configuration needs a certificate chain and its key. Unread plaintext
+     * is discarded, so it cannot pass as encrypted data.
+     */
+    void startServerEncryption();
 
     /** @brief Accepts every verification error of the current or next handshake. */
     void ignoreSslErrors();
@@ -127,7 +140,19 @@ private:
         std::size_t plain;
     };
 
-    bool prepareSession(const std::string& peerVerifyName);
+    enum class Role {
+        Client,
+        Server,
+    };
+
+    static int selectAlpn(ssl_st* ssl,
+                          const unsigned char** out,
+                          unsigned char* outLength,
+                          const unsigned char* offered,
+                          unsigned int offeredLength,
+                          void* serverProtocols);
+    bool prepareSession(Role role, const std::string& peerVerifyName);
+    void startEncryption(Role role, const std::string& peerVerifyName);
     void continueHandshake();
     void finishHandshake();
     bool acceptPeer();
@@ -144,6 +169,8 @@ private:
     SslConfiguration m_configuration;
     std::unique_ptr<Session> m_session;
     Phase m_phase = Phase::Plain;
+    Role m_role = Role::Client;
+    bool m_verifyPeer = true;
     std::vector<SslError> m_errors;
     std::vector<SslError> m_expectedErrors;
     bool m_ignoreAllErrors = false;

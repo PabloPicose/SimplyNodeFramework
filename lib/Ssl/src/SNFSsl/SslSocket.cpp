@@ -93,11 +93,14 @@ int collectVerifyError(int ok, X509_STORE_CTX* store)
 
 struct SslSocket::Session {
     std::unique_ptr<SSL, SslDeleter> ssl;
-    BIO* input = nullptr;   // Owned by ssl.
-    BIO* output = nullptr;  // Owned by ssl.
+    BIO* input = nullptr;             // Owned by ssl.
+    BIO* output = nullptr;            // Owned by ssl.
+    std::vector<unsigned char> alpn;  // Wire format.
 };
 
 SslSocket::SslSocket(Node* parent) : TcpSocket(false, parent) {}
+
+SslSocket::SslSocket(int adoptedFd, Node* parent) : TcpSocket(adoptedFd, false, parent) {}
 
 // close() must run here: ~TcpSocket() cannot reach onAboutToClose().
 SslSocket::~SslSocket() { close(); }
@@ -120,7 +123,7 @@ void SslSocket::connectToHostEncrypted(const std::string& host, std::uint16_t po
     close();
     resetSession();
 
-    if (! prepareSession(peerVerifyName.empty() ? host : peerVerifyName)) {
+    if (! prepareSession(Role::Client, peerVerifyName.empty() ? host : peerVerifyName)) {
         return;
     }
 
@@ -139,14 +142,33 @@ void SslSocket::startClientEncryption(const std::string& peerVerifyName)
         return;
     }
 
+    startEncryption(Role::Client, peerVerifyName);
+}
+
+void SslSocket::startServerEncryption()
+{
+    if (EventLoop* loop = ownerEventLoop(); loop && ! loop->isInThisThread()) {
+        loop->post([self = NodePtr<SslSocket>(this)]() {
+            if (self) {
+                self->startServerEncryption();
+            }
+        });
+        return;
+    }
+
+    startEncryption(Role::Server, {});
+}
+
+void SslSocket::startEncryption(Role role, const std::string& peerVerifyName)
+{
     if (state() != TcpSocketState::Connected || m_phase != Phase::Plain) {
-        reportError("startClientEncryption() needs a connected, unencrypted socket");
+        reportError("Starting encryption needs a connected, unencrypted socket");
         return;
     }
 
     readAll();
 
-    if (! prepareSession(peerVerifyName)) {
+    if (! prepareSession(role, peerVerifyName)) {
         close();
         return;
     }
@@ -179,24 +201,45 @@ std::string SslSocket::negotiatedProtocol() const
     return data ? std::string(reinterpret_cast<const char*>(data), size) : std::string();
 }
 
-bool SslSocket::prepareSession(const std::string& peerVerifyName)
+int SslSocket::selectAlpn(SSL*,
+                          const unsigned char** out,
+                          unsigned char* outLength,
+                          const unsigned char* offered,
+                          unsigned int offeredLength,
+                          void* serverProtocols)
+{
+    const auto& own = *static_cast<const std::vector<unsigned char>*>(serverProtocols);
+    unsigned char* selected = nullptr;
+    if (SSL_select_next_proto(
+            &selected, outLength, own.data(), static_cast<unsigned int>(own.size()), offered, offeredLength) !=
+        OPENSSL_NPN_NEGOTIATED) {
+        return SSL_TLSEXT_ERR_ALERT_FATAL;
+    }
+    *out = selected;
+    return SSL_TLSEXT_ERR_OK;
+}
+
+bool SslSocket::prepareSession(Role role, const std::string& peerVerifyName)
 {
     ERR_clear_error();
     m_errors.clear();
     m_peerChain.clear();
 
-    const bool verify = m_configuration.peerVerifyMode == SslPeerVerifyMode::VerifyPeer;
+    const bool server = role == Role::Server;
+    const bool verify = m_configuration.peerVerifyMode == SslPeerVerifyMode::VerifyPeer ||
+                        (! server && m_configuration.peerVerifyMode == SslPeerVerifyMode::Auto);
     std::string name = peerVerifyName;
     if (! name.empty() && name.back() == '.') {
         name.pop_back();
     }
     // Without a name, any trusted certificate would be accepted.
-    if (verify && name.empty()) {
+    if (! server && verify && name.empty()) {
         reportError("A peer name is required to verify the certificate");
         return false;
     }
 
-    std::unique_ptr<SSL_CTX, SslContextDeleter> context(SSL_CTX_new(TLS_client_method()));
+    std::unique_ptr<SSL_CTX, SslContextDeleter> context(
+        SSL_CTX_new(server ? TLS_server_method() : TLS_client_method()));
     if (! context) {
         reportError(opensslError("Cannot create the TLS context"));
         return false;
@@ -206,7 +249,15 @@ bool SslSocket::prepareSession(const std::string& peerVerifyName)
     SSL_CTX_set_min_proto_version(context.get(), minimum);
     SSL_CTX_set_options(context.get(), SSL_OP_NO_COMPRESSION | SSL_OP_NO_RENEGOTIATION);
 
-    if (m_configuration.useSystemCaCertificates) {
+    if (server) {
+        // Every connection has its own context, so nothing could be resumed.
+        SSL_CTX_set_options(context.get(), SSL_OP_NO_TICKET);
+        SSL_CTX_set_num_tickets(context.get(), 0);
+        SSL_CTX_set_session_cache_mode(context.get(), SSL_SESS_CACHE_OFF);
+    }
+
+    // Any public CA can issue a certificate, so they never identify a client.
+    if (! server && m_configuration.useSystemCaCertificates) {
         SSL_CTX_set_default_verify_paths(context.get());
     }
     X509_STORE* store = SSL_CTX_get_cert_store(context.get());
@@ -218,6 +269,10 @@ bool SslSocket::prepareSession(const std::string& peerVerifyName)
     }
 
     const auto& chain = m_configuration.localCertificateChain;
+    if (server && chain.empty()) {
+        reportError("A server needs a certificate and its private key");
+        return false;
+    }
     if (! chain.empty()) {
         bool ok = ! chain.front().isNull() && ! m_configuration.privateKey.isNull() &&
                   SSL_CTX_use_certificate(context.get(), chain.front().native()) == 1 &&
@@ -246,12 +301,18 @@ bool SslSocket::prepareSession(const std::string& peerVerifyName)
     SSL_set_bio(ssl, input, output);
     session->input = input;
     session->output = output;
-    SSL_set_connect_state(ssl);
+    if (server) {
+        SSL_set_accept_state(ssl);
+    } else {
+        SSL_set_connect_state(ssl);
+    }
     SSL_set_app_data(ssl, &m_errors);
     SSL_set_verify(ssl, verify ? SSL_VERIFY_PEER : SSL_VERIFY_NONE, verify ? &collectVerifyError : nullptr);
 
     bool nameOk = true;
-    if (isIpAddress(name)) {
+    if (server) {
+        // Clients are identified by their certificate only.
+    } else if (isIpAddress(name)) {
         nameOk = ! verify || X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(ssl), name.c_str()) == 1;
     } else if (! name.empty()) {
         nameOk = SSL_set_tlsext_host_name(ssl, name.c_str()) == 1 &&
@@ -263,7 +324,7 @@ bool SslSocket::prepareSession(const std::string& peerVerifyName)
     }
 
     if (! m_configuration.alpnProtocols.empty()) {
-        std::vector<unsigned char> wire;
+        std::vector<unsigned char>& wire = session->alpn;
         for (const std::string& protocol : m_configuration.alpnProtocols) {
             if (protocol.empty() || protocol.size() > 255) {
                 reportError("Invalid ALPN protocol name");
@@ -272,12 +333,16 @@ bool SslSocket::prepareSession(const std::string& peerVerifyName)
             wire.push_back(static_cast<unsigned char>(protocol.size()));
             wire.insert(wire.end(), protocol.begin(), protocol.end());
         }
-        if (SSL_set_alpn_protos(ssl, wire.data(), static_cast<unsigned int>(wire.size())) != 0) {
+        if (server) {
+            SSL_CTX_set_alpn_select_cb(context.get(), &SslSocket::selectAlpn, &wire);
+        } else if (SSL_set_alpn_protos(ssl, wire.data(), static_cast<unsigned int>(wire.size())) != 0) {
             reportError(opensslError("Cannot set the ALPN protocols"));
             return false;
         }
     }
 
+    m_role = role;
+    m_verifyPeer = verify;
     m_session = std::move(session);
     ++m_sessionId;
     return true;
@@ -350,12 +415,19 @@ void SslSocket::finishHandshake()
 bool SslSocket::acceptPeer()
 {
     SSL* ssl = m_session->ssl.get();
-    STACK_OF(X509)* chain = SSL_get_peer_cert_chain(ssl);  // Includes the leaf on clients.
+    // The chain includes the leaf on clients only.
+    if (m_role == Role::Server) {
+        if (X509* leaf = SSL_get_peer_certificate(ssl)) {
+            m_peerChain.push_back(SslCertificate::fromNative(leaf));
+            X509_free(leaf);
+        }
+    }
+    STACK_OF(X509)* chain = SSL_get_peer_cert_chain(ssl);
     for (int i = 0; chain && i < sk_X509_num(chain); ++i) {
         m_peerChain.push_back(SslCertificate::fromNative(sk_X509_value(chain, i)));
     }
 
-    if (m_configuration.peerVerifyMode == SslPeerVerifyMode::VerifyNone) {
+    if (! m_verifyPeer) {
         return true;
     }
 

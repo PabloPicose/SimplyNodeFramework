@@ -1,6 +1,6 @@
 # Plan: conexiones cifradas y certificados (SNFSsl)
 
-Estado: fases 1 y 2 hechas.
+Estado: fases 1, 2 y 3 hechas.
 
 ## Objetivo
 
@@ -29,6 +29,8 @@ Ofrecer TLS y gestión de certificados con una API parecida a la de Qt (`QSslSoc
 - `sslErrors` se emite de forma síncrona (sin `post()`), para que `ignoreSslErrors()` funcione dentro del slot. Hasta resolver los errores no se envían datos de aplicación. El slot puede destruir el socket: protegerlo con `NodePtr`.
 - Cliente: verificación obligatoria por defecto y CAs del sistema (`SSL_CTX_set_default_verify_paths`).
 - Cliente: enviar SNI y verificar el nombre contra `HostAddress::host()`, con comprobación distinta para direcciones IP. OpenSSL no verifica el nombre si no se le pide.
+- Servidor: no pide certificado de cliente salvo `VerifyPeer`, y entonces solo confía en `caCertificates`, no en las CAs del sistema.
+- `SslServer`: límite de tiempo para el handshake (5 s por defecto); los handshakes en curso cuentan en `maxPendingConnections`.
 - Cierre: vaciar los datos pendientes y enviar `close_notify` antes de cerrar el fd.
 
 ## Fases
@@ -47,8 +49,8 @@ Ofrecer TLS y gestión de certificados con una API parecida a la de Qt (`QSslSoc
 
 ### 3. Servidor TLS
 
-- [ ] `SslSocket::startServerEncryption` y `SslServer`.
-- [ ] Tests en loopback con certificados de prueba: válido, caducado, nombre erróneo y CA desconocida.
+- [x] `SslSocket::startServerEncryption` y `SslServer`.
+- [x] Tests en loopback con certificados de prueba: válido, caducado, nombre erróneo y CA desconocida.
 
 ### 4. Protocolos superiores
 
