@@ -27,6 +27,9 @@ class ThreadPool;
 class TaskPool;
 class Logger;
 
+template <typename... Args>
+class Signal;
+
 /**
  * @class Application
  * @ingroup SNFCore_Application
@@ -101,9 +104,21 @@ public:
      * The workers of a ThreadPool built with `OnQuit::KeepWorkersRunning` are
      * not stopped: their pool stops them.
      *
-     * Safe to call from any thread or from within a signal handler.
+     * Safe to call from any thread. Not async-signal-safe, so do not call it from a signal handler: use
+     * watchUnixSignals() and call it from a slot of `unixSignal`.
      */
     void quit();
+
+    /**
+     * @brief Delivers these Unix signals through `unixSignal` instead of their default action.
+     *
+     * The signal is emitted in the main loop thread, including one received before run(). The previous handlers are
+     * restored when the Application is destroyed. Call it from the main thread. It can be called again to add more.
+     *
+     * @return `false` if any of them cannot be watched, as `SIGKILL`, or if the platform has no Unix signals. The
+     *         others are watched.
+     */
+    bool watchUnixSignals(const std::vector<int>& numbers);
 
     /** @brief Returns the number of current root nodes. */
     std::size_t getRootNodesCount() const;
@@ -220,6 +235,8 @@ public:
     void clearRunLoopDriver(void* owner);
 
 private:
+    void restoreUnixSignals();
+
     void pushRootNodeDeleteLater(Node* node);
 
     //! This function must be called in the constructor of the Node class.
@@ -286,5 +303,16 @@ private:
     int m_argc = 0;
 
     char** m_argv = nullptr;
+
+    struct UnixSignals;  ///< Pipe and previous handlers of the watched signals.
+    std::unique_ptr<UnixSignals> m_unixSignals;
+    std::unique_ptr<Signal<int>> m_unixSignal;
+
+public:
+    /** @brief A signal asked with watchUnixSignals() arrived; carries its number. */
+    Signal<int>& unixSignal;
 };
 }  // namespace snf
+
+// At the end, to break the cycle with NodePtr.h: this header only needs Signal declared.
+#include <SNFCore/Connection.h>

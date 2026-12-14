@@ -6,7 +6,6 @@
  * @ingroup SNFCore_Nodes
  */
 
-#include <SNFCore/Application.h>
 #include <SNFCore/Executor.h>
 #include <SNFCore/Node.h>
 #include <SNFCore/NodeLifetimeBlock.h>
@@ -196,3 +195,6 @@ private:
 };
 
 }  // namespace snf
+
+// At the end: Application.h includes Connection.h, which needs NodePtr complete.
+#include <SNFCore/Application.h>

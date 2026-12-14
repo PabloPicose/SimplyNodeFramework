@@ -24,6 +24,7 @@ add_executable(SNFCoreTests
     ProcessTests.cpp
     ThreadStorageTests.cpp
     TimeLapseTests.cpp
+    UnixSignalTests.cpp
 )
 
 target_link_libraries(SNFCoreTests

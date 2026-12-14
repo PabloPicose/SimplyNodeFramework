@@ -4,10 +4,15 @@
 #include "Logger.h"
 
 #if !defined(SNF_PLATFORM_WEB)
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/epoll.h>
 #include <unistd.h>
 #endif
 
 #include <algorithm>
+#include <atomic>
+#include <cerrno>
 #include <iostream>
 #include <stdexcept>
 #include <utility>
@@ -31,9 +36,45 @@ namespace snf::profiler::detail {
 
 namespace snf {
 
+#if ! defined(SNF_PLATFORM_WEB)
+namespace {
+
+// Lock-free atomics, the only state a signal handler may share.
+std::atomic<int> g_signalPipe{-1};
+std::atomic<int> g_runningHandlers{0};
+
+void writeSignalToPipe(int number)
+{
+    const int savedErrno = errno;
+    ++g_runningHandlers;
+    const int fd = g_signalPipe.load();
+    if (fd >= 0) {
+        const auto byte = static_cast<unsigned char>(number);
+        // A full pipe already has signals waiting to be read.
+        [[maybe_unused]] const ssize_t written = ::write(fd, &byte, 1);
+    }
+    --g_runningHandlers;
+    errno = savedErrno;
+}
+
+}  // namespace
+
+struct Application::UnixSignals {
+    int pipe[2] = {-1, -1};
+    std::vector<std::pair<int, struct sigaction>> previous;
+};
+#else
+struct Application::UnixSignals {};
+#endif
+
 Application* Application::m_instance = nullptr;
 
-Application::Application(int argc, char** argv) : m_threadId(std::this_thread::get_id()), m_argc(argc), m_argv(argv)
+Application::Application(int argc, char** argv)
+    : m_threadId(std::this_thread::get_id()),
+      m_argc(argc),
+      m_argv(argv),
+      m_unixSignal(std::make_unique<Signal<int>>()),
+      unixSignal(*m_unixSignal)
 {
     if (m_instance) {
         throw std::runtime_error("Only one instance of Application is allowed");
@@ -54,6 +95,8 @@ Application::Application(int argc, char** argv) : m_threadId(std::this_thread::g
 
 Application::~Application()
 {
+    // First, so that a second signal can still end a slow shutdown.
+    restoreUnixSignals();
     // Tasks may still post to EventLoops or emit to nodes, so the TaskPool
     // drains and joins first, while the loops and the logger still exist.
     m_taskPool.reset();
@@ -69,6 +112,73 @@ Application::~Application()
     // Stop memory tracking last, so that it covers the whole shutdown.
     snf::profiler::detail::disableMemoryTracker();
     m_instance = nullptr;
+}
+
+bool Application::watchUnixSignals(const std::vector<int>& numbers)
+{
+#if defined(SNF_PLATFORM_WEB)
+    static_cast<void>(numbers);
+    return false;
+#else
+    if (! m_unixSignals) {
+        auto signals = std::make_unique<UnixSignals>();
+        if (::pipe2(signals->pipe, O_NONBLOCK | O_CLOEXEC) != 0) {
+            return false;
+        }
+        const int readEnd = signals->pipe[0];
+        g_signalPipe.store(signals->pipe[1]);
+        m_unixSignals = std::move(signals);
+        mainEventLoop()->registerIO(readEnd, EPOLLIN, [this, readEnd](std::uint32_t) {
+            unsigned char number = 0;
+            // One per pass: the loop calls again while there are more, and a slot may stop watching.
+            if (::read(readEnd, &number, 1) == 1) {
+                m_unixSignal->emit(number);
+            }
+        });
+    }
+
+    bool allWatched = true;
+    for (const int number : numbers) {
+        const auto& previous = m_unixSignals->previous;
+        if (std::any_of(
+                previous.begin(), previous.end(), [number](const auto& entry) { return entry.first == number; })) {
+            continue;
+        }
+
+        struct sigaction action = {};
+        action.sa_handler = writeSignalToPipe;
+        action.sa_flags = SA_RESTART;
+        sigemptyset(&action.sa_mask);
+        struct sigaction old = {};
+        if (::sigaction(number, &action, &old) != 0) {
+            allWatched = false;
+            continue;
+        }
+        m_unixSignals->previous.emplace_back(number, old);
+    }
+    return allWatched;
+#endif
+}
+
+void Application::restoreUnixSignals()
+{
+#if ! defined(SNF_PLATFORM_WEB)
+    if (! m_unixSignals) {
+        return;
+    }
+    for (const auto& [number, previous] : m_unixSignals->previous) {
+        ::sigaction(number, &previous, nullptr);
+    }
+    g_signalPipe.store(-1);
+    // A handler on another thread may still be writing.
+    while (g_runningHandlers.load() != 0) {
+        std::this_thread::yield();
+    }
+    mainEventLoop()->unregisterIO(m_unixSignals->pipe[0]);
+    ::close(m_unixSignals->pipe[0]);
+    ::close(m_unixSignals->pipe[1]);
+    m_unixSignals.reset();
+#endif
 }
 
 std::string Application::getFullExecutablePath() const
