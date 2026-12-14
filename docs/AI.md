@@ -102,6 +102,19 @@ Application code rarely needs these: `<SNFCore/Executor.h>`, `<SNFCore/Strand.h>
 Internal: `<SNFWebSocket/WebSocketBackend.h>`, `<SNFWebSocket/WebSocketFrame.h>`,
 `<SNFWebSocket/WebSocketHandshake.h>`.
 
+## SNFSsl (`SNF_ENABLE_SSL`, Linux)
+
+| Need | Use | Header |
+| --- | --- | --- |
+| TLS client or accepted socket, STARTTLS | `SslSocket` | `<SNFSsl/SslSocket.h>` |
+| TLS server | `SslServer` | `<SNFSsl/SslServer.h>` |
+| Certificates, key and verification settings | `SslConfiguration` | `<SNFSsl/SslConfiguration.h>` |
+| Certificate and private key | `SslCertificate`, `SslKey` | `<SNFSsl/SslCertificate.h>`, `<SNFSsl/SslKey.h>` |
+| Verification failure | `SslError` | `<SNFSsl/SslError.h>` |
+
+HTTPS and `wss://` server: pass an `SslServer` to the `HttpServer` or `WebSocketServer` constructor.
+`wss://` client: `WebSocket::connectToHostEncrypted()`.
+
 ## SNFJson
 
 Do not include nlohmann/json directly.

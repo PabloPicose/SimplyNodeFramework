@@ -9,7 +9,7 @@
 #include <algorithm>
 #include <utility>
 
-#include "SNFCore/EventLoop.h"
+#include "SNFCore/Executor.h"
 #include "SNFCore/NodePtr.h"
 
 namespace snf {
@@ -111,8 +111,8 @@ const SslConfiguration& SslSocket::sslConfiguration() const { return m_configura
 
 void SslSocket::connectToHostEncrypted(const std::string& host, std::uint16_t port, const std::string& peerVerifyName)
 {
-    if (EventLoop* loop = ownerEventLoop(); loop && ! loop->isInThisThread()) {
-        loop->post([self = NodePtr<SslSocket>(this), host, port, peerVerifyName]() {
+    if (Executor* owner = ownerExecutor(); owner && ! owner->isCurrent()) {
+        owner->post([self = NodePtr<SslSocket>(this), host, port, peerVerifyName]() {
             if (self) {
                 self->connectToHostEncrypted(host, port, peerVerifyName);
             }
@@ -133,8 +133,8 @@ void SslSocket::connectToHostEncrypted(const std::string& host, std::uint16_t po
 
 void SslSocket::startClientEncryption(const std::string& peerVerifyName)
 {
-    if (EventLoop* loop = ownerEventLoop(); loop && ! loop->isInThisThread()) {
-        loop->post([self = NodePtr<SslSocket>(this), peerVerifyName]() {
+    if (Executor* owner = ownerExecutor(); owner && ! owner->isCurrent()) {
+        owner->post([self = NodePtr<SslSocket>(this), peerVerifyName]() {
             if (self) {
                 self->startClientEncryption(peerVerifyName);
             }
@@ -147,8 +147,8 @@ void SslSocket::startClientEncryption(const std::string& peerVerifyName)
 
 void SslSocket::startServerEncryption()
 {
-    if (EventLoop* loop = ownerEventLoop(); loop && ! loop->isInThisThread()) {
-        loop->post([self = NodePtr<SslSocket>(this)]() {
+    if (Executor* owner = ownerExecutor(); owner && ! owner->isCurrent()) {
+        owner->post([self = NodePtr<SslSocket>(this)]() {
             if (self) {
                 self->startServerEncryption();
             }
@@ -401,8 +401,8 @@ void SslSocket::finishHandshake()
         writeRaw(encrypt(pending.data(), pending.size()));
     }
 
-    if (EventLoop* loop = ownerEventLoop()) {
-        loop->post([self]() {
+    if (Executor* owner = ownerExecutor()) {
+        owner->post([self]() {
             if (self) {
                 self->encrypted.emit();
             }
@@ -624,8 +624,8 @@ void SslSocket::fail(const std::string& message)
 
 void SslSocket::reportError(std::string message)
 {
-    if (EventLoop* loop = ownerEventLoop()) {
-        loop->post([self = NodePtr<SslSocket>(this), message = std::move(message)]() {
+    if (Executor* owner = ownerExecutor()) {
+        owner->post([self = NodePtr<SslSocket>(this), message = std::move(message)]() {
             if (self) {
                 self->errorOccurred.emit(message);
             }
