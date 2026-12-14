@@ -218,7 +218,7 @@ bool UdpSocket::bind(const HostAddress& hostAddress, std::uint16_t port)
 
     for (const sockaddr_storage& candidate : candidates) {
         const sockaddr* address = reinterpret_cast<const sockaddr*>(&candidate);
-        const int fd = ::socket(address->sa_family, SOCK_DGRAM, 0);
+        const int fd = ::socket(address->sa_family, SOCK_DGRAM | SOCK_CLOEXEC, 0);
         if (fd < 0) {
             lastError = errno;
             continue;

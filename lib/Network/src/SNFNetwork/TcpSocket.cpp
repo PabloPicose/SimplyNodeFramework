@@ -109,7 +109,7 @@ void TcpSocket::connectNextCandidate(int lastError)
         // Drop the descriptor of the previous attempt.
         releaseDescriptor();
 
-        const int fd = ::socket(address->sa_family, SOCK_STREAM, 0);
+        const int fd = ::socket(address->sa_family, SOCK_STREAM | SOCK_CLOEXEC, 0);
         if (fd < 0) {
             lastError = errno;
             continue;

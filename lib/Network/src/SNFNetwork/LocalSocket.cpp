@@ -48,7 +48,7 @@ void LocalSocket::connectToPath(const std::string& path)
 
     close();
 
-    const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0) {
         failWithErrno("socket() failed", errno);
         return;

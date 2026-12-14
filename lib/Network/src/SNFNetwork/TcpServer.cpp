@@ -84,7 +84,7 @@ bool TcpServer::listen(const HostAddress& address, std::uint16_t port)
 
     for (const sockaddr_storage& candidate : candidates) {
         const sockaddr* bindAddress = reinterpret_cast<const sockaddr*>(&candidate);
-        const int candidateFd = ::socket(bindAddress->sa_family, SOCK_STREAM, 0);
+        const int candidateFd = ::socket(bindAddress->sa_family, SOCK_STREAM | SOCK_CLOEXEC, 0);
         if (candidateFd < 0) {
             lastError = errno;
             continue;

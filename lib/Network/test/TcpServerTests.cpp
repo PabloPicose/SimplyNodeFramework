@@ -1,6 +1,23 @@
+#include <SNFCore/Application.h>
+#include <SNFCore/EventLoop.h>
+#include <SNFCore/NodePtr.h>
+#include <SNFCore/ThreadPool.h>
+#include <SNFCore/Timer.h>
+#include <SNFNetwork/LocalServer.h>
+#include <SNFNetwork/LocalSocket.h>
+#include <SNFNetwork/TcpServer.h>
+#include <SNFNetwork/TcpSocket.h>
+#include <SNFNetwork/UdpSocket.h>
+#include <arpa/inet.h>
+#include <fcntl.h>
 #include <gtest/gtest.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdint>
@@ -9,22 +26,6 @@
 #include <string>
 #include <thread>
 #include <vector>
-
-#include <SNFCore/Application.h>
-#include <SNFCore/EventLoop.h>
-#include <SNFCore/NodePtr.h>
-#include <SNFCore/ThreadPool.h>
-#include <SNFCore/Timer.h>
-#include <SNFNetwork/TcpServer.h>
-#include <SNFNetwork/TcpSocket.h>
-
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <sys/time.h>
-#include <unistd.h>
-
-#include <atomic>
 
 using namespace snf;
 using namespace std::chrono_literals;
@@ -973,4 +974,37 @@ TEST_F(TcpServerFixture, moveToThreadRunsNoCallbackBeforeTheWholeSubtreeHasMoved
     }
     EXPECT_EQ(std::string(echo, received), "early");
     ::close(fd);
+}
+
+// A child process must not inherit sockets: it would keep a port or a connection open.
+TEST(SocketCloseOnExec, serversAndSocketsCloseTheirDescriptorsOnExec)
+{
+    Application app(0, nullptr);
+    const auto closesOnExec = [](int fd) {
+        const int flags = ::fcntl(fd, F_GETFD);
+        return fd >= 0 && flags >= 0 && (flags & FD_CLOEXEC) != 0;
+    };
+    const std::string path = "/tmp/snf_cloexec_" + std::to_string(::getpid()) + ".sock";
+
+    TcpServer tcpServer;
+    ASSERT_TRUE(tcpServer.listen(HostAddress::LocalHost, 0));
+    EXPECT_TRUE(closesOnExec(tcpServer.descriptor())) << "TcpServer";
+
+    TcpSocket tcpSocket;
+    tcpSocket.connectToHost(HostAddress::LocalHost, tcpServer.serverPort());
+    EXPECT_TRUE(closesOnExec(tcpSocket.descriptor())) << "TcpSocket";
+
+    LocalServer localServer;
+    ASSERT_TRUE(localServer.listen(path));
+    EXPECT_TRUE(closesOnExec(localServer.descriptor())) << "LocalServer";
+
+    LocalSocket localSocket;
+    localSocket.connectToPath(path);
+    EXPECT_TRUE(closesOnExec(localSocket.descriptor())) << "LocalSocket";
+
+    UdpSocket udpSocket;
+    ASSERT_TRUE(udpSocket.bind(HostAddress::LocalHost, 0));
+    EXPECT_TRUE(closesOnExec(udpSocket.descriptor())) << "UdpSocket";
+
+    localServer.close();
 }

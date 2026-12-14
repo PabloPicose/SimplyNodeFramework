@@ -608,13 +608,14 @@ void Process::handleChildExit(int waitStatus)
 void Process::finishExit()
 {
     // Delivering the remaining output runs slots. One that calls waitForFinished() completes the
-    // exit there, and may start the process again: nothing is left to do for this run then.
+    // exit there and may start the process again, and one may destroy it: nothing is left to do then.
+    const NodePtr<Process> self(this);
     m_stdout->readPending();
-    if (! m_exitStatus) {
+    if (! self || ! m_exitStatus) {
         return;
     }
     m_stderr->readPending();
-    if (! m_exitStatus) {
+    if (! self || ! m_exitStatus) {
         return;
     }
 

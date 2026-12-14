@@ -297,8 +297,11 @@ void StreamDevice::writeRaw(ByteArray data)
         m_writeQueue.push_back(std::move(data));
     }
 
+    const NodePtr<StreamDevice> self(this);
     flushPendingWrites();
-    updateInterestForState();
+    if (self) {
+        updateInterestForState();
+    }
 }
 
 ByteArray StreamDevice::decodeIncoming(ByteArray data) { return data; }
@@ -337,12 +340,16 @@ ByteArray StreamDevice::readAll()
 
 bool StreamDevice::flushPendingWrites()
 {
-    // Sending while connecting would consume the connect() error.
+    // Sending while connecting would consume the connect() error. A write from a `bytesWritten`
+    // slot only queues: the loop sends it in a later turn, so that such calls do not nest.
     const int fd = descriptor();
-    if (fd < 0 || streamState() != StreamState::Connected) {
+    if (m_flushing || fd < 0 || streamState() != StreamState::Connected) {
         return false;
     }
 
+    std::size_t sent = 0;
+    int writeError = 0;
+    bool drained = false;
     while (true) {
         const std::byte* remainingData = nullptr;
         std::size_t remainingSize = 0;
@@ -353,7 +360,8 @@ bool StreamDevice::flushPendingWrites()
             }
 
             if (m_writeQueue.empty()) {
-                return true;
+                drained = true;
+                break;
             }
 
             remainingData = m_writeQueue.front().remainingData();
@@ -362,35 +370,44 @@ bool StreamDevice::flushPendingWrites()
 
         const ssize_t written = writeSome(fd, remainingData, remainingSize, false);
         if (written > 0) {
-            {
-                std::lock_guard<std::mutex> lock(m_mutex);
-                const std::size_t consumed = static_cast<std::size_t>(written);
-                if (! m_writeQueue.empty()) {
-                    m_writeQueue.front().advance(consumed);
-                    if (m_writeQueue.front().fullyConsumed()) {
-                        m_writeQueue.pop_front();
-                    }
+            std::lock_guard<std::mutex> lock(m_mutex);
+            const std::size_t consumed = static_cast<std::size_t>(written);
+            sent += consumed;
+            if (! m_writeQueue.empty()) {
+                m_writeQueue.front().advance(consumed);
+                if (m_writeQueue.front().fullyConsumed()) {
+                    m_writeQueue.pop_front();
                 }
             }
-            const NodePtr<StreamDevice> self(this);
-            onBytesSent(static_cast<std::size_t>(written));
-            if (! self) {
-                return false;
-            }
             continue;
-        }
-
-        if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-            return false;
         }
 
         if (written < 0 && errno == EINTR) {
             continue;
         }
 
-        onWriteFailed(errno);
-        return false;
+        if (written >= 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) {
+            writeError = errno;
+        }
+        break;
     }
+
+    // Reported once, after the loop: a slot may close, reopen or destroy the device.
+    const std::uint64_t changes = m_descriptorChanges;
+    if (sent > 0) {
+        const NodePtr<StreamDevice> self(this);
+        m_flushing = true;
+        onBytesSent(sent);
+        if (! self) {
+            return false;
+        }
+        m_flushing = false;
+    }
+
+    if (writeError != 0 && changes == m_descriptorChanges) {
+        onWriteFailed(writeError);
+    }
+    return drained;
 }
 
 void StreamDevice::handleReadable()

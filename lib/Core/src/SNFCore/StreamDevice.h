@@ -169,6 +169,7 @@ private:
     bool m_directSignals = false;
     bool m_readable = true;
     std::uint64_t m_descriptorChanges = 0;  ///< Owner thread only.
+    bool m_flushing = false;                ///< Owner thread only: reporting sent bytes.
     StreamState m_state = StreamState::Disconnected;
     ByteArray::Storage m_readBuffer;
     std::deque<ByteArray> m_writeQueue;
