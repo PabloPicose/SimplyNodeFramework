@@ -171,7 +171,7 @@ private:
 
 void WebSocketImplNative::connectToHost(const HostAddress& address, std::uint16_t port, const std::string& path)
 {
-    if (!prepareConnect(address, port, path)) {
+    if (! prepareConnect(address, port, path)) {
         return;
     }
 
@@ -188,7 +188,7 @@ void WebSocketImplNative::connectToHostEncrypted(const HostAddress& address,
                                                  const std::string& path,
                                                  const std::string& peerVerifyName)
 {
-    if (!prepareConnect(address, port, path)) {
+    if (! prepareConnect(address, port, path)) {
         return;
     }
 
@@ -200,8 +200,7 @@ void WebSocketImplNative::connectToHostEncrypted(const HostAddress& address,
         m_sslSocket->ignoreSslErrors();
         m_ignoreNextSslErrors = false;
     }
-    m_sslSocket->sslErrors.connect(
-        [this](const std::vector<SslError>& errors) { m_owner.sslErrors.emit(errors); });
+    m_sslSocket->sslErrors.connect([this](const std::vector<SslError>& errors) { m_owner.sslErrors.emit(errors); });
 
     startConnect(std::move(socket));
     // The upgrade request written on `connected` is held until the handshake ends.

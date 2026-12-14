@@ -1,4 +1,13 @@
+#include <SNFCore/Application.h>
+#include <SNFCore/EventLoop.h>
+#include <SNFCore/Timer.h>
+#include <SNFNetwork/ByteArray.h>
+#include <SNFNetwork/TcpServer.h>
+#include <SNFNetwork/TcpSocket.h>
 #include <gtest/gtest.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
@@ -10,17 +19,6 @@
 #include <string_view>
 #include <thread>
 #include <vector>
-
-#include <SNFCore/Application.h>
-#include <SNFCore/EventLoop.h>
-#include <SNFCore/Timer.h>
-#include <SNFNetwork/ByteArray.h>
-#include <SNFNetwork/TcpServer.h>
-#include <SNFNetwork/TcpSocket.h>
-
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 using namespace snf;
 using namespace std::chrono_literals;

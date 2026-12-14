@@ -46,10 +46,7 @@ struct WebSocketServer::PendingUpgrade {
     Connection errorConnection;
 };
 
-WebSocketServer::WebSocketServer(Node* parent)
-    : WebSocketServer(std::make_unique<TcpServer>(), parent)
-{
-}
+WebSocketServer::WebSocketServer(Node* parent) : WebSocketServer(std::make_unique<TcpServer>(), parent) {}
 
 WebSocketServer::WebSocketServer(std::unique_ptr<TcpServer> server, Node* parent)
     : Node(parent), m_tcpServer(std::move(server))

@@ -14,8 +14,6 @@
 #include <sys/time.h>
 #include <unistd.h>
 
-#include "TestPki.h"
-
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -26,6 +24,8 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+#include "TestPki.h"
 
 using namespace snf;
 using namespace snf::test;

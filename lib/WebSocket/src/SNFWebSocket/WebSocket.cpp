@@ -47,15 +47,9 @@ void WebSocket::setSslConfiguration(SslConfiguration configuration)
     m_backend->setSslConfiguration(std::move(configuration));
 }
 
-void WebSocket::ignoreSslErrors()
-{
-    m_backend->ignoreSslErrors();
-}
+void WebSocket::ignoreSslErrors() { m_backend->ignoreSslErrors(); }
 
-void WebSocket::ignoreSslErrors(std::vector<SslError> errors)
-{
-    m_backend->ignoreSslErrors(std::move(errors));
-}
+void WebSocket::ignoreSslErrors(std::vector<SslError> errors) { m_backend->ignoreSslErrors(std::move(errors)); }
 #endif
 
 #ifdef __EMSCRIPTEN__

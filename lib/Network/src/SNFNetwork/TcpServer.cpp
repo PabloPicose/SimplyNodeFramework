@@ -290,7 +290,7 @@ void TcpServer::acceptPendingConnections()
         // An override may run slots that close or destroy the server.
         const NodePtr<TcpServer> self(this);
         incomingConnection(acceptedSocket);
-        if (!self || descriptor() != listenFd) {
+        if (! self || descriptor() != listenFd) {
             return;
         }
     }

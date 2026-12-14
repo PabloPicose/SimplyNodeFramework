@@ -6,7 +6,7 @@
 #include <openssl/pem.h>
 #include <openssl/x509.h>
 
-#include <cstring>
+#include <algorithm>
 #include <fstream>
 #include <iterator>
 
@@ -21,7 +21,7 @@ int passphraseCallback(char* buffer, int size, int /*writing*/, void* userData)
     if (passphrase->size() > static_cast<std::size_t>(size)) {
         return 0;
     }
-    std::memcpy(buffer, passphrase->data(), passphrase->size());
+    std::copy(passphrase->begin(), passphrase->end(), buffer);
     return static_cast<int>(passphrase->size());
 }
 
