@@ -115,6 +115,38 @@ bool pumpPendingWorkUntil(Application& application,
     return predicate();
 }
 
+// Exercises the subclass hooks with a trivial reversible transform.
+class XorSocket final : public TcpSocket
+{
+public:
+    using TcpSocket::TcpSocket;
+    ~XorSocket() override { close(); }
+
+    int established = 0;
+
+protected:
+    ByteArray decodeIncoming(ByteArray data) override { return flip(data); }
+    ByteArray encodeOutgoing(ByteArray data) override { return flip(data); }
+    void onConnectionEstablished() override { ++established; }
+    void onAboutToClose() override { writeRaw(ByteArray(std::string("END"))); }
+
+private:
+    static ByteArray flip(const ByteArray& data)
+    {
+        std::string text = data.toString();
+        for (char& value : text) {
+            value = static_cast<char>(value ^ 0x20);
+        }
+        return ByteArray(text);
+    }
+};
+
+class XorServer final : public TcpServer
+{
+protected:
+    TcpSocket* createSocket(int acceptedFd) override { return new XorSocket(acceptedFd); }
+};
+
 }  // namespace
 
 TEST(ByteArrayTests, tracksRemainingBytesAfterAdvance)
@@ -1428,4 +1460,101 @@ TEST_F(TcpSocketFixture, bytesToWriteReportsQueuedBytes)
 
     socket.close();
     ::close(descriptors[1]);
+}
+
+TEST_F(TcpSocketFixture, deliversDataReceivedTogetherWithPeerClose)
+{
+    TcpServer server;
+    ASSERT_TRUE(server.listen(HostAddress::LocalHost, 0));
+    server.newConnection.connect([this, &server]() {
+        TcpSocket* peer = server.nextPendingConnection();
+        ASSERT_NE(peer, nullptr);
+        acceptedSockets.push_back(peer);
+        peer->write(std::string("bye"));
+        peer->close();
+    });
+
+    TcpSocket client;
+    std::string received;
+    bool disconnected = false;
+    bool readBeforeDisconnect = false;
+    client.readyRead.connect([&]() {
+        received += client.readAll().toString();
+        readBeforeDisconnect = ! disconnected;
+    });
+    client.disconnected.connect([&]() { disconnected = true; });
+    client.connectToHost(HostAddress::LocalHost, server.serverPort());
+
+    ASSERT_TRUE(pumpPendingWorkUntil(*app, [&]() { return disconnected; }, 2s));
+    EXPECT_EQ(received, "bye");
+    EXPECT_TRUE(readBeforeDisconnect);
+}
+
+TEST_F(TcpSocketFixture, subclassHooksTransformTrafficAndSayGoodbyeOnClose)
+{
+    XorServer server;
+    ASSERT_TRUE(server.listen(HostAddress::LocalHost, 0));
+    TcpSocket* peer = nullptr;
+    server.newConnection.connect([&]() {
+        peer = server.nextPendingConnection();
+        ASSERT_NE(peer, nullptr);
+        acceptedSockets.push_back(peer);
+    });
+
+    TcpSocket client;
+    std::string received;
+    client.readyRead.connect([&]() { received += client.readAll().toString(); });
+    client.connectToHost(HostAddress::LocalHost, server.serverPort());
+    ASSERT_TRUE(pumpPendingWorkUntil(*app, [&]() { return peer != nullptr; }, 2s));
+    ASSERT_NE(dynamic_cast<XorSocket*>(peer), nullptr);
+
+    std::string decoded;
+    peer->readyRead.connect([&]() { decoded += peer->readAll().toString(); });
+    client.write(std::string("abc"));
+    peer->write(std::string("hello"));
+
+    ASSERT_TRUE(pumpPendingWorkUntil(*app, [&]() { return decoded.size() == 3 && received.size() == 5; }, 2s));
+    EXPECT_EQ(decoded, "ABC");
+    EXPECT_EQ(received, "HELLO");
+
+    peer->close();
+    ASSERT_TRUE(pumpPendingWorkUntil(*app, [&]() { return received.size() == 8; }, 2s));
+    EXPECT_EQ(received, "HELLOEND");
+}
+
+// "localhost" may resolve to ::1 first, where this IPv4 server does not listen.
+TEST_F(TcpSocketFixture, triesEveryResolvedAddress)
+{
+    TcpSocket client;
+    bool connected = false;
+    std::string error;
+    client.connected.connect([&]() { connected = true; });
+    client.errorOccurred.connect([&](const std::string& message) { error = message; });
+    client.connectToHost("localhost", echoServerPort);
+    client.write(std::string("queued"));
+
+    std::string received;
+    client.readyRead.connect([&]() { received += client.readAll().toString(); });
+    ASSERT_TRUE(pumpPendingWorkUntil(*app, [&]() { return received == "queued"; }, 2s)) << error;
+    EXPECT_TRUE(connected);
+    EXPECT_EQ(error, "");
+}
+
+TEST_F(TcpSocketFixture, refusedConnectionReportsAnErrorThenDisconnects)
+{
+    TcpServer server;
+    ASSERT_TRUE(server.listen(HostAddress::LocalHost, 0));
+    const std::uint16_t port = server.serverPort();
+    server.close();
+
+    TcpSocket client;
+    std::vector<std::string> events;
+    client.errorOccurred.connect([&](const std::string& message) { events.push_back(message); });
+    client.disconnected.connect([&]() { events.push_back("disconnected"); });
+    client.connectToHost("localhost", port);
+
+    ASSERT_TRUE(pumpPendingWorkUntil(*app, [&]() { return events.size() == 2; }, 2s));
+    EXPECT_EQ(events[0], "connect() failed: Connection refused");
+    EXPECT_EQ(events[1], "disconnected");
+    EXPECT_EQ(client.state(), TcpSocketState::Disconnected);
 }

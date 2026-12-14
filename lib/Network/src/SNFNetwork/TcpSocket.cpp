@@ -135,9 +135,9 @@ void TcpSocket::connectToHost(const HostAddress& hostAddress, std::uint16_t port
 
     close();
 
-    std::vector<sockaddr_storage> candidates;
     std::string resolveError;
-    if (!hostAddress.resolve(port, HostResolveMode::Connect, candidates, resolveError)) {
+    m_candidates.clear();
+    if (! hostAddress.resolve(port, HostResolveMode::Connect, m_candidates, resolveError)) {
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_state = TcpSocketState::Error;
@@ -146,10 +146,20 @@ void TcpSocket::connectToHost(const HostAddress& hostAddress, std::uint16_t port
         return;
     }
 
-    int lastError = EHOSTUNREACH;
+    m_nextCandidate = 0;
+    connectNextCandidate(EHOSTUNREACH);
+}
 
-    for (const sockaddr_storage& candidate : candidates) {
+void TcpSocket::connectNextCandidate(int lastError)
+{
+    while (m_nextCandidate < m_candidates.size()) {
+        const sockaddr_storage candidate = m_candidates[m_nextCandidate++];
         const sockaddr* address = reinterpret_cast<const sockaddr*>(&candidate);
+
+        // Drop the descriptor of the previous attempt.
+        stop();
+        setDescriptor(-1);
+
         const int fd = ::socket(address->sa_family, SOCK_STREAM, 0);
         if (fd < 0) {
             lastError = errno;
@@ -181,7 +191,13 @@ void TcpSocket::connectToHost(const HostAddress& hostAddress, std::uint16_t port
         }
 
         lastError = errno;
-        setDescriptor(-1);
+    }
+
+    if (state() == TcpSocketState::Connecting) {
+        // Keep the state, so that `disconnected` follows the error.
+        emitErrorOccurred(std::string("connect() failed: ") + std::strerror(lastError));
+        applyDisconnectedState(true);
+        return;
     }
 
     failWithErrno("connect() failed", lastError);
@@ -204,7 +220,18 @@ void TcpSocket::close()
         return;
     }
 
-    const bool shouldEmit = transitionToDisconnected(true, true);
+    const bool wasConnected = state() == TcpSocketState::Connected;
+    if (wasConnected) {
+        onAboutToClose();
+        drainWriteQueue();
+    }
+
+    // A send failure inside onAboutToClose() already left the Connected state.
+    const bool shouldEmit = transitionToDisconnected(true) || wasConnected;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_readBuffer.clear();
+    }
     stop();
     setDescriptor(-1);
 
@@ -240,17 +267,49 @@ std::size_t TcpSocket::write(ByteArray data)
     }
 
     {
+        const TcpSocketState current = state();
+        if (current != TcpSocketState::Connected && current != TcpSocketState::Connecting) {
+            return 0;
+        }
+    }
+
+    writeRaw(encodeOutgoing(std::move(data)));
+    return acceptedBytes;
+}
+
+void TcpSocket::writeRaw(ByteArray data)
+{
+    if (data.remainingSize() == 0) {
+        return;
+    }
+
+    {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (m_state != TcpSocketState::Connected && m_state != TcpSocketState::Connecting) {
-            return 0;
+            return;
         }
         m_writeQueue.push_back(std::move(data));
     }
 
     flushPendingWrites();
     updateInterestForState();
-    return acceptedBytes;
 }
+
+ByteArray TcpSocket::decodeIncoming(ByteArray data) { return data; }
+
+ByteArray TcpSocket::encodeOutgoing(ByteArray data) { return data; }
+
+void TcpSocket::onConnectionEstablished() {}
+
+void TcpSocket::onConnectionClosed() {}
+
+void TcpSocket::closeAfterDelivery() { m_closeAfterDelivery = true; }
+
+void TcpSocket::onAboutToClose() {}
+
+void TcpSocket::onBytesSent(std::size_t wireBytes) { emitBytesWritten(wireBytes); }
+
+void TcpSocket::notifyBytesWritten(std::size_t written) { emitBytesWritten(written); }
 
 std::size_t TcpSocket::write(const std::vector<std::uint8_t>& data)
 {
@@ -312,52 +371,42 @@ void TcpSocket::handleEvents(std::uint32_t nativeEvents)
 {
     IOEvent::handleEvents(nativeEvents);
 
-    // A peer that writes and closes right away delivers its last bytes in the
-    // same wakeup as the hang-up. Drain them first; handleReadable() reports
-    // the disconnect itself once recv() returns 0.
-    if ((nativeEvents & (EPOLLIN | EPOLLHUP | EPOLLRDHUP)) != 0u && state() == TcpSocketState::Connected) {
-        handleReadable();
-        if (state() != TcpSocketState::Connected) {
+    constexpr std::uint32_t failureEvents = EPOLLERR | EPOLLHUP | EPOLLRDHUP;
+
+    if (state() == TcpSocketState::Connecting) {
+        if ((nativeEvents & (failureEvents | EPOLLOUT)) == 0u) {
             return;
         }
-    }
 
-    if ((nativeEvents & (EPOLLERR | EPOLLHUP | EPOLLRDHUP)) != 0u) {
-        if (state() == TcpSocketState::Connecting) {
-            int socketError = 0;
-            socklen_t length = sizeof(socketError);
-            const int fd = descriptor();
-            if (fd >= 0 && ::getsockopt(fd, SOL_SOCKET, SO_ERROR, &socketError, &length) == 0 && socketError == 0) {
-                applyConnectedState();
-                return;
-            }
-        }
-
-        applyDisconnectedState(true);
-        return;
-    }
-
-    if (state() == TcpSocketState::Connecting && (nativeEvents & EPOLLOUT) != 0u) {
         int socketError = 0;
         socklen_t length = sizeof(socketError);
         const int fd = descriptor();
         if (fd < 0 || ::getsockopt(fd, SOL_SOCKET, SO_ERROR, &socketError, &length) < 0) {
-            failWithErrno("getsockopt(SO_ERROR) failed", errno);
-            applyDisconnectedState(true);
-            return;
+            socketError = errno;
         }
 
         if (socketError != 0) {
-            failWithErrno("connect() async completion failed", socketError);
-            applyDisconnectedState(true);
-            return;
+            connectNextCandidate(socketError);
+        } else {
+            applyConnectedState();
         }
-
-        applyConnectedState();
+        return;
     }
 
-    if ((nativeEvents & EPOLLIN) != 0u && state() == TcpSocketState::Connected) {
+    // A peer that writes and closes right away delivers its last bytes in the
+    // same wakeup as the hang-up. Drain them first; handleReadable() reports
+    // the disconnect itself once recv() returns 0.
+    if ((nativeEvents & (EPOLLIN | failureEvents)) != 0u && state() == TcpSocketState::Connected) {
+        const NodePtr<TcpSocket> self(this);
         handleReadable();
+        if (! self || state() != TcpSocketState::Connected) {
+            return;
+        }
+    }
+
+    if ((nativeEvents & failureEvents) != 0u) {
+        applyDisconnectedState(true);
+        return;
     }
 
     if ((nativeEvents & EPOLLOUT) != 0u && state() == TcpSocketState::Connected) {
@@ -367,8 +416,9 @@ void TcpSocket::handleEvents(std::uint32_t nativeEvents)
 
 bool TcpSocket::flushPendingWrites()
 {
+    // Sending while connecting would consume the connect() error.
     const int fd = descriptor();
-    if (fd < 0) {
+    if (fd < 0 || state() != TcpSocketState::Connected) {
         return false;
     }
 
@@ -401,7 +451,7 @@ bool TcpSocket::flushPendingWrites()
                     }
                 }
             }
-            emitBytesWritten(static_cast<std::size_t>(written));
+            onBytesSent(static_cast<std::size_t>(written));
             continue;
         }
 
@@ -426,23 +476,20 @@ void TcpSocket::handleReadable()
         return;
     }
 
-    bool appended = false;
+    ByteArray::Storage received;
+    bool peerClosed = false;
+    int readError = 0;
     std::byte buffer[4096];
     while (true) {
         const ssize_t readBytes = ::recv(fd, buffer, sizeof(buffer), 0);
         if (readBytes > 0) {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            m_readBuffer.insert(m_readBuffer.end(), buffer, buffer + readBytes);
-            appended = true;
+            received.insert(received.end(), buffer, buffer + readBytes);
             continue;
         }
 
         if (readBytes == 0) {
-            if (appended) {
-                emitReadyRead();
-            }
-            applyDisconnectedState(true);
-            return;
+            peerClosed = true;
+            break;
         }
 
         if (errno == EAGAIN || errno == EWOULDBLOCK) {
@@ -453,13 +500,77 @@ void TcpSocket::handleReadable()
             continue;
         }
 
-        failWithErrno("recv() failed", errno);
-        applyDisconnectedState(true);
+        readError = errno;
+        break;
+    }
+
+    bool appended = false;
+    m_closeAfterDelivery = false;
+    if (! received.empty()) {
+        const NodePtr<TcpSocket> self(this);
+        ByteArray decoded = decodeIncoming(ByteArray(std::move(received)));
+
+        // decodeIncoming() may have closed or destroyed the socket.
+        if (! self || state() != TcpSocketState::Connected) {
+            return;
+        }
+
+        if (decoded.remainingSize() > 0) {
+            const std::byte* begin = decoded.remainingData();
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_readBuffer.insert(m_readBuffer.end(), begin, begin + decoded.remainingSize());
+            appended = true;
+        }
+    }
+
+    if (readError != 0) {
+        failWithErrno("recv() failed", readError);
+        deliverAndDisconnect(appended);
+        return;
+    }
+
+    if (peerClosed || m_closeAfterDelivery) {
+        deliverAndDisconnect(appended);
         return;
     }
 
     if (appended) {
         emitReadyRead();
+    }
+}
+
+void TcpSocket::deliverAndDisconnect(bool hasNewData)
+{
+    // Disconnect first, so a readyRead slot can safely reconnect this socket.
+    const bool shouldEmit = transitionToDisconnected(true);
+    stop();
+    setDescriptor(-1);
+
+    if (hasNewData) {
+        emitReadyRead();
+    }
+    if (shouldEmit) {
+        emitDisconnected();
+    }
+}
+
+void TcpSocket::drainWriteQueue()
+{
+    const int fd = descriptor();
+    std::lock_guard<std::mutex> lock(m_mutex);
+    while (fd >= 0 && ! m_writeQueue.empty()) {
+        ByteArray& front = m_writeQueue.front();
+        if (front.fullyConsumed()) {
+            m_writeQueue.pop_front();
+            continue;
+        }
+
+        const ssize_t written = ::send(fd, front.remainingData(), front.remainingSize(), MSG_NOSIGNAL | MSG_DONTWAIT);
+        if (written > 0) {
+            front.advance(static_cast<std::size_t>(written));
+        } else if (written == 0 || errno != EINTR) {
+            return;
+        }
     }
 }
 
@@ -478,6 +589,7 @@ void TcpSocket::applyConnectedState()
 
     updateInterestForState();
     start();
+    onConnectionEstablished();
     emitConnected();
 
     flushPendingWrites();
@@ -488,7 +600,7 @@ void TcpSocket::applyDisconnectedState(bool emitSignal)
 {
     // Remote close or error: keep bytes that were already received so that a
     // readyRead/disconnected slot can still read them.
-    const bool shouldEmit = transitionToDisconnected(emitSignal, false);
+    const bool shouldEmit = transitionToDisconnected(emitSignal);
 
     stop();
     setDescriptor(-1);
@@ -498,18 +610,23 @@ void TcpSocket::applyDisconnectedState(bool emitSignal)
     }
 }
 
-bool TcpSocket::transitionToDisconnected(bool emitSignal, bool discardReadBuffer)
+bool TcpSocket::transitionToDisconnected(bool emitSignal)
 {
-    std::lock_guard<std::mutex> lock(m_mutex);
-
-    const bool wasConnected = m_state == TcpSocketState::Connected || m_state == TcpSocketState::Connecting;
-    m_state = TcpSocketState::Disconnected;
-    if (discardReadBuffer) {
-        m_readBuffer.clear();
+    bool wasActive = false;
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        changed = m_state != TcpSocketState::Disconnected;
+        wasActive = m_state == TcpSocketState::Connected || m_state == TcpSocketState::Connecting;
+        m_state = TcpSocketState::Disconnected;
+        m_writeQueue.clear();
     }
-    m_writeQueue.clear();
 
-    return emitSignal && wasConnected;
+    if (changed) {
+        onConnectionClosed();
+    }
+
+    return emitSignal && wasActive;
 }
 
 void TcpSocket::failWithErrno(const std::string& prefix, int errorCode)

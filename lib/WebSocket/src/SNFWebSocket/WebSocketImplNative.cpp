@@ -354,6 +354,11 @@ void WebSocketImplNative::handleTcpDisconnected()
         m_closeTimer->stop();
     }
 
+    // Already reported through errorOccurred.
+    if (m_state == WebSocketState::Error) {
+        return;
+    }
+
     if (m_state == WebSocketState::Connecting && !m_handshakeComplete) {
         setState(WebSocketState::Error);
         m_owner.errorOccurred.emit("WebSocket connection closed before the handshake completed");
