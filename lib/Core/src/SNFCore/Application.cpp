@@ -64,7 +64,8 @@ struct Application::UnixSignals {
     std::vector<std::pair<int, struct sigaction>> previous;
 };
 #else
-struct Application::UnixSignals {};
+struct Application::UnixSignals {
+};
 #endif
 
 Application* Application::m_instance = nullptr;

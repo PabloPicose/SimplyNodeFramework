@@ -6,3 +6,7 @@ race:sqlite3MutexInit
 
 # SQLite resets its random seed after a fork; its source documents that concurrent resets are harmless.
 race:randomnessPid
+
+# The system OpenSSL, loaded by libmysqlclient, is not instrumented: ThreadSanitizer does not see the atomics that
+# guard its shared caches, and reports the accesses of two connections as a race.
+race:libcrypto.so

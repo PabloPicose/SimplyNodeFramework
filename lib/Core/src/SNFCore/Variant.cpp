@@ -56,8 +56,9 @@ std::optional<std::int64_t> parseInt64(const std::string& text) noexcept
     }
 
     std::int64_t value = 0;
-    const char* end = number.data() + number.size();
-    const auto result = std::from_chars(number.data(), end, value);
+    const char* begin = number.data();
+    const char* end = begin + number.size();
+    const auto result = std::from_chars(begin, end, value);
     if (result.ec != std::errc() || result.ptr != end) {
         return std::nullopt;
     }

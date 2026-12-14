@@ -777,7 +777,8 @@ TEST_F(WebSocketServerFixture, BytesToWriteReportsUnsentData)
     });
 
     Timer shutdown;
-    armShutdown(shutdown, 10s);
+    // Only a limit for a hang: under ThreadSanitizer the transfer takes more than 10 s.
+    armShutdown(shutdown, 60s);
 
     client.connectToHost(HostAddress::LocalHost, server.serverPort());
     app->run();
