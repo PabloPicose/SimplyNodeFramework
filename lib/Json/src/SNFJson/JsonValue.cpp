@@ -223,20 +223,11 @@ JsonArray JsonValue::asArray() const
     return JsonArray(detail::makeJsonStorage(m_storage->value));
 }
 
-std::string JsonValue::asStringOr(const std::string& fallback) const
-{
-    return isString() ? asString() : fallback;
-}
+std::string JsonValue::asStringOr(const std::string& fallback) const { return isString() ? asString() : fallback; }
 
-JsonObject JsonValue::asObjectOr() const
-{
-    return isObject() ? asObject() : JsonObject();
-}
+JsonObject JsonValue::asObjectOr() const { return isObject() ? asObject() : JsonObject(); }
 
-JsonObject JsonValue::asObjectOr(const JsonObject& fallback) const
-{
-    return isObject() ? asObject() : fallback;
-}
+JsonObject JsonValue::asObjectOr(const JsonObject& fallback) const { return isObject() ? asObject() : fallback; }
 
 std::string JsonValue::toString() const
 {

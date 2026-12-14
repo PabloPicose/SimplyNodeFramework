@@ -1,13 +1,13 @@
 #include <gtest/gtest.h>
 
+#include <cstdint>
+
 #include "SNFCore/Application.h"
 #include "SNFCore/TempFile.h"
 #include "SNFCore/Variant.h"
-#include "SNFDatabase/SqliteDatabase.h"
 #include "SNFDatabase/SqlQuery.h"
 #include "SNFDatabase/SqlTableModel.h"
-
-#include <cstdint>
+#include "SNFDatabase/SqliteDatabase.h"
 
 using namespace snf;
 
@@ -728,8 +728,7 @@ TEST_F(SqlTableModelTest, SubmitKeepsFullDoublePrecision)
 {
     TemporaryUsersDatabase fixture;
     ASSERT_TRUE(fixture.open());
-    ASSERT_TRUE(fixture.database.execute(
-        "CREATE TABLE channels (id INTEGER PRIMARY KEY, frequency REAL, ratio REAL)"));
+    ASSERT_TRUE(fixture.database.execute("CREATE TABLE channels (id INTEGER PRIMARY KEY, frequency REAL, ratio REAL)"));
     ASSERT_TRUE(fixture.database.execute("INSERT INTO channels (frequency, ratio) VALUES (0, 0)"));
 
     SqlTableModel model(fixture.database);
@@ -768,7 +767,6 @@ TEST_F(SqlTableModelTest, SubmitPersistsNullEdit)
     const snf::Variant val = model.data(model.index(0, 1), ModelDataRole::Display);
     EXPECT_TRUE(val.isNull());
 }
-
 
 TEST_F(SqlTableModelTest, StringListValuesAreRejected)
 {

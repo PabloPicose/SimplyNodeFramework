@@ -1,11 +1,11 @@
 #include "SNFDatabase/SqlTableModel.h"
 
-#include "SNFDatabase/SqlQuery.h"
-
 #include <limits>
 #include <locale>
 #include <sstream>
 #include <utility>
+
+#include "SNFDatabase/SqlQuery.h"
 
 namespace snf {
 

@@ -1,10 +1,10 @@
 #include "SNFJson/JsonVariant.h"
 
-#include "SNFJson/JsonArray.h"
-
 #include <climits>
 #include <string>
 #include <vector>
+
+#include "SNFJson/JsonArray.h"
 
 namespace snf {
 
@@ -43,24 +43,24 @@ Variant toVariant(const JsonValue& value)
 JsonValue toJsonValue(const Variant& value)
 {
     switch (value.type()) {
-        case Variant::Type::Bool:
-            return value.toBool();
-        case Variant::Type::Int64:
-            return static_cast<long long>(value.toInt64());
-        case Variant::Type::Double:
-            return value.toDouble();
-        case Variant::Type::String:
-            return value.toString();
-        case Variant::Type::StringList: {
-            JsonArray array;
-            for (const auto& item : value.toStringList()) {
-                array.append(item);
-            }
-            return array;
+    case Variant::Type::Bool:
+        return value.toBool();
+    case Variant::Type::Int64:
+        return static_cast<long long>(value.toInt64());
+    case Variant::Type::Double:
+        return value.toDouble();
+    case Variant::Type::String:
+        return value.toString();
+    case Variant::Type::StringList: {
+        JsonArray array;
+        for (const auto& item : value.toStringList()) {
+            array.append(item);
         }
-        case Variant::Type::Null:
-        case Variant::Type::Color:
-            break;
+        return array;
+    }
+    case Variant::Type::Null:
+    case Variant::Type::Color:
+        break;
     }
     return nullptr;
 }

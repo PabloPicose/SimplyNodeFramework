@@ -1,0 +1,59 @@
+name: Code quality
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+
+env:
+  # Opt into Node.js 24 for JavaScript-based GitHub Actions.
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  # Only the changed lines are checked: those of the pull request, or of the push.
+  BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+
+jobs:
+  clang-format:
+    name: clang-format
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+
+    - name: Install dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends clang-format
+
+    - name: Check format of the changed lines
+      run: .github/scripts/check-format.sh "$BASE_SHA"
+
+  clang-tidy:
+    name: clang-tidy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+
+    - name: Install dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          clang-tidy libwayland-dev wayland-protocols libxkbcommon-dev \
+          libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
+          libgl-dev pkg-config cmake ninja-build libsqlite3-dev libsnmp-dev \
+          default-libmysqlclient-dev
+
+    # Configuring is enough: it writes compile_commands.json and downloads the dependencies.
+    - name: Configure CMake
+      run: cmake --preset actions
+
+    - name: Check the changed lines
+      run: .github/scripts/check-tidy.sh "$BASE_SHA" build/actions

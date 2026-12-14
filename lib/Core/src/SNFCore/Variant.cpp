@@ -35,9 +35,9 @@ std::optional<std::int64_t> parseInt64(const std::string& text) noexcept
         number.remove_prefix(1);
     }
 
-    std::int64_t value   = 0;
-    const char*  end     = number.data() + number.size();
-    const auto   result  = std::from_chars(number.data(), end, value);
+    std::int64_t value = 0;
+    const char* end = number.data() + number.size();
+    const auto result = std::from_chars(number.data(), end, value);
     if (result.ec != std::errc() || result.ptr != end) {
         return std::nullopt;
     }
@@ -52,8 +52,8 @@ std::optional<double> parseDouble(const std::string& text) noexcept
     }
 
     // strtod and not std::from_chars: libc++ (Emscripten) lacks the floating point overloads.
-    char* end          = nullptr;
-    errno              = 0;
+    char* end = nullptr;
+    errno = 0;
     const double value = std::strtod(number.data(), &end);
     if (end != number.data() + number.size()) {
         return std::nullopt;
@@ -76,8 +76,7 @@ std::string formatDouble(double value)
     // The first precision that reads back as the same value. Not std::to_chars: GCC 8 lacks it for doubles,
     // and every compiler must produce the same text.
     std::string text;
-    for (int precision = std::numeric_limits<double>::digits10;
-         precision <= std::numeric_limits<double>::max_digits10;
+    for (int precision = std::numeric_limits<double>::digits10; precision <= std::numeric_limits<double>::max_digits10;
          ++precision) {
         std::ostringstream output;
         output.imbue(std::locale::classic());
@@ -109,10 +108,7 @@ Variant::Variant(int value) noexcept
 {
 }
 
-Variant::Variant(unsigned value) noexcept
-    : m_value(static_cast<std::int64_t>(value))
-{
-}
+Variant::Variant(unsigned value) noexcept : m_value(static_cast<std::int64_t>(value)) {}
 
 Variant::Variant(std::int64_t value) noexcept
     : m_value(value)
@@ -139,10 +135,7 @@ Variant::Variant(ModelColor value) noexcept
 {
 }
 
-Variant::Variant(std::vector<std::string> value)
-    : m_value(std::move(value))
-{
-}
+Variant::Variant(std::vector<std::string> value) : m_value(std::move(value)) {}
 
 // ── Type query ────────────────────────────────────────────────────────────────
 
@@ -196,26 +189,20 @@ bool Variant::toBool(bool defaultValue) const noexcept
 
 std::int64_t Variant::toInt64(std::int64_t defaultValue, bool* ok) const noexcept
 {
-    const std::optional<std::int64_t> converted = std::visit(
-        [](const auto& v) -> std::optional<std::int64_t> {
-            using T = std::decay_t<decltype(v)>;
-            if constexpr (std::is_same_v<T, std::int64_t>) {
-                return v;
-            } else if constexpr (std::is_same_v<T, bool>) {
-                return v ? 1 : 0;
-            } else if constexpr (std::is_same_v<T, double>) {
-                // [-2^63, 2^63): the cast is undefined outside of it. NaN fails both comparisons.
-                if (v >= -9223372036854775808.0 && v < 9223372036854775808.0) {
-                    return static_cast<std::int64_t>(v);
-                }
-                return std::nullopt;
-            } else if constexpr (std::is_same_v<T, std::string>) {
-                return parseInt64(v);
-            } else {
-                return std::nullopt;
-            }
-        },
-        m_value);
+    // get_if and not std::visit, which may throw.
+    std::optional<std::int64_t> converted;
+    if (const auto* integer = get<std::int64_t>()) {
+        converted = *integer;
+    } else if (const auto* flag = get<bool>()) {
+        converted = *flag ? 1 : 0;
+    } else if (const auto* real = get<double>()) {
+        // [-2^63, 2^63): the cast is undefined outside of it. NaN fails both comparisons.
+        if (*real >= -9223372036854775808.0 && *real < 9223372036854775808.0) {
+            converted = static_cast<std::int64_t>(*real);
+        }
+    } else if (const auto* text = get<std::string>()) {
+        converted = parseInt64(*text);
+    }
 
     if (ok) {
         *ok = converted.has_value();
@@ -225,9 +212,9 @@ std::int64_t Variant::toInt64(std::int64_t defaultValue, bool* ok) const noexcep
 
 int Variant::toInt(int defaultValue, bool* ok) const noexcept
 {
-    bool               converted = false;
-    const std::int64_t value     = toInt64(0, &converted);
-    converted                    = converted && value >= INT_MIN && value <= INT_MAX;
+    bool converted = false;
+    const std::int64_t value = toInt64(0, &converted);
+    converted = converted && value >= INT_MIN && value <= INT_MAX;
 
     if (ok) {
         *ok = converted;
@@ -237,22 +224,16 @@ int Variant::toInt(int defaultValue, bool* ok) const noexcept
 
 double Variant::toDouble(double defaultValue, bool* ok) const noexcept
 {
-    const std::optional<double> converted = std::visit(
-        [](const auto& v) -> std::optional<double> {
-            using T = std::decay_t<decltype(v)>;
-            if constexpr (std::is_same_v<T, double>) {
-                return v;
-            } else if constexpr (std::is_same_v<T, std::int64_t>) {
-                return static_cast<double>(v);
-            } else if constexpr (std::is_same_v<T, bool>) {
-                return v ? 1.0 : 0.0;
-            } else if constexpr (std::is_same_v<T, std::string>) {
-                return parseDouble(v);
-            } else {
-                return std::nullopt;
-            }
-        },
-        m_value);
+    std::optional<double> converted;
+    if (const auto* real = get<double>()) {
+        converted = *real;
+    } else if (const auto* integer = get<std::int64_t>()) {
+        converted = static_cast<double>(*integer);
+    } else if (const auto* flag = get<bool>()) {
+        converted = *flag ? 1.0 : 0.0;
+    } else if (const auto* text = get<std::string>()) {
+        converted = parseDouble(*text);
+    }
 
     if (ok) {
         *ok = converted.has_value();
@@ -265,9 +246,7 @@ std::string Variant::toString() const
     return std::visit(
         [](const auto& v) -> std::string {
             using T = std::decay_t<decltype(v)>;
-            if constexpr (std::is_same_v<T, std::monostate>) {
-                return {};
-            } else if constexpr (std::is_same_v<T, bool>) {
+            if constexpr (std::is_same_v<T, bool>) {
                 return v ? "true" : "false";
             } else if constexpr (std::is_same_v<T, std::int64_t>) {
                 return std::to_string(v);
@@ -275,8 +254,8 @@ std::string Variant::toString() const
                 return formatDouble(v);
             } else if constexpr (std::is_same_v<T, std::string>) {
                 return v;
-            } else if constexpr (std::is_same_v<T, ModelColor> || std::is_same_v<T, std::vector<std::string>>) {
-                return {};
+            } else {
+                return {};  // Null, ModelColor and lists have no text.
             }
         },
         m_value);

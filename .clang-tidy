@@ -1,0 +1,7 @@
+Checks: >
+  -*,
+  bugprone-*,
+  performance-*,
+  -bugprone-easily-swappable-parameters,
+WarningsAsErrors: '*'
+HeaderFilterRegex: '.*/lib/[^/]+/(src|include)/.*'

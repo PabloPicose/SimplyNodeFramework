@@ -1,10 +1,10 @@
 #include <gtest/gtest.h>
 
-#include "SNFCore/Variant.h"
-
 #include <cstdint>
 #include <string>
 #include <vector>
+
+#include "SNFCore/Variant.h"
 
 namespace {
 
@@ -428,7 +428,7 @@ TEST(VariantTest, IntConstructorDoesNotHoldBool)
 TEST(VariantTest, StringListRoundTrip)
 {
     const std::vector<std::string> list{"a", "b"};
-    const snf::Variant             value(list);
+    const snf::Variant value(list);
 
     EXPECT_EQ(value.type(), snf::Variant::Type::StringList);
     EXPECT_EQ(value.toStringList(), list);

@@ -89,7 +89,7 @@ public:
         Double, ///< Double-precision floating-point number.
         String, ///< UTF-8 text string.
         Color,  ///< RGBA color (ModelColor).
-        StringList, ///< List of text strings.
+        StringList,  ///< List of text strings.
     };
 
     // ── Constructors ──────────────────────────────────────────────────────
@@ -235,8 +235,8 @@ public:
     bool operator!=(const Variant& other) const;
 
 private:
-    using Storage = std::variant<std::monostate, bool, std::int64_t, double, std::string, ModelColor,
-                                 std::vector<std::string>>;
+    using Storage =
+        std::variant<std::monostate, bool, std::int64_t, double, std::string, ModelColor, std::vector<std::string>>;
     Storage m_value;
 };
 

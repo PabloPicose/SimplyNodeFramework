@@ -1,0 +1,8 @@
+# ThreadSanitizer suppressions. Each entry must say why the report is harmless.
+
+# SQLite reads its "already initialized" flags without a lock on purpose (double-checked initialization).
+race:sqlite3_initialize
+race:sqlite3MutexInit
+
+# SQLite resets its random seed after a fork; its source documents that concurrent resets are harmless.
+race:randomnessPid

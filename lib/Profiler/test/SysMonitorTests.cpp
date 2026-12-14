@@ -149,8 +149,11 @@ TEST_F(SysMonitorFixture, SampleHasNonZeroCpuVector)
     auto captured  = std::make_shared<SysSample>();
 
     auto conn = sm->sampleReady.connect([gotSample, captured](const SysSample& s) {
-        if (!gotSample->exchange(true))
+        // Publish the flag after the data: the test thread reads *captured once it sees it.
+        if (! gotSample->load()) {
             *captured = s;
+            gotSample->store(true);
+        }
     });
 
     runUntil(*gotSample, 5000ms);
@@ -199,8 +202,11 @@ TEST_F(SysMonitorFixture, RamValuesArePositive)
     auto captured  = std::make_shared<SysSample>();
 
     auto conn = sm->sampleReady.connect([gotSample, captured](const SysSample& s) {
-        if (!gotSample->exchange(true))
+        // Publish the flag after the data: the test thread reads *captured once it sees it.
+        if (! gotSample->load()) {
             *captured = s;
+            gotSample->store(true);
+        }
     });
 
     runUntil(*gotSample, 5000ms);
@@ -272,7 +278,8 @@ TEST_F(SysMonitorFixture, FreshSysMonitorEmitsSamples)
     EXPECT_TRUE(gotSample->load())
         << "fresh SysMonitor(100ms interval) never emitted a sample within 2000 ms";
 
-    delete extraSm;
+    // It lives on a pool worker: only that thread may destroy it.
+    extraSm->deleteLater();
 }
 
 } // namespace

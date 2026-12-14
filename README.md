@@ -5,6 +5,7 @@
 [![Debian 12](https://github.com/PabloPicose/SimplyNodeFramework/actions/workflows/cmake-debian12.yml/badge.svg)](https://github.com/PabloPicose/SimplyNodeFramework/actions/workflows/cmake-debian12.yml)
 [![Arch Linux](https://github.com/PabloPicose/SimplyNodeFramework/actions/workflows/cmake-arch.yml/badge.svg)](https://github.com/PabloPicose/SimplyNodeFramework/actions/workflows/cmake-arch.yml)
 [![Sanitizers](https://github.com/PabloPicose/SimplyNodeFramework/actions/workflows/sanitizers.yml/badge.svg)](https://github.com/PabloPicose/SimplyNodeFramework/actions/workflows/sanitizers.yml)
+[![Code quality](https://github.com/PabloPicose/SimplyNodeFramework/actions/workflows/code-quality.yml/badge.svg)](https://github.com/PabloPicose/SimplyNodeFramework/actions/workflows/code-quality.yml)
 [![WebSocket conformance](https://github.com/PabloPicose/SimplyNodeFramework/actions/workflows/websocket-conformance.yml/badge.svg)](https://github.com/PabloPicose/SimplyNodeFramework/actions/workflows/websocket-conformance.yml)
 
 Simplicity is a key idea in this project. The goal is to make life easier for whoever is using the library.

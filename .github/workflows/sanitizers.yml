@@ -10,9 +10,13 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
-  asan-ubsan:
-    name: AddressSanitizer + UBSan
+  sanitizers:
+    name: ${{ matrix.preset }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [ asan-ubsan, tsan ]
     permissions:
       contents: read
     services:
@@ -44,14 +48,19 @@ jobs:
           default-mysql-client default-libmysqlclient-dev
 
     - name: Configure CMake
-      run: cmake --preset asan-ubsan
+      run: cmake --preset ${{ matrix.preset }}
 
     - name: Build
-      run: cmake --build --preset asan-ubsan
+      run: cmake --build --preset ${{ matrix.preset }}
 
     - name: Load MySQL schema
       run: |
         mysql -h 127.0.0.1 -P 3307 -uroot -proot --ssl-mode=DISABLED < lib/Database/test/mysql-schema.sql
+
+    # ThreadSanitizer cannot map its shadow memory with the default address randomization of recent kernels.
+    - name: Reduce address randomization
+      if: matrix.preset == 'tsan'
+      run: sudo sysctl vm.mmap_rnd_bits=28
 
     - name: Test
       env:
@@ -60,5 +69,5 @@ jobs:
         SNF_MYSQL_DATABASE: test_db
         SNF_MYSQL_USER: test_user
         SNF_MYSQL_PASSWORD: test_pass
-      run: timeout 30m ctest --preset asan-ubsan
+      run: timeout 30m ctest --preset ${{ matrix.preset }}
 

@@ -1,9 +1,8 @@
-#include <gtest/gtest.h>
-
 #include <SNFJson/JsonArray.h>
 #include <SNFJson/JsonObject.h>
 #include <SNFJson/JsonValue.h>
 #include <SNFJson/JsonVariant.h>
+#include <gtest/gtest.h>
 
 #include <string>
 #include <vector>
