@@ -57,6 +57,17 @@
       }
     },
     {
+      "name": "asan-ubsan",
+      "displayName": "AddressSanitizer and UndefinedBehaviorSanitizer",
+      "inherits": "actions",
+      "binaryDir": "${sourceDir}/build/asan-ubsan",
+      "cacheVariables": {
+        "CMAKE_C_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer",
+        "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer",
+        "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined"
+      }
+    },
+    {
       "name": "native-debug-experimental",
       "displayName": "Native Debug Experimental",
       "inherits": "native-debug",
@@ -106,6 +117,10 @@
       "configurePreset": "native-release"
     },
     {
+      "name": "asan-ubsan",
+      "configurePreset": "asan-ubsan"
+    },
+    {
       "name": "native-debug-experimental",
       "configurePreset": "native-debug-experimental"
     },
@@ -146,6 +161,16 @@
       "configurePreset": "actions",
       "output": {
         "outputOnFailure": true
+      }
+    },
+    {
+      "name": "asan-ubsan",
+      "configurePreset": "asan-ubsan",
+      "output": {
+        "outputOnFailure": true
+      },
+      "environment": {
+        "UBSAN_OPTIONS": "print_stacktrace=1"
       }
     },
     {
