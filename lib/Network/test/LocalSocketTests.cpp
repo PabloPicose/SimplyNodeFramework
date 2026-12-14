@@ -778,3 +778,30 @@ TEST_F(LocalSocketPlainFixture, failedSendReportsAnErrorThenDisconnects)
     EXPECT_EQ(events, (std::vector<std::string>{"send() failed: Broken pipe", "disconnected"}));
     EXPECT_EQ(socket.state(), LocalSocketState::Disconnected);
 }
+
+// A peer that writes and closes at once reports data and hang-up in one wakeup.
+TEST(LocalSocketPeerClose, DataSentJustBeforeCloseIsDelivered)
+{
+    Application app(0, nullptr);
+
+    int fds[2] = {-1, -1};
+    ASSERT_EQ(::socketpair(AF_UNIX, SOCK_STREAM, 0, fds), 0);
+
+    LocalSocket socket(fds[0]);
+    ASSERT_EQ(::send(fds[1], "bye", 3, MSG_NOSIGNAL), 3);
+    ::close(fds[1]);
+
+    std::string received;
+    socket.readyRead.connect([&]() {
+        const ByteArray data = socket.readAll();
+        received.append(reinterpret_cast<const char*>(data.remainingData()), data.remainingSize());
+    });
+    socket.disconnected.connect([&]() { app.quit(); });
+
+    Timer timer;
+    armShutdown(timer, 2s);
+    app.run();
+
+    EXPECT_EQ(received, "bye");
+    EXPECT_EQ(socket.state(), LocalSocketState::Disconnected);
+}

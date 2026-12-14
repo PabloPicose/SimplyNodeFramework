@@ -118,6 +118,7 @@ protected:
 private:
     bool flushPendingWrites();
     void handleReadable();
+    void deliverAndDisconnect(bool hasNewData);
     void handleWritable();
     void applyConnectedState();
     void applyDisconnectedState(bool emitSignal);

@@ -149,6 +149,10 @@ void LocalSocket::close()
     }
 
     const bool shouldEmit = transitionToDisconnected(true);
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_readBuffer.clear();
+    }
     stop();
     setDescriptor(-1);
 
@@ -224,18 +228,17 @@ void LocalSocket::handleEvents(std::uint32_t nativeEvents)
 {
     IOEvent::handleEvents(nativeEvents);
 
-    if ((nativeEvents & (EPOLLERR | EPOLLHUP | EPOLLRDHUP)) != 0u) {
-        if (state() == LocalSocketState::Connecting) {
-            int socketError = 0;
-            socklen_t length = sizeof(socketError);
-            const int fd = descriptor();
-            if (fd >= 0 && ::getsockopt(fd, SOL_SOCKET, SO_ERROR, &socketError, &length) == 0 && socketError == 0) {
-                applyConnectedState();
-                return;
-            }
-        }
+    constexpr std::uint32_t failureEvents = EPOLLERR | EPOLLHUP | EPOLLRDHUP;
 
-        applyDisconnectedState(true);
+    if ((nativeEvents & failureEvents) != 0u && state() == LocalSocketState::Connecting) {
+        int socketError = 0;
+        socklen_t length = sizeof(socketError);
+        const int fd = descriptor();
+        if (fd >= 0 && ::getsockopt(fd, SOL_SOCKET, SO_ERROR, &socketError, &length) == 0 && socketError == 0) {
+            applyConnectedState();
+        } else {
+            applyDisconnectedState(true);
+        }
         return;
     }
 
@@ -258,8 +261,20 @@ void LocalSocket::handleEvents(std::uint32_t nativeEvents)
         applyConnectedState();
     }
 
-    if ((nativeEvents & EPOLLIN) != 0u && state() == LocalSocketState::Connected) {
+    // A peer that writes and closes right away delivers its last bytes in the
+    // same wakeup as the hang-up. Drain them first; handleReadable() reports
+    // the disconnect itself once recv() returns 0.
+    if ((nativeEvents & (EPOLLIN | failureEvents)) != 0u && state() == LocalSocketState::Connected) {
+        const NodePtr<LocalSocket> self(this);
         handleReadable();
+        if (!self || state() != LocalSocketState::Connected) {
+            return;
+        }
+    }
+
+    if ((nativeEvents & failureEvents) != 0u) {
+        applyDisconnectedState(true);
+        return;
     }
 
     if ((nativeEvents & EPOLLOUT) != 0u && state() == LocalSocketState::Connected) {
@@ -330,6 +345,8 @@ void LocalSocket::handleReadable()
     }
 
     bool appended = false;
+    bool peerClosed = false;
+    int readError = 0;
     std::byte buffer[4096];
     while (true) {
         const ssize_t readBytes = ::recv(fd, buffer, sizeof(buffer), 0);
@@ -341,8 +358,8 @@ void LocalSocket::handleReadable()
         }
 
         if (readBytes == 0) {
-            applyDisconnectedState(true);
-            return;
+            peerClosed = true;
+            break;
         }
 
         if (errno == EAGAIN || errno == EWOULDBLOCK) {
@@ -353,14 +370,37 @@ void LocalSocket::handleReadable()
             continue;
         }
 
-        // Not failWithErrno(): leaving Connected first would suppress `disconnected`.
-        emitErrorOccurred(std::string("recv() failed: ") + std::strerror(errno));
-        applyDisconnectedState(true);
+        readError = errno;
+        break;
+    }
+
+    if (readError != 0) {
+        emitErrorOccurred(std::string("recv() failed: ") + std::strerror(readError));
+    }
+
+    if (peerClosed || readError != 0) {
+        deliverAndDisconnect(appended);
         return;
     }
 
     if (appended) {
         emitReadyRead();
+    }
+}
+
+void LocalSocket::deliverAndDisconnect(bool hasNewData)
+{
+    // Disconnect first, so a readyRead slot can safely reconnect this socket.
+    const bool shouldEmit = transitionToDisconnected(true);
+    stop();
+    setDescriptor(-1);
+
+    const NodePtr<LocalSocket> self(this);
+    if (hasNewData) {
+        emitReadyRead();
+    }
+    if (shouldEmit && self) {
+        emitDisconnected();
     }
 }
 
@@ -404,7 +444,6 @@ bool LocalSocket::transitionToDisconnected(bool emitSignal)
     const bool wasConnected =
         m_state == LocalSocketState::Connected || m_state == LocalSocketState::Connecting;
     m_state = LocalSocketState::Disconnected;
-    m_readBuffer.clear();
     m_writeQueue.clear();
 
     return emitSignal && wasConnected;
