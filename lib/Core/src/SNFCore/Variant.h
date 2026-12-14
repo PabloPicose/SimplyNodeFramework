@@ -181,15 +181,15 @@ public:
      * - String → the whole string must be a decimal integer; surrounding whitespace is ignored
      * - All others → fails
      *
-     * @param defaultValue Returned when the conversion fails.
      * @param ok If not null, set to whether the conversion succeeded.
+     * @return The converted value, or 0 if the conversion fails.
      */
-    std::int64_t toInt64(std::int64_t defaultValue = 0, bool* ok = nullptr) const noexcept;
+    std::int64_t toInt64(bool* ok = nullptr) const noexcept;
 
     /**
      * @brief Same as toInt64(), and it also fails if the value does not fit in an @c int.
      */
-    int toInt(int defaultValue = 0, bool* ok = nullptr) const noexcept;
+    int toInt(bool* ok = nullptr) const noexcept;
 
     /**
      * @brief Converts the stored value to @c double.
@@ -200,10 +200,10 @@ public:
      * - String → the whole string must be a number as read by `std::strtod`; surrounding whitespace is ignored
      * - All others → fails
      *
-     * @param defaultValue Returned when the conversion fails.
      * @param ok If not null, set to whether the conversion succeeded.
+     * @return The converted value, or 0 if the conversion fails.
      */
-    double toDouble(double defaultValue = 0.0, bool* ok = nullptr) const noexcept;
+    double toDouble(bool* ok = nullptr) const noexcept;
 
     /**
      * @brief Converts the stored value to a display string.

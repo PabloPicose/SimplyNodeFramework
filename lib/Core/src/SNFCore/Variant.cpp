@@ -208,7 +208,7 @@ bool Variant::toBool(bool defaultValue) const noexcept
         m_value);
 }
 
-std::int64_t Variant::toInt64(std::int64_t defaultValue, bool* ok) const noexcept
+std::int64_t Variant::toInt64(bool* ok) const noexcept
 {
     // get_if and not std::visit, which may throw.
     std::optional<std::int64_t> converted;
@@ -230,22 +230,22 @@ std::int64_t Variant::toInt64(std::int64_t defaultValue, bool* ok) const noexcep
     if (ok) {
         *ok = converted.has_value();
     }
-    return converted.value_or(defaultValue);
+    return converted.value_or(0);
 }
 
-int Variant::toInt(int defaultValue, bool* ok) const noexcept
+int Variant::toInt(bool* ok) const noexcept
 {
     bool converted = false;
-    const std::int64_t value = toInt64(0, &converted);
+    const std::int64_t value = toInt64(&converted);
     converted = converted && value >= INT_MIN && value <= INT_MAX;
 
     if (ok) {
         *ok = converted;
     }
-    return converted ? static_cast<int>(value) : defaultValue;
+    return converted ? static_cast<int>(value) : 0;
 }
 
-double Variant::toDouble(double defaultValue, bool* ok) const noexcept
+double Variant::toDouble(bool* ok) const noexcept
 {
     std::optional<double> converted;
     if (const auto* real = get<double>()) {
@@ -261,7 +261,7 @@ double Variant::toDouble(double defaultValue, bool* ok) const noexcept
     if (ok) {
         *ok = converted.has_value();
     }
-    return converted.value_or(defaultValue);
+    return converted.value_or(0.0);
 }
 
 std::string Variant::toString() const

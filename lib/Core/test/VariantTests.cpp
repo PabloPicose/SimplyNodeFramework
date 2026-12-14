@@ -245,19 +245,17 @@ TEST(VariantTest, ToInt64FromValidString)
     EXPECT_EQ(snf::Variant(std::string{"-7"}).toInt64(), -7);
 }
 
-TEST(VariantTest, ToInt64FromInvalidStringReturnsDefault)
+TEST(VariantTest, ToInt64FromInvalidStringReturnsZero)
 {
     EXPECT_EQ(snf::Variant(std::string{"abc"}).toInt64(), 0);
-    EXPECT_EQ(snf::Variant(std::string{"abc"}).toInt64(-1), -1);
 }
 
-TEST(VariantTest, ToInt64FromNullReturnsDefault)
+TEST(VariantTest, ToInt64FromNullReturnsZero)
 {
     EXPECT_EQ(snf::Variant{}.toInt64(), 0);
-    EXPECT_EQ(snf::Variant{}.toInt64(99), 99);
 }
 
-TEST(VariantTest, ToInt64FromColorReturnsDefault)
+TEST(VariantTest, ToInt64FromColorReturnsZero)
 {
     EXPECT_EQ(snf::Variant(snf::ModelColor{}).toInt64(), 0);
 }
@@ -291,19 +289,17 @@ TEST(VariantTest, ToDoubleFromValidString)
     EXPECT_DOUBLE_EQ(snf::Variant(std::string{"-0.5"}).toDouble(), -0.5);
 }
 
-TEST(VariantTest, ToDoubleFromInvalidStringReturnsDefault)
+TEST(VariantTest, ToDoubleFromInvalidStringReturnsZero)
 {
     EXPECT_DOUBLE_EQ(snf::Variant(std::string{"xyz"}).toDouble(), 0.0);
-    EXPECT_DOUBLE_EQ(snf::Variant(std::string{"xyz"}).toDouble(-1.0), -1.0);
 }
 
-TEST(VariantTest, ToDoubleFromNullReturnsDefault)
+TEST(VariantTest, ToDoubleFromNullReturnsZero)
 {
     EXPECT_DOUBLE_EQ(snf::Variant{}.toDouble(), 0.0);
-    EXPECT_DOUBLE_EQ(snf::Variant{}.toDouble(7.7), 7.7);
 }
 
-TEST(VariantTest, ToDoubleFromColorReturnsDefault)
+TEST(VariantTest, ToDoubleFromColorReturnsZero)
 {
     EXPECT_DOUBLE_EQ(snf::Variant(snf::ModelColor{}).toDouble(), 0.0);
 }
@@ -472,43 +468,43 @@ TEST(VariantTest, ToStringFromDoubleRoundTrips)
 TEST(VariantTest, StringNumbersMustBeComplete)
 {
     bool ok = true;
-    EXPECT_EQ(snf::Variant("12abc").toInt64(-1, &ok), -1);
+    EXPECT_EQ(snf::Variant("12abc").toInt64(&ok), 0);
     EXPECT_FALSE(ok);
     ok = true;
-    EXPECT_EQ(snf::Variant("1.5x").toDouble(-1.0, &ok), -1.0);
+    EXPECT_EQ(snf::Variant("1.5x").toDouble(&ok), 0.0);
     EXPECT_FALSE(ok);
 
     for (const char* text : {"", "  ", "+-1", "3.9", "99999999999999999999"}) {
-        snf::Variant(text).toInt64(0, &ok);
+        snf::Variant(text).toInt64(&ok);
         EXPECT_FALSE(ok) << text;
     }
-    snf::Variant("1e999").toDouble(0.0, &ok);
+    snf::Variant("1e999").toDouble(&ok);
     EXPECT_FALSE(ok);
 }
 
 TEST(VariantTest, StringNumbersAllowSurroundingWhitespaceAndPlus)
 {
     bool ok = false;
-    EXPECT_EQ(snf::Variant(" \t+12\r\n").toInt64(0, &ok), 12);
+    EXPECT_EQ(snf::Variant(" \t+12\r\n").toInt64(&ok), 12);
     EXPECT_TRUE(ok);
     ok = false;
-    EXPECT_EQ(snf::Variant(" -2.5 ").toDouble(0.0, &ok), -2.5);
+    EXPECT_EQ(snf::Variant(" -2.5 ").toDouble(&ok), -2.5);
     EXPECT_TRUE(ok);
 }
 
 TEST(VariantTest, ToIntChecksRange)
 {
     bool ok = true;
-    EXPECT_EQ(snf::Variant(std::int64_t{3000000000}).toInt(7, &ok), 7);
+    EXPECT_EQ(snf::Variant(std::int64_t{3000000000}).toInt(&ok), 0);
     EXPECT_FALSE(ok);
-    EXPECT_EQ(snf::Variant("-42").toInt(0, &ok), -42);
+    EXPECT_EQ(snf::Variant("-42").toInt(&ok), -42);
     EXPECT_TRUE(ok);
 }
 
 TEST(VariantTest, ToInt64FromUnrepresentableDoubleFails)
 {
     bool ok = true;
-    EXPECT_EQ(snf::Variant(1e300).toInt64(5, &ok), 5);
+    EXPECT_EQ(snf::Variant(1e300).toInt64(&ok), 0);
     EXPECT_FALSE(ok);
 }
 
