@@ -11,6 +11,7 @@
 #include <SNFCore/NodePtr.h>
 #include <SNFCore/ThreadPool.h>
 
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <deque>
@@ -21,6 +22,7 @@
 #include <optional>
 #include <string>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -86,7 +88,11 @@ struct SqlPoolResult<void> {
  * - A transaction starts and ends inside one job. One left open is rolled back.
  * - Other session state (variables, temporary tables) stays on that connection.
  * - Jobs of a pool with more than one connection run concurrently and in no
- *   guaranteed order.
+ *   guaranteed order, unless they are submitted with the same key.
+ *
+ * Jobs with the same key never run at the same time and run in submission order.
+ * A job whose key is running waits without blocking a thread nor the jobs with
+ * other keys. An empty key means no ordering.
  *
  * SQLite allows one writer at a time: use one connection, or have the factory
  * open the database and set `PRAGMA busy_timeout`.
@@ -133,6 +139,13 @@ public:
     template <typename Receiver, typename Work, typename Done>
     bool submit(Receiver* receiver, Work work, Done done)
     {
+        return submit(std::string(), receiver, std::move(work), std::move(done));
+    }
+
+    /** @brief Same, after the jobs submitted before with the same @p key. Thread-safe. */
+    template <typename Receiver, typename Work, typename Done>
+    bool submit(std::string key, Receiver* receiver, Work work, Done done)
+    {
         using T = std::decay_t<std::invoke_result_t<Work&, SqlDatabase&>>;
         using Result = SqlPoolResult<T>;
 
@@ -146,9 +159,9 @@ public:
             [done = std::move(done)](Receiver&, std::shared_ptr<Result> result) mutable { done(std::move(*result)); },
             ConnectionType::Queued);
 
-        return enqueue(makeJob(std::move(work), [finished](std::shared_ptr<Result> result) {
-            finished->emit(std::move(result));
-        }));
+        return enqueue(std::move(key), makeJob(std::move(work), [finished](std::shared_ptr<Result> result) {
+                           finished->emit(std::move(result));
+                       }));
     }
 
     /**
@@ -163,12 +176,21 @@ public:
     template <typename Work>
     auto submit(Work work)
     {
+        return submit(std::string(), std::move(work));
+    }
+
+    /** @brief Same, after the jobs submitted before with the same @p key. Thread-safe. */
+    template <typename Work>
+    auto submit(std::string key, Work work)
+    {
         using T = std::decay_t<std::invoke_result_t<Work&, SqlDatabase&>>;
         using Result = SqlPoolResult<T>;
 
         AsyncPromise<Result> promise;
-        const bool accepted = enqueue(makeJob(
-            std::move(work), [promise](std::shared_ptr<Result> result) { promise.resolve(std::move(*result)); }));
+        const bool accepted =
+            enqueue(std::move(key), makeJob(std::move(work), [promise](std::shared_ptr<Result> result) {
+                        promise.resolve(std::move(*result));
+                    }));
         if (! accepted) {
             Result rejected;
             rejected.error = "The database pool rejected the job";
@@ -187,9 +209,24 @@ public:
      */
     void shutdown();
 
+    /**
+     * @brief Like shutdown(), but the jobs still queued after @p timeout are not run.
+     *
+     * Each dropped job delivers a result with an error. A job already running cannot be interrupted, so the call
+     * still waits for it. A call made while another thread is in shutdown() waits for that one.
+     *
+     * @return `false` if jobs were dropped.
+     */
+    bool shutdown(std::chrono::milliseconds timeout);
+
 private:
     using Delivery = std::function<void()>;
     using Job = std::function<Delivery(SqlDatabase*, const std::string&)>;
+
+    struct QueuedJob {
+        std::string key;  ///< Empty: no ordering.
+        Job job;
+    };
 
     struct Worker {
         EventLoop* loop = nullptr;
@@ -229,7 +266,12 @@ private:
         };
     }
 
-    bool enqueue(Job job);
+    bool enqueue(std::string key, Job job);
+    // The first queued job whose key is not running. Needs m_mutex.
+    std::deque<QueuedJob>::iterator nextRunnable();
+    // Posts runNext() to an idle worker, if any. Needs m_mutex.
+    void wakeIdleWorker();
+    bool stop(std::optional<std::chrono::milliseconds> timeout);
     void runNext(std::size_t index);
     std::string openConnection(Worker& worker);
 
@@ -240,7 +282,8 @@ private:
 
     mutable std::mutex m_mutex;
     std::condition_variable m_idle;
-    std::deque<Job> m_queue;
+    std::deque<QueuedJob> m_queue;
+    std::unordered_set<std::string> m_runningKeys;
     std::size_t m_running = 0;
     bool m_stopping = false;
     std::mutex m_shutdownMutex;

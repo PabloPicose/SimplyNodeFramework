@@ -43,7 +43,7 @@ std::size_t SqlConnectionPool::pendingCount() const
     return m_queue.size() + m_running;
 }
 
-bool SqlConnectionPool::enqueue(Job job)
+bool SqlConnectionPool::enqueue(std::string key, Job job)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     if (m_stopping || m_workers.empty()) {
@@ -54,35 +54,55 @@ bool SqlConnectionPool::enqueue(Job job)
         return false;
     }
 
-    m_queue.push_back(std::move(job));
+    m_queue.push_back({std::move(key), std::move(job)});
+    wakeIdleWorker();
+    return true;
+}
+
+std::deque<SqlConnectionPool::QueuedJob>::iterator SqlConnectionPool::nextRunnable()
+{
+    return std::find_if(m_queue.begin(), m_queue.end(), [this](const QueuedJob& queued) {
+        return queued.key.empty() || m_runningKeys.count(queued.key) == 0;
+    });
+}
+
+void SqlConnectionPool::wakeIdleWorker()
+{
     for (std::size_t i = 0; i < m_workers.size(); ++i) {
         if (! m_workers[i].busy) {
             m_workers[i].busy = true;
             m_workers[i].loop->post([this, i]() { runNext(i); });
-            break;
+            return;
         }
     }
-    return true;
 }
 
 void SqlConnectionPool::runNext(std::size_t index)
 {
     Worker& worker = m_workers[index];
-    Job job;
+    QueuedJob next;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (m_queue.empty()) {
+        const auto runnable = nextRunnable();
+        if (runnable == m_queue.end()) {
             worker.busy = false;
             m_idle.notify_all();
             return;
         }
-        job = std::move(m_queue.front());
-        m_queue.pop_front();
+        next = std::move(*runnable);
+        m_queue.erase(runnable);
+        if (! next.key.empty()) {
+            m_runningKeys.insert(next.key);
+        }
         ++m_running;
+        // A released key can leave more runnable jobs than this worker takes.
+        if (nextRunnable() != m_queue.end()) {
+            wakeIdleWorker();
+        }
     }
 
     const std::string error = openConnection(worker);
-    const Delivery deliver = job(error.empty() ? worker.database.get() : nullptr, error);
+    const Delivery deliver = next.job(error.empty() ? worker.database.get() : nullptr, error);
 
     // Before delivering, so that the receiver does not find the locks of an unfinished transaction.
     if (error.empty() && ! worker.database->rollbackIfInTransaction()) {
@@ -94,6 +114,12 @@ void SqlConnectionPool::runNext(std::size_t index)
         --m_running;
     }
     deliver();
+
+    // After delivering, so that the results of a key arrive in order.
+    if (! next.key.empty()) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_runningKeys.erase(next.key);
+    }
 
     // Posted again rather than looped, so that the thread's timers keep running between jobs.
     worker.loop->post([this, index]() { runNext(index); });
@@ -121,19 +147,32 @@ std::string SqlConnectionPool::openConnection(Worker& worker)
     return error.empty() ? "Cannot open the database connection" : error;
 }
 
-void SqlConnectionPool::shutdown()
+void SqlConnectionPool::shutdown() { stop(std::nullopt); }
+
+bool SqlConnectionPool::shutdown(std::chrono::milliseconds timeout) { return stop(timeout); }
+
+bool SqlConnectionPool::stop(std::optional<std::chrono::milliseconds> timeout)
 {
-    std::lock_guard<std::mutex> shutdownLock(m_shutdownMutex);
+    std::deque<QueuedJob> dropped;
+    std::unique_lock<std::mutex> shutdownLock(m_shutdownMutex);
     {
         std::unique_lock<std::mutex> lock(m_mutex);
         if (m_stopping) {
-            return;
+            return true;
         }
         m_stopping = true;
-        m_idle.wait(lock, [this]() {
+        const auto idle = [this]() {
             return m_queue.empty()
                 && std::none_of(m_workers.begin(), m_workers.end(), [](const Worker& w) { return w.busy; });
-        });
+        };
+        if (timeout) {
+            // Bounded, so that a huge timeout does not overflow the deadline.
+            const std::chrono::milliseconds limit = std::chrono::hours(24 * 365);
+            if (! m_idle.wait_for(lock, std::min(*timeout, limit), idle)) {
+                dropped.swap(m_queue);
+            }
+        }
+        m_idle.wait(lock, idle);
     }
 
     // Nodes are destroyed on their own thread.
@@ -147,6 +186,13 @@ void SqlConnectionPool::shutdown()
     }
 
     m_threads.shutdown();
+
+    // Unlocked: a continuation may run inside the delivery and call the pool.
+    shutdownLock.unlock();
+    for (QueuedJob& queued : dropped) {
+        queued.job(nullptr, "The database pool shut down before running the job")();
+    }
+    return dropped.empty();
 }
 
 }  // namespace snf

@@ -545,6 +545,121 @@ TEST_F(SqlConnectionPoolTest, APoolCreatedAfterAnotherShutsDownAfterQuit)
     second.shutdown();
 }
 
+TEST_F(SqlConnectionPoolTest, RunsTheJobsOfAKeyOneAtATimeAndInOrder)
+{
+    SqlConnectionPool pool(factory(), {4, 0});
+    std::atomic<int> active{0};
+    std::atomic<bool> overlapped{false};
+    std::vector<int> order;  // Only the job of the key touches it.
+    std::vector<int> delivered;
+    for (int i = 0; i < 30; ++i) {
+        ASSERT_TRUE(pool.submit(
+            "key",
+            receiver,
+            [&, i](SqlDatabase&) {
+                if (++active != 1) {
+                    overlapped = true;
+                }
+                std::this_thread::sleep_for(1ms);
+                order.push_back(i);
+                --active;
+                return i;
+            },
+            [&](SqlPoolResult<int> result) { delivered.push_back(*result.value); }));
+    }
+
+    ASSERT_TRUE(loopUntil([&]() { return delivered.size() == 30; }));
+    EXPECT_FALSE(overlapped.load());
+    EXPECT_EQ(order, delivered);
+    for (int i = 0; i < 30; ++i) {
+        EXPECT_EQ(delivered[i], i);
+    }
+}
+
+TEST_F(SqlConnectionPoolTest, ABlockedKeyDoesNotDelayOtherKeys)
+{
+    SqlConnectionPool pool(factory(), {2, 0});
+    Gate gate;
+    std::atomic<bool> secondRan{false};
+    int received = 0;
+    const auto count = [&](SqlPoolResult<void>) { ++received; };
+    ASSERT_TRUE(pool.submit("a", receiver, [opened = gate.opened](SqlDatabase&) { opened.wait(); }, count));
+    ASSERT_TRUE(pool.submit("a", receiver, [&](SqlDatabase&) { secondRan = true; }, count));
+    EXPECT_EQ(pool.pendingCount(), 2U);
+
+    for (const char* key : {"b", "c", ""}) {
+        std::optional<SqlPoolResult<int>> result;
+        pool.submit(key, [](SqlDatabase&) { return 1; }).then(receiver, [&](SqlPoolResult<int> r) { result = r; });
+        ASSERT_TRUE(loopUntil([&]() { return result.has_value(); })) << key;
+    }
+    EXPECT_FALSE(secondRan.load());
+
+    gate.open.set_value();
+    EXPECT_TRUE(loopUntil([&]() { return received == 2; }));
+    EXPECT_TRUE(secondRan.load());
+}
+
+TEST_F(SqlConnectionPoolTest, AJobThatFailsReleasesItsKey)
+{
+    SqlConnectionPool pool(factory(), {2, 0});
+    SqlConnectionPool broken(nullptr);
+    std::vector<std::string> errors;
+    const auto collect = [&](SqlPoolResult<void> result) { errors.push_back(result.error); };
+    for (int i = 0; i < 2; ++i) {
+        pool.submit("key", [](SqlDatabase&) { throw std::runtime_error("boom"); }).then(receiver, collect);
+        broken.submit("key", [](SqlDatabase&) {}).then(receiver, collect);
+    }
+
+    EXPECT_TRUE(loopUntil([&]() { return errors.size() == 4; }));
+}
+
+TEST_F(SqlConnectionPoolTest, TimedShutdownRunsEveryJobWhenThereIsTime)
+{
+    SqlConnectionPool pool(factory(), {2, 0});
+    std::atomic<int> ran{0};
+    for (int i = 0; i < 10; ++i) {
+        ASSERT_TRUE(pool.submit(i % 2 ? "a" : "", receiver, [&](SqlDatabase&) { ++ran; }, [](SqlPoolResult<void>) {}));
+    }
+
+    EXPECT_TRUE(pool.shutdown(std::chrono::milliseconds::max()));
+    EXPECT_EQ(ran.load(), 10);
+}
+
+TEST_F(SqlConnectionPoolTest, TimedShutdownDropsQueuedJobsWithAnError)
+{
+    const Watchdog watchdog;
+    SqlConnectionPool pool(factory(), {1, 0});
+    Gate gate;
+    std::atomic<bool> started{false};
+    std::atomic<int> ran{0};
+    std::vector<std::string> errors;
+    const auto collect = [&](SqlPoolResult<void> result) { errors.push_back(result.error); };
+    ASSERT_TRUE(pool.submit(
+        "a",
+        receiver,
+        [&, opened = gate.opened](SqlDatabase&) {
+            started = true;
+            opened.wait();
+        },
+        collect));
+    ASSERT_TRUE(pool.submit("a", receiver, [&](SqlDatabase&) { ++ran; }, collect));
+    ASSERT_TRUE(pool.submit(receiver, [&](SqlDatabase&) { ++ran; }, collect));
+    ASSERT_TRUE(loopUntil([&]() { return started.load(); }));
+
+    std::thread opener([&]() {
+        std::this_thread::sleep_for(200ms);
+        gate.open.set_value();
+    });
+    EXPECT_FALSE(pool.shutdown(10ms));
+    opener.join();
+
+    EXPECT_EQ(ran.load(), 0);
+    ASSERT_TRUE(loopUntil([&]() { return errors.size() == 3; }));
+    EXPECT_EQ(errors[0], "");
+    EXPECT_FALSE(errors[1].empty());
+    EXPECT_FALSE(errors[2].empty());
+}
+
 TEST(SqlConnectionPoolWithoutApplication, ConstructionThrows)
 {
     ASSERT_EQ(Application::instance(), nullptr);
