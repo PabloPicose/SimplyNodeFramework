@@ -18,6 +18,7 @@
 #include <SNFNetwork/TcpServer.h>
 #include <SNFNetwork/TcpSocket.h>
 
+#include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -1557,4 +1558,111 @@ TEST_F(TcpSocketFixture, refusedConnectionReportsAnErrorThenDisconnects)
     EXPECT_EQ(events[0], "connect() failed: Connection refused");
     EXPECT_EQ(events[1], "disconnected");
     EXPECT_EQ(client.state(), TcpSocketState::Disconnected);
+}
+
+namespace {
+
+// Raw loopback peer, to end a connection with a reset instead of a FIN.
+class ResettingPeer
+{
+public:
+    ResettingPeer()
+    {
+        m_listenFd = ::socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        ::bind(m_listenFd, reinterpret_cast<sockaddr*>(&address), sizeof(address));
+        ::listen(m_listenFd, 1);
+        socklen_t length = sizeof(address);
+        ::getsockname(m_listenFd, reinterpret_cast<sockaddr*>(&address), &length);
+        port = ntohs(address.sin_port);
+    }
+
+    ~ResettingPeer() { ::close(m_listenFd); }
+
+    void reset()
+    {
+        const int fd = ::accept(m_listenFd, nullptr, nullptr);
+        const linger abortive{1, 0};
+        ::setsockopt(fd, SOL_SOCKET, SO_LINGER, &abortive, sizeof(abortive));
+        ::close(fd);
+        std::this_thread::sleep_for(20ms);  // Lets the reset arrive.
+    }
+
+    std::uint16_t port = 0;
+
+private:
+    int m_listenFd = -1;
+};
+
+class GoodbyeSocket : public TcpSocket
+{
+public:
+    ~GoodbyeSocket() override { close(); }
+
+protected:
+    void onAboutToClose() override { writeRaw(ByteArray(std::string("bye"))); }
+};
+
+void recordEvents(TcpSocket& socket, std::vector<std::string>& events)
+{
+    socket.errorOccurred.connect([&events](const std::string& message) { events.push_back(message); });
+    socket.disconnected.connect([&events]() { events.push_back("disconnected"); });
+}
+
+}  // namespace
+
+TEST_F(TcpSocketFixture, resetByThePeerReportsAnErrorThenDisconnects)
+{
+    ResettingPeer peer;
+    TcpSocket client;
+    std::vector<std::string> events;
+    recordEvents(client, events);
+    bool connected = false;
+    client.connected.connect([&]() { connected = true; });
+    client.connectToHost(HostAddress::LocalHost, peer.port);
+    ASSERT_TRUE(pumpPendingWorkUntil(*app, [&]() { return connected; }, 2s));
+
+    peer.reset();
+
+    ASSERT_TRUE(pumpPendingWorkUntil(*app, [&]() { return events.size() >= 2; }, 2s));
+    EXPECT_EQ(events, (std::vector<std::string>{"recv() failed: Connection reset by peer", "disconnected"}));
+    EXPECT_EQ(client.state(), TcpSocketState::Disconnected);
+}
+
+TEST_F(TcpSocketFixture, failedSendReportsAnErrorThenDisconnects)
+{
+    ResettingPeer peer;
+    TcpSocket client;
+    std::vector<std::string> events;
+    recordEvents(client, events);
+    bool connected = false;
+    client.connected.connect([&]() { connected = true; });
+    client.connectToHost(HostAddress::LocalHost, peer.port);
+    ASSERT_TRUE(pumpPendingWorkUntil(*app, [&]() { return connected; }, 2s));
+
+    peer.reset();
+    client.write(std::string("lost"));
+
+    ASSERT_TRUE(pumpPendingWorkUntil(*app, [&]() { return events.size() >= 2; }, 2s));
+    EXPECT_EQ(events, (std::vector<std::string>{"send() failed: Connection reset by peer", "disconnected"}));
+}
+
+TEST_F(TcpSocketFixture, failedSendWhileClosingDisconnectsOnce)
+{
+    ResettingPeer peer;
+    GoodbyeSocket client;
+    std::vector<std::string> events;
+    recordEvents(client, events);
+    bool connected = false;
+    client.connected.connect([&]() { connected = true; });
+    client.connectToHost(HostAddress::LocalHost, peer.port);
+    ASSERT_TRUE(pumpPendingWorkUntil(*app, [&]() { return connected; }, 2s));
+
+    peer.reset();
+    client.close();
+
+    pumpPendingWorkUntil(*app, []() { return false; }, 100ms);
+    EXPECT_EQ(events, (std::vector<std::string>{"send() failed: Connection reset by peer", "disconnected"}));
 }
