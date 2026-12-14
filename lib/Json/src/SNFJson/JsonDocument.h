@@ -5,14 +5,14 @@
  * @brief JSON document parsing, loading, saving, and formatting.
  */
 
+#include <string>
+#include <string_view>
+
 #include "SNFCore/Result.h"
 #include "SNFJson/JsonArray.h"
 #include "SNFJson/JsonObject.h"
 #include "SNFJson/JsonParseError.h"
 #include "SNFJson/JsonValue.h"
-
-#include <string>
-#include <string_view>
 
 namespace snf {
 

@@ -375,9 +375,7 @@ Result<ByteArray, File::Error> File::tryReadAll(const std::string& filePath)
     }
 
     // fopen() accepts a directory, whose reported size is not the size of any content.
-    struct stat status
-    {
-    };
+    struct stat status{};
     if (::fstat(::fileno(handle), &status) == 0 && S_ISDIR(status.st_mode)) {
         std::fclose(handle);
         errno = EISDIR;

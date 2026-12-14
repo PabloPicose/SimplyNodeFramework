@@ -245,20 +245,11 @@ TEST(VariantTest, ToInt64FromValidString)
     EXPECT_EQ(snf::Variant(std::string{"-7"}).toInt64(), -7);
 }
 
-TEST(VariantTest, ToInt64FromInvalidStringReturnsZero)
-{
-    EXPECT_EQ(snf::Variant(std::string{"abc"}).toInt64(), 0);
-}
+TEST(VariantTest, ToInt64FromInvalidStringReturnsZero) { EXPECT_EQ(snf::Variant(std::string{"abc"}).toInt64(), 0); }
 
-TEST(VariantTest, ToInt64FromNullReturnsZero)
-{
-    EXPECT_EQ(snf::Variant{}.toInt64(), 0);
-}
+TEST(VariantTest, ToInt64FromNullReturnsZero) { EXPECT_EQ(snf::Variant{}.toInt64(), 0); }
 
-TEST(VariantTest, ToInt64FromColorReturnsZero)
-{
-    EXPECT_EQ(snf::Variant(snf::ModelColor{}).toInt64(), 0);
-}
+TEST(VariantTest, ToInt64FromColorReturnsZero) { EXPECT_EQ(snf::Variant(snf::ModelColor{}).toInt64(), 0); }
 
 // ── toDouble() ────────────────────────────────────────────────────────────────
 
@@ -294,15 +285,9 @@ TEST(VariantTest, ToDoubleFromInvalidStringReturnsZero)
     EXPECT_DOUBLE_EQ(snf::Variant(std::string{"xyz"}).toDouble(), 0.0);
 }
 
-TEST(VariantTest, ToDoubleFromNullReturnsZero)
-{
-    EXPECT_DOUBLE_EQ(snf::Variant{}.toDouble(), 0.0);
-}
+TEST(VariantTest, ToDoubleFromNullReturnsZero) { EXPECT_DOUBLE_EQ(snf::Variant{}.toDouble(), 0.0); }
 
-TEST(VariantTest, ToDoubleFromColorReturnsZero)
-{
-    EXPECT_DOUBLE_EQ(snf::Variant(snf::ModelColor{}).toDouble(), 0.0);
-}
+TEST(VariantTest, ToDoubleFromColorReturnsZero) { EXPECT_DOUBLE_EQ(snf::Variant(snf::ModelColor{}).toDouble(), 0.0); }
 
 // ── toString() ────────────────────────────────────────────────────────────────
 

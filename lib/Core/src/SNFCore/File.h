@@ -6,14 +6,14 @@
  * @ingroup SNFCore_IO
  */
 
-#include "SNFCore/ByteArray.h"
-#include "SNFCore/Result.h"
-#include "SNFCore/Node.h"
-
-#include <cstdio>
 #include <cstdint>
+#include <cstdio>
 #include <optional>
 #include <string>
+
+#include "SNFCore/ByteArray.h"
+#include "SNFCore/Node.h"
+#include "SNFCore/Result.h"
 
 namespace snf {
 
@@ -54,8 +54,7 @@ public:
     };
 
     /** @brief Cause of a failed static operation. */
-    struct Error
-    {
+    struct Error {
         FileError code = FileError::NoError;
         std::string message;  ///< Includes the path and, when known, the system error.
     };

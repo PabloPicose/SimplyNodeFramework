@@ -1,6 +1,5 @@
-#include <gtest/gtest.h>
-
 #include <SNFCore/Result.h>
+#include <gtest/gtest.h>
 
 #include <memory>
 #include <string>
@@ -63,9 +62,7 @@ TEST(ResultTest, MapTransformsValueAndKeepsError)
 
 TEST(ResultTest, AndThenChainsAndStopsAtFirstError)
 {
-    const auto positive = [](int value) {
-        return value > 0 ? IntResult::ok(value) : IntResult::err("not positive");
-    };
+    const auto positive = [](int value) { return value > 0 ? IntResult::ok(value) : IntResult::err("not positive"); };
 
     EXPECT_EQ(IntResult::ok(4).andThen(positive).value(), 4);
     EXPECT_EQ(IntResult::ok(-4).andThen(positive).error(), "not positive");

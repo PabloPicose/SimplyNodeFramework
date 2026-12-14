@@ -56,7 +56,7 @@ public:
     static Result err(E error) { return Result(std::in_place_index<1>, std::move(error)); }
 
     bool isOk() const noexcept { return m_data.index() == 0; }
-    bool isErr() const noexcept { return !isOk(); }
+    bool isErr() const noexcept { return ! isOk(); }
     explicit operator bool() const noexcept { return isOk(); }
 
     /**
@@ -104,15 +104,9 @@ public:
     }
 
     /** @brief Returns the value, or @p fallback if this result holds an error. */
-    T valueOr(T fallback) const&
-    {
-        return isOk() ? *std::get_if<0>(&m_data) : std::move(fallback);
-    }
+    T valueOr(T fallback) const& { return isOk() ? *std::get_if<0>(&m_data) : std::move(fallback); }
 
-    T valueOr(T fallback) &&
-    {
-        return isOk() ? std::move(*std::get_if<0>(&m_data)) : std::move(fallback);
-    }
+    T valueOr(T fallback) && { return isOk() ? std::move(*std::get_if<0>(&m_data)) : std::move(fallback); }
 
     /**
      * @brief Applies @p function to the value; an error is passed on unchanged.
@@ -148,8 +142,7 @@ public:
 
 private:
     template <std::size_t Index, typename U>
-    Result(std::in_place_index_t<Index> index, U&& data)
-        : m_data(index, std::forward<U>(data))
+    Result(std::in_place_index_t<Index> index, U&& data) : m_data(index, std::forward<U>(data))
     {
     }
 

@@ -1,14 +1,14 @@
 #include <gtest/gtest.h>
 
-#include "SNFCore/Application.h"
-#include "SNFCore/File.h"
-
 #include <chrono>
-#include <cstring>
 #include <cstddef>
+#include <cstring>
 #include <filesystem>
 #include <string>
 #include <vector>
+
+#include "SNFCore/Application.h"
+#include "SNFCore/File.h"
 
 using namespace snf;
 
@@ -172,8 +172,9 @@ TEST_F(FileFixture, ReadsBinaryDataWithEmbeddedNullBytes)
 
 TEST(FileTryReadAllTest, ReturnsContent)
 {
-    const auto path = std::filesystem::temp_directory_path() /
-                      ("snf_try_read_all_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto path =
+        std::filesystem::temp_directory_path() /
+        ("snf_try_read_all_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     ASSERT_TRUE(File::writeAll(path.string(), ByteArray(std::string("hello"))));
 
     const auto result = File::tryReadAll(path.string());

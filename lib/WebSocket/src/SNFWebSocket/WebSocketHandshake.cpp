@@ -377,7 +377,7 @@ bool validateServerHandshakeResponse(const std::string& rawResponse,
     errorMessage.clear();
 
     const auto parsed = parseHttpMessage(rawResponse);
-    if (!parsed) {
+    if (! parsed) {
         errorMessage = parsed.error();
         return false;
     }
@@ -418,7 +418,7 @@ bool validateClientHandshakeRequest(const std::string& rawRequest,
     errorMessage.clear();
 
     const auto parsed = parseHttpMessage(rawRequest);
-    if (!parsed) {
+    if (! parsed) {
         errorMessage = parsed.error();
         return false;
     }
