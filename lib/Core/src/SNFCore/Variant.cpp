@@ -27,6 +27,26 @@ std::string_view trimmed(const std::string& text)
     return std::string_view(text).substr(first, text.find_last_not_of(whitespace) - first + 1);
 }
 
+// False for "", "0" and "false" in any case, like QVariant. Not std::tolower, which depends on the locale.
+bool isTrueText(const std::string& text) noexcept
+{
+    constexpr std::string_view falseText = "false";
+    if (text.empty() || text == "0") {
+        return false;
+    }
+    if (text.size() != falseText.size()) {
+        return true;
+    }
+    for (std::size_t i = 0; i < falseText.size(); ++i) {
+        const char c = text[i];
+        const char lower = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+        if (lower != falseText[i]) {
+            return true;
+        }
+    }
+    return false;
+}
+
 std::optional<std::int64_t> parseInt64(const std::string& text) noexcept
 {
     std::string_view number = trimmed(text);
@@ -179,7 +199,7 @@ bool Variant::toBool(bool defaultValue) const noexcept
             } else if constexpr (std::is_same_v<T, double>) {
                 return v != 0.0;
             } else if constexpr (std::is_same_v<T, std::string>) {
-                return v == "true" || v == "1";
+                return isTrueText(v);
             } else {
                 return defaultValue;
             }
@@ -196,9 +216,11 @@ std::int64_t Variant::toInt64(std::int64_t defaultValue, bool* ok) const noexcep
     } else if (const auto* flag = get<bool>()) {
         converted = *flag ? 1 : 0;
     } else if (const auto* real = get<double>()) {
+        // Halves away from zero, like QVariant.
+        const double rounded = std::round(*real);
         // [-2^63, 2^63): the cast is undefined outside of it. NaN fails both comparisons.
-        if (*real >= -9223372036854775808.0 && *real < 9223372036854775808.0) {
-            converted = static_cast<std::int64_t>(*real);
+        if (rounded >= -9223372036854775808.0 && rounded < 9223372036854775808.0) {
+            converted = static_cast<std::int64_t>(rounded);
         }
     } else if (const auto* text = get<std::string>()) {
         converted = parseInt64(*text);

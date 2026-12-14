@@ -167,7 +167,7 @@ public:
      * - Bool  → stored value
      * - Int64 → @c value != 0
      * - Double → @c value != 0.0
-     * - String → @c "true" or @c "1"
+     * - String → @c false for @c "", @c "0" and @c "false" (in any case), @c true otherwise
      * - All others → @p defaultValue
      */
     bool toBool(bool defaultValue = false) const noexcept;
@@ -177,7 +177,7 @@ public:
      *
      * - Int64  → stored value
      * - Bool   → 0 or 1
-     * - Double → truncated towards zero; fails if not finite or out of range
+     * - Double → rounded to the nearest integer, halves away from zero; fails if not finite or out of range
      * - String → the whole string must be a decimal integer; surrounding whitespace is ignored
      * - All others → fails
      *

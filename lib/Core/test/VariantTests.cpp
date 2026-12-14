@@ -185,17 +185,18 @@ TEST(VariantTest, ToBoolFromDoubleZeroIsFalse)
     EXPECT_FALSE(snf::Variant(0.0).toBool());
 }
 
-TEST(VariantTest, ToBoolFromStringTrueKeywords)
+TEST(VariantTest, ToBoolFromStringFalseKeywords)
 {
-    EXPECT_TRUE(snf::Variant(std::string{"true"}).toBool());
-    EXPECT_TRUE(snf::Variant(std::string{"1"}).toBool());
+    for (const char* text : {"", "0", "false", "FALSE", "False"}) {
+        EXPECT_FALSE(snf::Variant(text).toBool(true)) << text;
+    }
 }
 
-TEST(VariantTest, ToBoolFromStringOtherIsFalse)
+TEST(VariantTest, ToBoolFromOtherStringIsTrue)
 {
-    EXPECT_FALSE(snf::Variant(std::string{"false"}).toBool());
-    EXPECT_FALSE(snf::Variant(std::string{"yes"}).toBool());
-    EXPECT_FALSE(snf::Variant(std::string{""}).toBool());
+    for (const char* text : {"true", "1", "yes", "no", "00", " ", " false", "falsey"}) {
+        EXPECT_TRUE(snf::Variant(text).toBool()) << text;
+    }
 }
 
 TEST(VariantTest, ToBoolFromNullReturnsDefaultValue)
@@ -228,10 +229,14 @@ TEST(VariantTest, ToInt64FromBoolFalse)
     EXPECT_EQ(snf::Variant(false).toInt64(), 0);
 }
 
-TEST(VariantTest, ToInt64FromDoubleTruncates)
+TEST(VariantTest, ToInt64FromDoubleRoundsHalvesAwayFromZero)
 {
-    EXPECT_EQ(snf::Variant(3.9).toInt64(), 3);
-    EXPECT_EQ(snf::Variant(-3.9).toInt64(), -3);
+    EXPECT_EQ(snf::Variant(3.9).toInt64(), 4);
+    EXPECT_EQ(snf::Variant(-3.9).toInt64(), -4);
+    EXPECT_EQ(snf::Variant(2.5).toInt64(), 3);
+    EXPECT_EQ(snf::Variant(-2.5).toInt64(), -3);
+    EXPECT_EQ(snf::Variant(2.4).toInt(), 2);
+    EXPECT_EQ(snf::Variant(2.5).toInt(), 3);
 }
 
 TEST(VariantTest, ToInt64FromValidString)
