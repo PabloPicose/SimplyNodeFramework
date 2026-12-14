@@ -101,8 +101,8 @@ if(NOT SNF_WEB_ASSEMBLY)
     endif()
 endif()
 
-# SNFWebSocket provides non-TLS ws:// client support on all platforms.
-# Its server and manual framing backend are native-only.
+# SNFWebSocket provides ws:// client support on all platforms, and wss:// with
+# SNF_ENABLE_SSL. Its server and manual framing backend are native-only.
 add_subdirectory(lib/WebSocket)
 
 if(SNF_ENABLE_PROFILING AND NOT SNF_WEB_ASSEMBLY)
@@ -175,6 +175,11 @@ snf_install_package_config(SNFCore)
 snf_install_package_config(SNFNetwork)
 snf_install_package_config(SNFJson)
 snf_install_package_config(SNFDatabase)
+if(TARGET SNFSsl)
+    set(SNF_WEBSOCKET_HAS_SSL ON)
+else()
+    set(SNF_WEBSOCKET_HAS_SSL OFF)
+endif()
 snf_install_package_config(SNFWebSocket)
 
 # ── Package config: native-only modules ──────────────────────────────────────
