@@ -743,3 +743,38 @@ TEST_F(LocalSocketPlainFixture, disconnectSignalOnServerClose)
     delete accepted;
     server.close();
 }
+
+namespace {
+
+void recordEvents(LocalSocket& socket, std::vector<std::string>& events)
+{
+    socket.errorOccurred.connect([&events](const std::string& message) { events.push_back(message); });
+    socket.disconnected.connect([&events]() { events.push_back("disconnected"); });
+}
+
+void pumpUntilTwoEvents(Application& app, const std::vector<std::string>& events)
+{
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (events.size() < 2 && std::chrono::steady_clock::now() < deadline) {
+        app.getOrCreateCurrentThreadEventLoop()->runPendingWork();
+        std::this_thread::sleep_for(1ms);
+    }
+}
+
+}  // namespace
+
+TEST_F(LocalSocketPlainFixture, failedSendReportsAnErrorThenDisconnects)
+{
+    int fds[2] = {-1, -1};
+    ASSERT_EQ(::socketpair(AF_UNIX, SOCK_STREAM, 0, fds), 0);
+    LocalSocket socket(fds[0]);
+    std::vector<std::string> events;
+    recordEvents(socket, events);
+
+    ::close(fds[1]);
+    socket.write(std::string("lost"));
+
+    pumpUntilTwoEvents(*app, events);
+    EXPECT_EQ(events, (std::vector<std::string>{"send() failed: Broken pipe", "disconnected"}));
+    EXPECT_EQ(socket.state(), LocalSocketState::Disconnected);
+}

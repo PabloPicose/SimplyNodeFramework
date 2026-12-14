@@ -315,7 +315,8 @@ bool LocalSocket::flushPendingWrites()
             continue;
         }
 
-        failWithErrno("send() failed", errno);
+        // Not failWithErrno(): leaving Connected first would suppress `disconnected`.
+        emitErrorOccurred(std::string("send() failed: ") + std::strerror(errno));
         applyDisconnectedState(true);
         return false;
     }
@@ -352,7 +353,8 @@ void LocalSocket::handleReadable()
             continue;
         }
 
-        failWithErrno("recv() failed", errno);
+        // Not failWithErrno(): leaving Connected first would suppress `disconnected`.
+        emitErrorOccurred(std::string("recv() failed: ") + std::strerror(errno));
         applyDisconnectedState(true);
         return;
     }
