@@ -664,17 +664,14 @@ void UdpSocket::emitReadyRead()
             std::lock_guard<std::mutex> lock(m_mutex);
             generation = m_generation;
         }
-        owner->post([self = NodePtr<UdpSocket>(this), generation]() {
-            if (! self) {
-                return;
-            }
+        detail::postToNodeOwner(NodePtr<UdpSocket>(this), [generation](UdpSocket& self) {
             {
-                std::lock_guard<std::mutex> lock(self->m_mutex);
-                if (self->m_generation != generation) {
+                std::lock_guard<std::mutex> lock(self.m_mutex);
+                if (self.m_generation != generation) {
                     return;
                 }
             }
-            self->readyRead.emit();
+            self.readyRead.emit();
         });
         return;
     }
@@ -685,11 +682,8 @@ void UdpSocket::emitReadyRead()
 void UdpSocket::emitBytesWritten(std::size_t written)
 {
     if (Executor* owner = ownerExecutor()) {
-        owner->post([self = NodePtr<UdpSocket>(this), written]() {
-            if (self) {
-                self->bytesWritten.emit(written);
-            }
-        });
+        detail::postToNodeOwner(NodePtr<UdpSocket>(this),
+                                [written](UdpSocket& self) { self.bytesWritten.emit(written); });
         return;
     }
 
@@ -699,11 +693,8 @@ void UdpSocket::emitBytesWritten(std::size_t written)
 void UdpSocket::emitErrorOccurred(std::string message)
 {
     if (Executor* owner = ownerExecutor()) {
-        owner->post([self = NodePtr<UdpSocket>(this), message = std::move(message)]() {
-            if (self) {
-                self->errorOccurred.emit(message);
-            }
-        });
+        detail::postToNodeOwner(NodePtr<UdpSocket>(this),
+                                [message = std::move(message)](UdpSocket& self) { self.errorOccurred.emit(message); });
         return;
     }
 

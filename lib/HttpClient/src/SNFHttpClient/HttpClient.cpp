@@ -81,12 +81,8 @@ std::string serialize(const HttpClientRequest& request)
 
 } // namespace
 
-HttpClient::HttpClient(Node* parent)
-    : Node()
+HttpClient::HttpClient(Node* parent) : Node(parent)
 {
-    if (parent)
-        parent->addChild(this);
-
     _timer = new Timer(this);
     _timer->setSingleShot(true);
     _timer->timeout.connect([this]() {
@@ -116,9 +112,8 @@ bool HttpClient::send(const HttpClientRequest& request)
         _timer->start(_timeout);
 
     // Posted so that no signal is emitted from inside send().
-    ownerExecutor()->post([self = NodePtr<HttpClient>(this), generation]() {
-        if (self && self->_busy && self->_generation == generation)
-            self->_start();
+    detail::postToNodeOwner(NodePtr<HttpClient>(this), [generation](HttpClient& self) {
+        if (self._busy && self._generation == generation) self._start();
     });
     return true;
 }

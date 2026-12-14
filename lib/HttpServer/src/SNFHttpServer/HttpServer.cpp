@@ -67,16 +67,18 @@ HttpResponse redirectToDirectory(const HttpRequest& request)
 
 HttpServer::HttpServer(Node* parent) : HttpServer(std::make_unique<TcpServer>(), parent) {}
 
-HttpServer::HttpServer(std::unique_ptr<TcpServer> server, Node* parent) : Node()
+HttpServer::HttpServer(std::unique_ptr<TcpServer> server, Node* parent) : Node(parent)
 {
-    if (parent)
-        parent->addChild(this);
-
     _tcpServer = std::move(server);
     if (_tcpServer) _tcpServer->setParent(this);
 }
 
-HttpServer::~HttpServer() = default;
+HttpServer::~HttpServer()
+{
+    // The sockets are children and die after this body: their slots must not run.
+    for (auto& [socket, state] : _socketStates)
+        for (Connection& slot : state.slots) slot.disconnect();
+}
 
 void HttpServer::get(const std::string& path, const RequestHandler& handler)
 {
@@ -146,8 +148,10 @@ void HttpServer::_onNewConnection()
     while (_tcpServer->hasPendingConnections())
     {
         TcpSocket* socket = _tcpServer->nextPendingConnection();
-        if (!socket)
-            continue;
+        if (! socket) break;  // not inside the server's owner: nothing can be taken
+
+        // Ours until it is closed or handed off: it moves and dies with the server.
+        socket->setParent(this);
 
         // Initialize socket state (parser)
         SocketState& state = _socketStates[socket];
@@ -339,6 +343,7 @@ void HttpServer::_handOff(TcpSocket* socket, const UpgradeHandler& handler)
     _socketStates.erase(stateIt);
 
     // Copy: the handler may re-register the route (replacing the stored function).
+    socket->setParent(nullptr);
     UpgradeHandler callback = handler;
     if (!callback)
     {

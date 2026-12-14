@@ -2210,3 +2210,60 @@ TEST_F(PooledFixture, eventOfAReplacedWatchIsNotDeliveredToTheNewOne)
     EXPECT_EQ(spurious.load(), 0);
     detail::Strand::release(strand);
 }
+
+// ═════════════════════════════════════════════════════════════════════════════
+// Application shutdown
+// ═════════════════════════════════════════════════════════════════════════════
+
+// The queue drains while ~Application() runs: a slot may still move a node into
+// the global pool there, and gets a plain refusal.
+TEST_F(PooledFixture, moveToTaskPoolFromASlotWhileTheApplicationShutsDownJustFails)
+{
+    auto* worker = new Worker();
+    std::promise<void> running;
+    std::atomic<bool> threw{false};
+    worker->onValueHook = [&](Worker&, int) {
+        auto* other = new Worker();
+        running.set_value();
+        std::this_thread::sleep_for(50ms);  // ~Application() has started meanwhile
+        try {
+            other->moveToTaskPool();
+        } catch (const std::runtime_error&) {
+            threw.store(true);
+        }
+    };
+    Signal<int> input;
+    input.connect(NodePtr<Worker>(worker), &Worker::onValue);
+    ASSERT_TRUE(worker->moveToTaskPool());
+
+    input.emit(0);
+    running.get_future().wait();
+    delete app;
+    app = nullptr;
+
+    EXPECT_FALSE(threw.load());
+}
+
+TEST_F(PooledFixture, moveToThreadPoolFromAWorkerWhileTheApplicationShutsDownDoesNotThrow)
+{
+    auto* node = new PlainNode();
+    ASSERT_TRUE(node->moveToThreadPool());
+    std::promise<void> running;
+    std::atomic<bool> threw{false};
+    node->ownerExecutor()->post([&]() {
+        auto* other = new PlainNode();
+        running.set_value();
+        std::this_thread::sleep_for(50ms);  // ~Application() has started meanwhile
+        try {
+            other->moveToThreadPool();
+        } catch (const std::runtime_error&) {
+            threw.store(true);
+        }
+    });
+
+    running.get_future().wait();
+    delete app;
+    app = nullptr;
+
+    EXPECT_FALSE(threw.load());
+}

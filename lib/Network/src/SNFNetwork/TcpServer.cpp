@@ -319,11 +319,7 @@ TcpSocket* TcpServer::createSocket(int acceptedFd) { return new TcpSocket(accept
 void TcpServer::emitNewConnection()
 {
     if (Executor* owner = ownerExecutor()) {
-        owner->post([self = NodePtr<TcpServer>(this)]() {
-            if (self) {
-                self->newConnection.emit();
-            }
-        });
+        detail::postToNodeOwner(NodePtr<TcpServer>(this), [](TcpServer& self) { self.newConnection.emit(); });
         return;
     }
 
@@ -333,11 +329,8 @@ void TcpServer::emitNewConnection()
 void TcpServer::emitErrorOccurred(std::string message)
 {
     if (Executor* owner = ownerExecutor()) {
-        owner->post([self = NodePtr<TcpServer>(this), message = std::move(message)]() {
-            if (self) {
-                self->errorOccurred.emit(message);
-            }
-        });
+        detail::postToNodeOwner(NodePtr<TcpServer>(this),
+                                [message = std::move(message)](TcpServer& self) { self.errorOccurred.emit(message); });
         return;
     }
 

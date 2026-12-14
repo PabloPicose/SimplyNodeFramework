@@ -194,6 +194,34 @@ private:
     friend class NodePtr;
 };
 
+namespace detail {
+
+/**
+ * @brief Runs `task(*node)` later, inside the node's owner.
+ *
+ * Follows the node if it migrates before the task runs, and drops the task if
+ * it is destroyed. For what a node posts to itself, such as its own signals.
+ */
+template <typename T, typename Task>
+void postToNodeOwner(const NodePtr<T>& node, Task task)
+{
+    Executor* const target = node.ownerExecutor();
+    if (! target) {
+        return;
+    }
+    target->post([target, node, task = std::move(task)]() mutable {
+        if (! node) {
+            return;
+        }
+        if (node.ownerExecutor() != target) {
+            postToNodeOwner(node, std::move(task));
+            return;
+        }
+        task(*node);
+    });
+}
+
+}  // namespace detail
 }  // namespace snf
 
 // At the end: Application.h includes Connection.h, which needs NodePtr complete.

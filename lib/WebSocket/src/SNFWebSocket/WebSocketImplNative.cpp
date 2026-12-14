@@ -376,13 +376,8 @@ void WebSocketImplNative::beginServerConnection(std::string initialData)
     // connect its slots from WebSocketServer::newConnection. Any later
     // readyRead consumes m_inboundPrefix first, so ordering is preserved.
     m_inboundPrefix = std::move(initialData);
-    if (Executor* executor = m_owner.ownerExecutor()) {
-        executor->post([guard = NodePtr<WebSocket>(&m_owner), this]() {
-            if (guard) {
-                handleTcpReadyRead();
-            }
-        });
-    }
+    // The impl lives as long as its owner: `this` is valid while the task runs.
+    detail::postToNodeOwner(NodePtr<WebSocket>(&m_owner), [this](WebSocket&) { handleTcpReadyRead(); });
 }
 
 void WebSocketImplNative::attachSocketSignals()
@@ -726,10 +721,10 @@ void WebSocketImplNative::closeTcpWhenFlushed()
 void WebSocketImplNative::armCloseTimer()
 {
     if (!m_closeTimer) {
-        m_closeTimer = std::make_unique<Timer>();
         // Child of the owner so that it follows it between threads and is not
         // tracked as a root node; the unique_ptr still controls its lifetime.
-        m_owner.addChild(m_closeTimer.get());
+        // Built as a child: the destructor may run here with the owner's loop gone.
+        m_closeTimer = std::make_unique<Timer>(&m_owner);
         m_closeTimer->setSingleShot(true);
         m_closeTimer->timeout.connect([this]() {
             m_drainConnection.disconnect();

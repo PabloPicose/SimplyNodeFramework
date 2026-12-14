@@ -1,15 +1,19 @@
-#include <gtest/gtest.h>
-
-#include <chrono>
-#include <string>
-#include <vector>
-
 #include <SNFCore/Application.h>
 #include <SNFCore/EventLoop.h>
+#include <SNFCore/PooledNode.h>
+#include <SNFCore/TaskPool.h>
+#include <SNFCore/ThreadPool.h>
 #include <SNFCore/Timer.h>
 #include <SNFNetwork/TcpSocket.h>
 #include <SNFWebSocket/WebSocket.h>
 #include <SNFWebSocket/WebSocketServer.h>
+#include <gtest/gtest.h>
+
+#include <atomic>
+#include <chrono>
+#include <string>
+#include <thread>
+#include <vector>
 
 using namespace snf;
 using namespace std::chrono_literals;
@@ -787,4 +791,150 @@ TEST_F(WebSocketServerFixture, BytesToWriteReportsUnsentData)
     EXPECT_GT(pendingAfterSend, 0u);
     EXPECT_TRUE(received);
     EXPECT_EQ(peer->bytesToWrite(), 0u) << "everything was delivered";
+}
+
+namespace {
+
+class PooledHolder final : public PooledNode
+{
+};
+
+}  // namespace
+
+// A connection still in its handshake follows the server into the pool.
+TEST_F(WebSocketServerFixture, pendingUpgradesMoveWithTheServer)
+{
+    TaskPool pool(1);
+    auto* holder = new PooledHolder();
+    auto* server = new WebSocketServer(holder);
+    std::atomic<bool> accepted{false};
+    std::atomic<bool> acceptedInThePool{false};
+    server->newConnection.connect([&]() {
+        acceptedInThePool.store(TaskPool::isWorkerThread());
+        accepted.store(true);
+    });
+    ASSERT_TRUE(server->listen(HostAddress::LocalHost, 0));
+
+    const auto waitUntil = [this](const auto& predicate) {
+        const auto deadline = std::chrono::steady_clock::now() + 2s;
+        while (std::chrono::steady_clock::now() < deadline) {
+            app->loopOnce();
+            if (predicate()) {
+                return true;
+            }
+            std::this_thread::sleep_for(1ms);
+        }
+        return false;
+    };
+    const std::size_t idle = app->getAliveNodesCount();
+    auto* client = new TcpSocket(false);
+    client->connectToHost("127.0.0.1", server->serverPort());
+    ASSERT_TRUE(waitUntil(
+        [&]() { return client->state() == TcpSocketState::Connected && app->getAliveNodesCount() > idle + 2; }));
+
+    ASSERT_TRUE(holder->moveToTaskPool(&pool));
+    pool.waitForDone();
+    client->write(
+        std::string("GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                    "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"));
+
+    ASSERT_TRUE(waitUntil([&]() { return accepted.load(); }));
+    EXPECT_TRUE(acceptedInThePool.load());
+    holder->deleteLater();
+    pool.waitForDone();
+}
+
+// The listening socket moves too: later connections are accepted in the pool.
+TEST_F(WebSocketServerFixture, theListenerMovesWithTheServer)
+{
+    TaskPool pool(1);
+    auto* holder = new PooledHolder();
+    auto* server = new WebSocketServer(holder);
+    std::atomic<bool> accepted{false};
+    std::atomic<bool> acceptedInThePool{false};
+    server->newConnection.connect([&]() {
+        acceptedInThePool.store(TaskPool::isWorkerThread());
+        accepted.store(true);
+    });
+    ASSERT_TRUE(server->listen(HostAddress::LocalHost, 0));
+    const std::uint16_t port = server->serverPort();
+    ASSERT_TRUE(holder->moveToTaskPool(&pool));
+    pool.waitForDone();
+
+    WebSocket client;
+    client.connectToHost(HostAddress("127.0.0.1"), port);
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (! accepted.load() && std::chrono::steady_clock::now() < deadline) {
+        app->loopOnce();
+        std::this_thread::sleep_for(1ms);
+    }
+
+    ASSERT_TRUE(accepted.load());
+    EXPECT_TRUE(acceptedInThePool.load());
+    holder->deleteLater();
+    pool.waitForDone();
+}
+
+// Frames that arrive with the upgrade request are handled in a later turn, on
+// whatever owns the WebSocket then.
+TEST_F(WebSocketServerFixture, earlyFramesFollowTheWebSocket)
+{
+    ThreadPool pool(1);
+    const std::thread::id worker = pool.workerThreadIds().at(0);
+    auto* server = new WebSocketServer();
+    std::atomic<bool> received{false};
+    std::atomic<bool> receivedOnWorker{false};
+    WebSocket* peer = nullptr;
+    server->newConnection.connect([&]() {
+        peer = server->nextPendingConnection();
+        peer->textMessageReceived.connect([&](const std::string&) {
+            receivedOnWorker.store(std::this_thread::get_id() == worker);
+            received.store(true);
+        });
+        EXPECT_TRUE(peer->moveToThread(worker));
+    });
+    ASSERT_TRUE(server->listen(HostAddress::LocalHost, 0));
+    auto* client = new TcpSocket(false);
+    client->connectToHost("127.0.0.1", server->serverPort());
+
+    std::string request =
+        "GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
+    // A masked text frame "hi", with a zero mask.
+    request += std::string("\x81\x82\x00\x00\x00\x00hi", 8);
+    client->write(request);
+
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (! received.load() && std::chrono::steady_clock::now() < deadline) {
+        app->loopOnce();
+        std::this_thread::sleep_for(1ms);
+    }
+    ASSERT_TRUE(received.load());
+    EXPECT_TRUE(receivedOnWorker.load());
+    peer->deleteLater();
+    pool.shutdown();
+}
+
+// Its worker is gone when the Application destroys it, still open.
+TEST_F(WebSocketServerFixture, anOpenWebSocketLeftOnAStoppedWorkerIsDestroyedCleanly)
+{
+    ThreadPool pool(1);
+    auto* server = new WebSocketServer();
+    bool moved = false;
+    server->newConnection.connect([&]() {
+        WebSocket* peer = server->nextPendingConnection();
+        moved = peer->moveToThread(pool.workerThreadIds().at(0));
+    });
+    ASSERT_TRUE(server->listen(HostAddress::LocalHost, 0));
+    auto* client = new WebSocket();  // destroyed by the Application, like the rest
+    client->connectToHost(HostAddress("127.0.0.1"), server->serverPort());
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (! moved && std::chrono::steady_clock::now() < deadline) {
+        app->loopOnce();
+    }
+    ASSERT_TRUE(moved);
+
+    pool.shutdown();
+    delete app;  // destroys the worker's loop, and the WebSocket with it
+    app = nullptr;
 }

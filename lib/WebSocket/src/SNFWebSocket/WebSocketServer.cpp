@@ -51,7 +51,8 @@ WebSocketServer::WebSocketServer(Node* parent) : WebSocketServer(std::make_uniqu
 WebSocketServer::WebSocketServer(std::unique_ptr<TcpServer> server, Node* parent)
     : Node(parent), m_tcpServer(std::move(server))
 {
-    m_tcpServer->setParent(nullptr);  // Owned by m_tcpServer only.
+    // A child, so that it moves with the server. m_tcpServer still deletes it: members die before children.
+    m_tcpServer->setParent(this);
     m_tcpServer->newConnection.connect([this]() { handleTcpNewConnection(); });
     m_tcpServer->errorOccurred.connect([this](const std::string& errorMessage) {
         handleTcpServerError(errorMessage);
@@ -115,6 +116,7 @@ WebSocket* WebSocketServer::nextPendingConnection()
 
     auto connection = std::move(m_pendingConnections.front());
     m_pendingConnections.pop_front();
+    connection->setParent(nullptr);
     return connection.release();
 }
 
@@ -136,7 +138,7 @@ void WebSocketServer::handleTcpNewConnection()
     while (m_tcpServer && m_tcpServer->hasPendingConnections()) {
         std::unique_ptr<TcpSocket> socket(m_tcpServer->nextPendingConnection());
         if (!socket) {
-            continue;
+            break;  // not inside the server's owner: nothing can be taken
         }
 
         auto pending = adoptPending(std::move(socket));
@@ -153,6 +155,10 @@ std::shared_ptr<WebSocketServer::PendingUpgrade> WebSocketServer::adoptPending(s
 {
     auto pending = std::make_shared<PendingUpgrade>();
     pending->socket = std::move(socket);
+    // A child while pending, so that it moves with the server. One handed over from another owner stays there.
+    if (pending->socket->ownerExecutor() == ownerExecutor()) {
+        pending->socket->setParent(this);
+    }
 
     // The slots live inside pending->socket, which PendingUpgrade owns:
     // capture a weak_ptr so they do not keep their own owner alive.
@@ -316,6 +322,10 @@ void WebSocketServer::removePending(const std::shared_ptr<PendingUpgrade>& pendi
 
 void WebSocketServer::queueConnection(std::unique_ptr<WebSocket> socket)
 {
+    // A child until it is taken, so that it moves with the server.
+    if (socket->ownerExecutor() == ownerExecutor()) {
+        socket->setParent(this);
+    }
     m_pendingConnections.push_back(std::move(socket));
     newConnection.emit();
 }
