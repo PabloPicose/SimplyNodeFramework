@@ -723,6 +723,27 @@ TEST_F(SqlTableModelTest, SubmitPersistsDoubleEdit)
     EXPECT_DOUBLE_EQ(val.toDouble(), 9.81);
 }
 
+TEST_F(SqlTableModelTest, SubmitKeepsFullDoublePrecision)
+{
+    TemporaryUsersDatabase fixture;
+    ASSERT_TRUE(fixture.open());
+    ASSERT_TRUE(fixture.database.execute(
+        "CREATE TABLE channels (id INTEGER PRIMARY KEY, frequency REAL, ratio REAL)"));
+    ASSERT_TRUE(fixture.database.execute("INSERT INTO channels (frequency, ratio) VALUES (0, 0)"));
+
+    SqlTableModel model(fixture.database);
+    model.setTable("channels");
+    ASSERT_TRUE(model.select()) << model.errorString();
+
+    ASSERT_TRUE(model.setData(model.index(0, 1), Variant{275000123.0}, ModelDataRole::Edit));
+    ASSERT_TRUE(model.setData(model.index(0, 2), Variant{0.1 + 0.2}, ModelDataRole::Edit));
+    ASSERT_TRUE(model.submit()) << model.errorString();
+    ASSERT_TRUE(model.select()) << model.errorString();
+
+    EXPECT_EQ(model.data(model.index(0, 1)).toDouble(), 275000123.0);
+    EXPECT_EQ(model.data(model.index(0, 2)).toDouble(), 0.1 + 0.2);
+}
+
 TEST_F(SqlTableModelTest, SubmitPersistsNullEdit)
 {
     TemporaryUsersDatabase fixture;

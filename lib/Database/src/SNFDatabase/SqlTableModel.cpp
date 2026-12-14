@@ -2,6 +2,8 @@
 
 #include "SNFDatabase/SqlQuery.h"
 
+#include <limits>
+#include <locale>
 #include <sstream>
 #include <utility>
 
@@ -324,7 +326,11 @@ std::string SqlTableModel::variantToSqlLiteral(const Variant& value)
         case Variant::Type::Int64:
             return std::to_string(value.toInt64());
         case Variant::Type::Double: {
+            // max_digits10 makes the literal read back as the same double; the default 6 digits lose data.
+            // The classic locale keeps '.' as the decimal separator, as SQL requires.
             std::ostringstream os;
+            os.imbue(std::locale::classic());
+            os.precision(std::numeric_limits<double>::max_digits10);
             os << value.toDouble();
             return os.str();
         }
