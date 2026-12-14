@@ -28,7 +28,7 @@ EpollPoller::EpollPoller() = default;
 
 EpollPoller::~EpollPoller() = default;
 
-void EpollPoller::addOrUpdate(int /*fd*/, std::uint32_t /*events*/) {}
+void EpollPoller::addOrUpdate(int /*fd*/, std::uint32_t /*events*/, std::uint32_t /*tag*/) {}
 
 void EpollPoller::remove(int /*fd*/) {}
 

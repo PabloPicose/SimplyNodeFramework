@@ -16,12 +16,13 @@ public:
     struct Event {
         int fd = -1;
         std::uint32_t events = 0;
+        std::uint32_t tag = 0;  // as given to the addOrUpdate() in force
     };
 
     EpollPoller();
     ~EpollPoller();
 
-    void addOrUpdate(int fd, std::uint32_t events);
+    void addOrUpdate(int fd, std::uint32_t events, std::uint32_t tag = 0);
     void remove(int fd);
     void wakeUp();
     std::vector<Event> wait(int timeoutMs);

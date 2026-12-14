@@ -106,6 +106,8 @@ public:
      * are joined, the pooled nodes still alive are destroyed on the calling
      * thread, each as if inside its own strand. A pooled node that keeps
      * queuing work for itself without pause would keep shutdown() waiting.
+     * A move into the pool in progress on another thread is waited for, and
+     * the moved nodes are destroyed like the rest.
      * @throws std::logic_error if called from one of this pool's workers.
      */
     void shutdown();
@@ -163,6 +165,7 @@ private:
     std::unique_ptr<detail::IoService> m_ioService;
 
     mutable std::mutex m_strandMutex;
+    std::condition_variable m_strandReleased;
     std::vector<std::unique_ptr<detail::Strand>> m_strands;
     std::vector<detail::Strand*> m_freeStrands;
 };

@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <deque>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 namespace snf {
@@ -109,7 +110,7 @@ private:
     mutable std::mutex m_mutex;
     std::deque<Task> m_queue;
     std::vector<Node*> m_rootNodes;
-    std::vector<Node*> m_pendingDeletes;  // only touched inside the strand
+    std::vector<PendingDelete> m_pendingDeletes;  // only touched inside the strand
     bool m_scheduled = false;             // a drain is queued or running
 
     std::atomic<bool> m_active{false};  // mirrors m_scheduled for lock-free reads
@@ -118,6 +119,7 @@ private:
 
     // Guarded by the pool's strand mutex.
     bool m_reserved = false;
+    std::thread::id m_reservedBy;
     bool m_free = false;
 };
 

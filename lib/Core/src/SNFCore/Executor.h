@@ -9,11 +9,24 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <memory>
 
 namespace snf {
 
 class EventLoop;
 class Node;
+struct NodeLifetimeBlock;
+
+namespace detail {
+
+// A queued deferred delete. The block tells a live node apart from a new one
+// that reuses its address, and whether it still belongs to the executor.
+struct PendingDelete {
+    Node* node;
+    std::shared_ptr<NodeLifetimeBlock> block;
+};
+
+}  // namespace detail
 class Timer;
 
 /**

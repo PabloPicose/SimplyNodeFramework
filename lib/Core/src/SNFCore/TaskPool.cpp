@@ -120,15 +120,27 @@ void TaskPool::shutdown()
         worker.join();
     }
 
+    // A post from outside can queue a drain after the last worker has left:
+    // drop it, or waitForDone() would wait for it forever.
+    std::deque<Task> dropped;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_joined = true;
+        dropped.swap(m_queue);
     }
+    m_done.notify_all();
 
     // No worker can run a strand any more: destroy the pooled nodes left.
     std::vector<detail::Strand*> strands;
     {
-        std::lock_guard<std::mutex> lock(m_strandMutex);
+        std::unique_lock<std::mutex> lock(m_strandMutex);
+        // A reserved strand is receiving nodes: wait until they are on it. The
+        // caller's own reservations (shutdown() from a move hook) cannot be.
+        m_strandReleased.wait(lock, [this]() {
+            return std::none_of(m_strands.begin(), m_strands.end(), [](const std::unique_ptr<detail::Strand>& strand) {
+                return strand->m_reserved && strand->m_reservedBy != std::this_thread::get_id();
+            });
+        });
         strands.resize(m_strands.size());
         std::transform(m_strands.begin(), m_strands.end(), strands.begin(),
                        [](const std::unique_ptr<detail::Strand>& strand) { return strand.get(); });
@@ -150,13 +162,14 @@ std::size_t TaskPool::strandCount() const
 
 detail::Strand* TaskPool::acquireStrand()
 {
+    // Checked under the strand mutex, so that shutdown() sees the reservation.
+    std::lock_guard<std::mutex> lock(m_strandMutex);
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
+        std::lock_guard<std::mutex> queueLock(m_mutex);
         if (m_stopping || m_workers.empty()) {
             return nullptr;
         }
     }
-    std::lock_guard<std::mutex> lock(m_strandMutex);
     detail::Strand* strand = nullptr;
     if (! m_freeStrands.empty()) {
         strand = m_freeStrands.back();
@@ -167,6 +180,7 @@ detail::Strand* TaskPool::acquireStrand()
     }
     strand->m_free = false;
     strand->m_reserved = true;
+    strand->m_reservedBy = std::this_thread::get_id();
     return strand;
 }
 
@@ -174,6 +188,7 @@ void TaskPool::releaseStrandReservation(detail::Strand* strand)
 {
     std::lock_guard<std::mutex> lock(m_strandMutex);
     strand->m_reserved = false;
+    m_strandReleased.notify_all();
     if (strand->isRecyclable()) {
         strand->m_free = true;
         m_freeStrands.push_back(strand);

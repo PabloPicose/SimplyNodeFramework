@@ -26,12 +26,14 @@ IoService::IoService() = default;
 
 IoService::~IoService() { stop(); }
 
+std::uint32_t IoService::tagOf(const Watch& watch) { return static_cast<std::uint32_t>(watch.registration); }
+
 void IoService::arm(int fd, std::uint32_t events)
 {
     // Caller holds m_mutex. A descriptor closed under us makes epoll_ctl fail:
     // its owner unregisters it right after, so a failure here is not fatal.
     try {
-        m_poller->addOrUpdate(fd, events | kOneShot);
+        m_poller->addOrUpdate(fd, events | kOneShot, tagOf(m_watches.at(fd)));
     } catch (const std::exception&) {
     }
 }
@@ -54,7 +56,13 @@ void IoService::registerIO(Strand* strand, int fd, std::uint32_t events, Callbac
     watch.callback = std::move(callback);
     watch.queued = false;
     watch.registration = m_nextRegistration++;
-    arm(fd, events);
+    // Unlike a re-arm, a failure here is the caller's: the watch would never fire.
+    try {
+        m_poller->addOrUpdate(fd, events | kOneShot, tagOf(watch));
+    } catch (const std::exception&) {
+        m_watches.erase(fd);
+        throw;
+    }
 #ifndef SNF_PLATFORM_WEB
     if (! m_thread.joinable()) {
         m_thread = std::thread([this]() { run(); });
@@ -149,7 +157,9 @@ void IoService::run()
             }
             for (const EpollPoller::Event& event : ready) {
                 auto found = m_watches.find(event.fd);
-                if (found == m_watches.end() || found->second.queued) {
+                // The tag discards an event of an earlier watch of this number,
+                // closed and reused after wait() returned.
+                if (found == m_watches.end() || found->second.queued || event.tag != tagOf(found->second)) {
                     continue;
                 }
                 found->second.queued = true;
@@ -159,10 +169,19 @@ void IoService::run()
         }
 
         for (Ready& item : toPost) {
-            item.strand->post([this, fd = item.fd, events = item.events, registration = item.registration,
+            item.strand->post([this,
+                               fd = item.fd,
+                               events = item.events,
+                               registration = item.registration,
                                callback = std::move(item.callback)]() {
+                // Also when the callback throws: the watch is one-shot.
+                struct Rearm {
+                    IoService& service;
+                    int fd;
+                    std::uint64_t registration;
+                    ~Rearm() { service.markHandled(fd, registration); }
+                } const rearm{*this, fd, registration};
                 callback(events);
-                markHandled(fd, registration);
             });
         }
     }

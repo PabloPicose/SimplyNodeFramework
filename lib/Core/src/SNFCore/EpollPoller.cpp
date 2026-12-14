@@ -32,7 +32,7 @@ EpollPoller::EpollPoller()
 
     epoll_event event{};
     event.events = EPOLLIN;
-    event.data.fd = m_wakeupFd;
+    event.data.u64 = static_cast<std::uint32_t>(m_wakeupFd);
     if (::epoll_ctl(m_epollFd, EPOLL_CTL_ADD, m_wakeupFd, &event) < 0) {
         const std::string error = std::strerror(errno);
         ::close(m_wakeupFd);
@@ -56,7 +56,7 @@ EpollPoller::~EpollPoller()
     }
 }
 
-void EpollPoller::addOrUpdate(int fd, std::uint32_t events)
+void EpollPoller::addOrUpdate(int fd, std::uint32_t events, std::uint32_t tag)
 {
     if (fd < 0) {
         return;
@@ -64,7 +64,7 @@ void EpollPoller::addOrUpdate(int fd, std::uint32_t events)
 
     epoll_event event{};
     event.events = events;
-    event.data.fd = fd;
+    event.data.u64 = (static_cast<std::uint64_t>(tag) << 32) | static_cast<std::uint32_t>(fd);
 
     if (::epoll_ctl(m_epollFd, EPOLL_CTL_MOD, fd, &event) == 0) {
         return;
@@ -135,13 +135,14 @@ std::vector<EpollPoller::Event> EpollPoller::wait(int timeoutMs)
     events.reserve(static_cast<std::size_t>(readyCount));
 
     for (int i = 0; i < readyCount; ++i) {
-        const int fd = nativeEvents[i].data.fd;
+        const std::uint64_t data = nativeEvents[i].data.u64;
+        const int fd = static_cast<int>(static_cast<std::uint32_t>(data));
         if (fd == m_wakeupFd) {
             drainWakeupFd();
             continue;
         }
 
-        events.push_back(Event{fd, nativeEvents[i].events});
+        events.push_back(Event{fd, nativeEvents[i].events, static_cast<std::uint32_t>(data >> 32)});
     }
 
     return events;

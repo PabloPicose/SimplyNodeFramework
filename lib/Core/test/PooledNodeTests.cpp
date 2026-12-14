@@ -1,4 +1,22 @@
 #include <gtest/gtest.h>
+#include <sys/epoll.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <functional>
+#include <future>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
 
 #include "SNFCore/Application.h"
 #include "SNFCore/Connection.h"
@@ -13,24 +31,6 @@
 #include "SNFCore/TaskPool.h"
 #include "SNFCore/ThreadPool.h"
 #include "SNFCore/Timer.h"
-
-#include <sys/epoll.h>
-#include <unistd.h>
-
-#include <algorithm>
-#include <atomic>
-#include <chrono>
-#include <condition_variable>
-#include <functional>
-#include <future>
-#include <map>
-#include <memory>
-#include <mutex>
-#include <set>
-#include <stdexcept>
-#include <string>
-#include <thread>
-#include <vector>
 
 using namespace snf;
 using namespace std::chrono_literals;
@@ -1865,4 +1865,348 @@ TEST_F(PooledFixture, rootMovedToALoopThatNeverRunsAgainIsDestroyedWithIt)
     app = nullptr;
 
     EXPECT_TRUE(destroyed->load());
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// Failures inside slots and callbacks
+// ═════════════════════════════════════════════════════════════════════════════
+
+TEST_F(PooledFixture, ioCallbackThatThrowsKeepsBeingWatched)
+{
+    TaskPool pool(1);
+    detail::Strand* strand = detail::Strand::acquire(pool);
+    int fds[2] = {-1, -1};
+    ASSERT_EQ(::pipe(fds), 0);
+
+    std::atomic<int> calls{0};
+    strand->registerIO(fds[0], EPOLLIN, [&](std::uint32_t) {
+        char byte = 0;
+        (void) ! ::read(fds[0], &byte, 1);
+        calls.fetch_add(1);
+        throw std::runtime_error("boom");
+    });
+
+    ASSERT_EQ(::write(fds[1], "a", 1), 1);
+    ASSERT_TRUE(waitUntil([&]() { return calls.load() == 1; }));
+    ASSERT_EQ(::write(fds[1], "b", 1), 1);
+    EXPECT_TRUE(waitUntil([&]() { return calls.load() == 2; }));
+
+    strand->unregisterIO(fds[0]);
+    pool.waitForDone();
+    ::close(fds[0]);
+    ::close(fds[1]);
+    detail::Strand::release(strand);
+}
+
+TEST_F(PooledFixture, slotThatThrowsLeavesTheNodeReceiving)
+{
+    TaskPool pool(1);
+    auto* worker = new Worker();
+    std::atomic<int> received{0};
+    worker->onValueHook = [&](Worker&, int value) {
+        received.fetch_add(1);
+        if (value == 0) {
+            throw std::runtime_error("boom");
+        }
+    };
+    Signal<int> input;
+    input.connect(NodePtr<Worker>(worker), &Worker::onValue);
+    ASSERT_TRUE(worker->moveToTaskPool(&pool));
+
+    input.emit(0);
+    input.emit(1);
+    pool.waitForDone();
+
+    EXPECT_EQ(received.load(), 2);
+}
+
+TEST_F(PooledFixture, periodicTimerKeepsFiringAfterASlotThrows)
+{
+    TaskPool pool(1);
+    auto* worker = new Worker();
+    auto* timer = new Timer(worker);
+    std::atomic<int> ticks{0};
+    timer->timeout.connect([&]() {
+        ticks.fetch_add(1);
+        throw std::runtime_error("boom");
+    });
+    timer->start(1ms);
+    ASSERT_TRUE(worker->moveToTaskPool(&pool));
+
+    EXPECT_TRUE(waitUntil([&]() { return ticks.load() >= 3; }));
+    pool.shutdown();
+}
+
+TEST_F(PooledFixture, shutdownWithAZeroIntervalPooledTimerDoesNotHang)
+{
+    TaskPool pool(1);
+    auto* worker = new Worker();
+    auto* timer = new Timer(worker);
+    std::atomic<int> ticks{0};
+    timer->timeout.connect([&]() { ticks.fetch_add(1); });
+    timer->start(0ms);
+    ASSERT_TRUE(worker->moveToTaskPool(&pool));
+    ASSERT_TRUE(waitUntil([&]() { return ticks.load() >= 3; }));
+
+    pool.shutdown();
+
+    EXPECT_EQ(pool.queuedTaskCount(), 0u);
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// Deferred deletes and migrations
+// ═════════════════════════════════════════════════════════════════════════════
+
+TEST_F(PooledFixture, childMarkedForDeletionOnMainIsDestroyedAfterTheParentMovesToThePool)
+{
+    TaskPool pool(1);
+    auto record = std::make_shared<ProbeWorker::Record>();
+    auto* parent = new Worker();
+    auto* child = new ProbeWorker(record, parent);
+
+    child->deleteLater();
+    ASSERT_TRUE(parent->moveToTaskPool(&pool));
+    pool.waitForDone();
+    app->loopOnce();
+    pool.waitForDone();
+
+    std::lock_guard<std::mutex> lock(record->mutex);
+    EXPECT_EQ(record->destroyed, 1);
+    EXPECT_TRUE(record->destroyedInsideOwner);
+}
+
+TEST_F(PooledFixture, rootMarkedForDeletionOnMainThenMovedIsDestroyedByThePool)
+{
+    TaskPool pool(1);
+    auto record = std::make_shared<ProbeWorker::Record>();
+    auto* worker = new ProbeWorker(record);
+
+    worker->deleteLater();
+    ASSERT_TRUE(worker->moveToTaskPool(&pool));
+    pool.waitForDone();
+    app->loopOnce();
+    pool.waitForDone();
+
+    std::lock_guard<std::mutex> lock(record->mutex);
+    EXPECT_EQ(record->destroyed, 1);
+    EXPECT_TRUE(record->destroyedInsideOwner);
+}
+
+TEST_F(PooledFixture, deleteLaterThenMoveToMainInsideASlotIsDestroyedByMain)
+{
+    TaskPool pool(1);
+    auto record = std::make_shared<ProbeWorker::Record>();
+    auto* worker = new ProbeWorker(record);
+    const std::thread::id mainId = std::this_thread::get_id();
+    worker->onValueHook = [mainId](Worker& self, int) {
+        self.deleteLater();
+        self.moveToThread(mainId);
+    };
+    Signal<int> input;
+    input.connect(NodePtr<Worker>(worker), &Worker::onValue);
+    ASSERT_TRUE(worker->moveToTaskPool(&pool));
+
+    input.emit(0);
+    pool.waitForDone();
+    app->loopOnce();
+
+    std::lock_guard<std::mutex> lock(record->mutex);
+    EXPECT_EQ(record->destroyed, 1);
+    EXPECT_TRUE(record->destroyedInsideOwner);
+}
+
+TEST_F(PooledFixture, deleteLaterTwiceInOneSlotDestroysOnce)
+{
+    TaskPool pool(1);
+    auto record = std::make_shared<ProbeWorker::Record>();
+    auto* worker = new ProbeWorker(record);
+    worker->onValueHook = [](Worker& self, int) {
+        self.deleteLater();
+        self.deleteLater();
+    };
+    Signal<int> input;
+    input.connect(NodePtr<Worker>(worker), &Worker::onValue);
+    ASSERT_TRUE(worker->moveToTaskPool(&pool));
+
+    input.emit(0);
+    pool.waitForDone();
+
+    std::lock_guard<std::mutex> lock(record->mutex);
+    EXPECT_EQ(record->destroyed, 1);
+}
+
+// The new node usually gets the address of the one just freed: the pending
+// delete of the old one must not take it.
+TEST_F(PooledFixture, nodeReusingTheAddressOfAMarkedAndDeletedNodeSurvives)
+{
+    TaskPool pool(1);
+    auto oldRecord = std::make_shared<ProbeWorker::Record>();
+    auto newRecord = std::make_shared<ProbeWorker::Record>();
+    auto* worker = new Worker();
+    worker->onValueHook = [&](Worker& self, int) {
+        auto* old = new ProbeWorker(oldRecord, &self);
+        old->deleteLater();
+        delete old;
+        new ProbeWorker(newRecord, &self);
+    };
+    Signal<int> input;
+    input.connect(NodePtr<Worker>(worker), &Worker::onValue);
+    ASSERT_TRUE(worker->moveToTaskPool(&pool));
+
+    input.emit(0);
+    pool.waitForDone();
+
+    std::lock_guard<std::mutex> lock(newRecord->mutex);
+    EXPECT_EQ(newRecord->destroyed, 0);
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// Moves requested or running while something else happens
+// ═════════════════════════════════════════════════════════════════════════════
+
+TEST_F(PooledFixture, asyncMoveToTaskPoolOfANodeWithAParentIsRejectedWhenApplied)
+{
+    TaskPool pool(1);
+    auto* parent = new PlainNode();
+    auto* worker = new Worker(parent);
+    EventLoop* mainLoop = worker->ownerEventLoop();
+
+    std::thread caller([&]() { EXPECT_TRUE(worker->moveToTaskPool(&pool)); });
+    caller.join();
+    mainLoop->runPendingWork();
+
+    EXPECT_EQ(worker->ownerEventLoop(), mainLoop);
+    EXPECT_EQ(pool.strandCount(), 0u);
+    delete parent;
+}
+
+// Posts keep arriving from another thread while the workers leave: none of them
+// may stay queued with nobody to run it, or waitForDone() would block forever.
+TEST_F(PooledFixture, postsRacingShutdownLeaveNothingQueued)
+{
+    const auto deadline = std::chrono::steady_clock::now() + 3s;
+    for (int round = 0; round < 3000 && std::chrono::steady_clock::now() < deadline; ++round) {
+        TaskPool pool(1);
+        detail::Strand* strand = detail::Strand::acquire(pool);
+        std::atomic<bool> stop{false};
+        std::thread poster([&]() {
+            while (! stop.load()) {
+                strand->post([]() {});
+            }
+        });
+        std::this_thread::sleep_for(100us);
+        std::thread stopper([&]() {
+            std::this_thread::sleep_for(1ms);
+            stop.store(true);
+        });
+        pool.shutdown();
+        stop.store(true);
+        poster.join();
+        stopper.join();
+        detail::Strand::release(strand);
+
+        ASSERT_EQ(pool.queuedTaskCount(), 0u) << "round " << round;
+    }
+}
+
+namespace {
+
+// Holds the move open, right after the strand was taken, until shutdown() has
+// had the chance to run to completion on another thread.
+class SlowMover final : public PooledNode
+{
+public:
+    SlowMover(std::promise<void>& moving, std::shared_future<void> shutdownDone, std::atomic<int>& destroyed)
+        : m_moving(moving), m_shutdownDone(std::move(shutdownDone)), m_destroyed(destroyed)
+    {
+    }
+    ~SlowMover() override { m_destroyed.fetch_add(1); }
+
+protected:
+    void onAboutToMoveToThread(EventLoop* /*newLoop*/) override
+    {
+        m_moving.set_value();
+        m_shutdownDone.wait_for(200ms);
+    }
+
+private:
+    std::promise<void>& m_moving;
+    std::shared_future<void> m_shutdownDone;
+    std::atomic<int>& m_destroyed;
+};
+
+}  // namespace
+
+TEST_F(PooledFixture, nodeMovingIntoAPoolThatShutsDownMeanwhileIsDestroyedByIt)
+{
+    TaskPool pool(1);
+    std::promise<void> moving;
+    std::promise<void> shutdownDone;
+    std::atomic<int> destroyed{0};
+    std::shared_future<void> done = shutdownDone.get_future().share();
+
+    std::thread mover([&]() {
+        auto* node = new SlowMover(moving, done, destroyed);
+        EXPECT_TRUE(node->moveToTaskPool(&pool));
+    });
+    moving.get_future().wait();
+    pool.shutdown();
+    shutdownDone.set_value();
+    mover.join();
+
+    EXPECT_EQ(destroyed.load(), 1);
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// Watches that cannot be armed, and events older than their watch
+// ═════════════════════════════════════════════════════════════════════════════
+
+// epoll refuses regular files: the watch would never fire.
+TEST_F(PooledFixture, watchingADescriptorEpollRefusesFailsAndLeavesNoWatch)
+{
+    TaskPool pool(1);
+    detail::Strand* strand = detail::Strand::acquire(pool);
+    std::FILE* file = std::tmpfile();
+    ASSERT_NE(file, nullptr);
+    const int fd = ::fileno(file);
+
+    EXPECT_THROW(strand->registerIO(fd, EPOLLIN, [](std::uint32_t) {}), std::runtime_error);
+    EXPECT_FALSE(strand->hasIOWatch(fd));
+
+    std::fclose(file);
+    detail::Strand::release(strand);
+}
+
+// A descriptor is closed and its number reused while the I/O thread holds an
+// event for the old one: the new watch must not receive it.
+TEST_F(PooledFixture, eventOfAReplacedWatchIsNotDeliveredToTheNewOne)
+{
+    TaskPool pool(1);
+    detail::Strand* strand = detail::Strand::acquire(pool);
+    std::atomic<int> spurious{0};
+
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    for (int round = 0; spurious.load() == 0 && std::chrono::steady_clock::now() < deadline; ++round) {
+        int readable[2] = {-1, -1};
+        ASSERT_EQ(::pipe(readable), 0);
+        ASSERT_EQ(::write(readable[1], "x", 1), 1);
+        strand->registerIO(readable[0], EPOLLIN, [](std::uint32_t) {});
+        // Vary how far the I/O thread gets with that event before the swap.
+        for (volatile int spin = 0; spin < (round % 200) * 20; ++spin) {
+        }
+        strand->unregisterIO(readable[0]);
+        ::close(readable[0]);
+        ::close(readable[1]);
+
+        int silent[2] = {-1, -1};
+        ASSERT_EQ(::pipe(silent), 0);  // same numbers, nothing to read
+        strand->registerIO(silent[0], EPOLLIN, [&](std::uint32_t) { spurious.fetch_add(1); });
+        pool.waitForDone();
+        strand->unregisterIO(silent[0]);
+        ::close(silent[0]);
+        ::close(silent[1]);
+    }
+
+    EXPECT_EQ(spurious.load(), 0);
+    detail::Strand::release(strand);
 }

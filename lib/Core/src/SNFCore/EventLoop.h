@@ -243,7 +243,7 @@ private:
     bool hasDueSingleShotTimer() const;
     void drainQueuedWork();
     bool popNextTask(Task& task);
-    std::vector<Node*> takePendingDeletes();
+    std::vector<detail::PendingDelete> takePendingDeletes();
 
     struct TimerEntry {
         Timer* timer = nullptr;
@@ -273,7 +273,7 @@ private:
 private:
     mutable std::mutex m_mutex;
     std::queue<Task> m_tasks;
-    std::vector<Node*> m_nodesToDelete;
+    std::vector<detail::PendingDelete> m_nodesToDelete;
     std::vector<Node*> m_nodes;
     std::vector<Node*> m_rootNodes;
     std::vector<TimerEntry> m_timers;

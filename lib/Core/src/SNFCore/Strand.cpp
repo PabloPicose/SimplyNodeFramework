@@ -93,7 +93,7 @@ bool Strand::isActive() const noexcept { return m_active.load(std::memory_order_
 
 bool Strand::isRetired() const noexcept { return m_retired.load(std::memory_order_acquire); }
 
-void Strand::enqueueDelete(Node* node) { m_pendingDeletes.push_back(node); }
+void Strand::enqueueDelete(Node* node) { m_pendingDeletes.push_back({node, node->lifetimeBlock()}); }
 
 void Strand::addNode(Node* /*node*/) { m_nodeCount.fetch_add(1, std::memory_order_acq_rel); }
 
@@ -134,11 +134,13 @@ void Strand::runPendingDeletes()
     // Destructors may deleteLater() other nodes of this strand: loop until
     // nothing is left.
     while (! m_pendingDeletes.empty()) {
-        std::vector<Node*> deletes;
+        std::vector<PendingDelete> deletes;
         deletes.swap(m_pendingDeletes);
-        for (Node* node : deletes) {
-            if (NodePtr<Node> alive(node); alive) {
-                delete node;
+        for (const PendingDelete& pending : deletes) {
+            // A node that moved away is deleted by its new owner.
+            if (pending.block->alive.load(std::memory_order_acquire) &&
+                pending.block->owner.load(std::memory_order_acquire) == this) {
+                delete pending.node;
             }
         }
     }
@@ -218,6 +220,8 @@ void Strand::destroyRemainingNodes()
     m_retired.store(true, std::memory_order_release);
     std::lock_guard<std::mutex> lock(m_mutex);
     m_queue.clear();
+    m_scheduled = false;
+    m_active.store(false, std::memory_order_release);
 }
 
 }  // namespace snf::detail

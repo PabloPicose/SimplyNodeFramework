@@ -108,21 +108,21 @@ void Node::deleteLater()
         throw std::runtime_error("Application instance not exists");
     }
 
-    // Mark the control block immediately so any concurrent NodePtr check
-    // (e.g. canInvokeReceiver in a Queued signal) sees this as pending
-    // deletion without taking a lock.
-    m_lifetimeBlock->markedForDelete.store(true, std::memory_order_release);
-
     Executor* const owner = ownerExecutor();
     if (owner && ! owner->isCurrent()) {
-        // Mark before handing the delete over: once posted, the owner may
-        // destroy the node at any moment, so `this` must not be touched
-        // after postDeleteToOwner().
+        // The block flag comes last: from then on the owner may destroy the
+        // node (at the end of a move, or once the delete is posted), so only
+        // the local copy of the block is used.
+        const std::shared_ptr<NodeLifetimeBlock> block = m_lifetimeBlock;
         app->markToDelete(this);
-        postDeleteToOwner(this, m_lifetimeBlock, owner);
+        block->markedForDelete.store(true, std::memory_order_release);
+        postDeleteToOwner(this, block, owner);
         return;
     }
 
+    // Seen at once by a concurrent NodePtr check (e.g. canInvokeReceiver in a
+    // Queued signal) without taking a lock.
+    m_lifetimeBlock->markedForDelete.store(true, std::memory_order_release);
     app->markToDelete(this);
     if (owner && ! owner->eventLoop()) {
         // Not an EventLoop (a strand): nothing walks the tree to delete
@@ -181,21 +181,25 @@ void Node::run()
     if (m_arriving.load(std::memory_order_acquire)) {
         return;  // moved here, onMovedToThread() still pending: not ticked yet
     }
-    // delete childs to delete using iterator
-    for (auto child : m_childrenToDelete) {
-        NodePtr nodePtr(child);
-        if (nodePtr) {
-            delete child;
-        }
+    // Taken out of the member first: each destructor edits it. All the NodePtrs
+    // are made before the first delete, which may destroy other marked nodes.
+    std::vector<NodePtr<Node>> marked;
+    marked.reserve(m_childrenToDelete.size());
+    for (Node* child : m_childrenToDelete) {
+        marked.emplace_back(child);
     }
     m_childrenToDelete.clear();
+    for (const NodePtr<Node>& child : marked) {
+        if (child) {
+            delete child.get();
+        }
+    }
 
+    // Children marked from here on are deleted by the next run().
     for (auto child : m_children) {
         child->run();
     }
     update();
-
-    m_childrenToDelete.clear();
 }
 
 void Node::setParent(Node* parent)
@@ -497,6 +501,15 @@ void Node::applyMoveTo(Executor* target)
         for (std::size_t i = 0; i < nodes.size(); ++i) {
             if (blocks[i]->alive.load(std::memory_order_acquire)) {
                 nodes[i]->onMovedToThread(oldLoop);
+            }
+        }
+        // Deletes still pending on the old owner are skipped there: queue them
+        // here, where nothing else would find a marked child of a strand.
+        for (std::size_t i = 0; i < nodes.size(); ++i) {
+            if (blocks[i]->alive.load(std::memory_order_acquire) &&
+                blocks[i]->markedForDelete.load(std::memory_order_acquire) &&
+                blocks[i]->owner.load(std::memory_order_acquire) == target) {
+                target->enqueueDelete(nodes[i]);
             }
         }
     });
