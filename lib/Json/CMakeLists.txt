@@ -34,6 +34,7 @@ target_sources(SNFJson
         "${SNFJSON_DIR}/JsonObject.cpp"
         "${SNFJSON_DIR}/JsonParseError.cpp"
         "${SNFJSON_DIR}/JsonValue.cpp"
+        "${SNFJSON_DIR}/JsonVariant.cpp"
     PUBLIC
         FILE_SET HEADERS
         BASE_DIRS "${SRC_DIR}"
@@ -43,6 +44,7 @@ target_sources(SNFJson
             "${SNFJSON_DIR}/JsonObject.h"
             "${SNFJSON_DIR}/JsonParseError.h"
             "${SNFJSON_DIR}/JsonValue.h"
+            "${SNFJSON_DIR}/JsonVariant.h"
 )
 
 target_link_libraries(SNFJson

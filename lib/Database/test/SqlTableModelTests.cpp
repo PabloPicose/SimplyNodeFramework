@@ -4,6 +4,7 @@
 #include "SNFCore/TempFile.h"
 #include "SNFCore/Variant.h"
 #include "SNFDatabase/SqliteDatabase.h"
+#include "SNFDatabase/SqlQuery.h"
 #include "SNFDatabase/SqlTableModel.h"
 
 #include <cstdint>
@@ -768,3 +769,21 @@ TEST_F(SqlTableModelTest, SubmitPersistsNullEdit)
     EXPECT_TRUE(val.isNull());
 }
 
+
+TEST_F(SqlTableModelTest, StringListValuesAreRejected)
+{
+    TemporaryUsersDatabase fixture;
+    ASSERT_TRUE(fixture.open());
+
+    SqlTableModel model(fixture.database);
+    model.setTable("users");
+    ASSERT_TRUE(model.select()) << model.errorString();
+
+    const Variant list(std::vector<std::string>{"a"});
+    EXPECT_FALSE(model.setData(model.index(0, 1), list, ModelDataRole::Edit));
+    EXPECT_FALSE(model.isDirty());
+
+    SqlQuery query(fixture.database);
+    ASSERT_TRUE(query.prepare("SELECT ?"));
+    EXPECT_FALSE(query.bindValue(0, list));
+}

@@ -84,6 +84,15 @@ public:
     JsonObject asObject() const;
     JsonArray asArray() const;
 
+    /** @brief Returns the string, or @p fallback if this value is not a string. */
+    std::string asStringOr(const std::string& fallback = {}) const;
+
+    /** @brief Returns the object, or an empty object if this value is not an object. */
+    JsonObject asObjectOr() const;
+
+    /** @brief Returns the object, or @p fallback if this value is not an object. */
+    JsonObject asObjectOr(const JsonObject& fallback) const;
+
     std::string toString() const;
     std::string formatted(int indent = 4) const;
 

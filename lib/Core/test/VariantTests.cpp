@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -421,3 +422,96 @@ TEST(VariantTest, IntConstructorDoesNotHoldBool)
 }
 
 }  // namespace
+
+// ── StringList, unsigned, strict parsing ──────────────────────────────────────
+
+TEST(VariantTest, StringListRoundTrip)
+{
+    const std::vector<std::string> list{"a", "b"};
+    const snf::Variant             value(list);
+
+    EXPECT_EQ(value.type(), snf::Variant::Type::StringList);
+    EXPECT_EQ(value.toStringList(), list);
+    EXPECT_EQ(value.toString(), "");
+    EXPECT_FALSE(value.toBool());
+    EXPECT_EQ(value, snf::Variant(list));
+}
+
+TEST(VariantTest, ToStringListFromOtherTypes)
+{
+    EXPECT_EQ(snf::Variant("a").toStringList(), std::vector<std::string>{"a"});
+    EXPECT_TRUE(snf::Variant(1).toStringList().empty());
+    EXPECT_TRUE(snf::Variant{}.toStringList().empty());
+}
+
+TEST(VariantTest, UnsignedConstructorStoresInt64)
+{
+    const snf::Variant value(4000000000U);
+
+    EXPECT_EQ(value.type(), snf::Variant::Type::Int64);
+    EXPECT_EQ(value.toInt64(), 4000000000LL);
+}
+
+TEST(VariantTest, ToStringFromDoubleRoundTrips)
+{
+    EXPECT_EQ(snf::Variant(275000000.0).toString(), "275000000");
+    EXPECT_EQ(snf::Variant(-3.0).toString(), "-3");
+    EXPECT_EQ(snf::Variant(275000123.5).toString(), "275000123.5");
+    EXPECT_EQ(snf::Variant(0.1 + 0.2).toString(), "0.30000000000000004");
+
+    for (const double number : {1e300, 1e-300, 5e-324, 1.0 / 3.0}) {
+        EXPECT_EQ(snf::Variant(snf::Variant(number).toString()).toDouble(), number);
+    }
+}
+
+TEST(VariantTest, StringNumbersMustBeComplete)
+{
+    bool ok = true;
+    EXPECT_EQ(snf::Variant("12abc").toInt64(-1, &ok), -1);
+    EXPECT_FALSE(ok);
+    ok = true;
+    EXPECT_EQ(snf::Variant("1.5x").toDouble(-1.0, &ok), -1.0);
+    EXPECT_FALSE(ok);
+
+    for (const char* text : {"", "  ", "+-1", "3.9", "99999999999999999999"}) {
+        snf::Variant(text).toInt64(0, &ok);
+        EXPECT_FALSE(ok) << text;
+    }
+    snf::Variant("1e999").toDouble(0.0, &ok);
+    EXPECT_FALSE(ok);
+}
+
+TEST(VariantTest, StringNumbersAllowSurroundingWhitespaceAndPlus)
+{
+    bool ok = false;
+    EXPECT_EQ(snf::Variant(" \t+12\r\n").toInt64(0, &ok), 12);
+    EXPECT_TRUE(ok);
+    ok = false;
+    EXPECT_EQ(snf::Variant(" -2.5 ").toDouble(0.0, &ok), -2.5);
+    EXPECT_TRUE(ok);
+}
+
+TEST(VariantTest, ToIntChecksRange)
+{
+    bool ok = true;
+    EXPECT_EQ(snf::Variant(std::int64_t{3000000000}).toInt(7, &ok), 7);
+    EXPECT_FALSE(ok);
+    EXPECT_EQ(snf::Variant("-42").toInt(0, &ok), -42);
+    EXPECT_TRUE(ok);
+}
+
+TEST(VariantTest, ToInt64FromUnrepresentableDoubleFails)
+{
+    bool ok = true;
+    EXPECT_EQ(snf::Variant(1e300).toInt64(5, &ok), 5);
+    EXPECT_FALSE(ok);
+}
+
+TEST(VariantTest, ToStringFromDoubleHasTheSameTextWithEveryCompiler)
+{
+    EXPECT_EQ(snf::Variant(0.0001).toString(), "0.0001");
+    EXPECT_EQ(snf::Variant(1e-7).toString(), "1e-07");
+    EXPECT_EQ(snf::Variant(1.0 / 3.0).toString(), "0.3333333333333333");
+    EXPECT_EQ(snf::Variant(1e300).toString(), "1e+300");
+    EXPECT_EQ(snf::Variant(100000.5).toString(), "100000.5");
+}

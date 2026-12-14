@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <string>
 #include <variant>
+#include <vector>
 
 namespace snf {
 
@@ -51,6 +52,7 @@ struct ModelColor
  * - **Double** — `double`
  * - **String** — `std::string`
  * - **Color** — `ModelColor`
+ * - **StringList** — `std::vector<std::string>`
  *
  * Implicit construction from any of the listed types is supported, enabling
  * model `data()` implementations to `return` raw values directly:
@@ -87,6 +89,7 @@ public:
         Double, ///< Double-precision floating-point number.
         String, ///< UTF-8 text string.
         Color,  ///< RGBA color (ModelColor).
+        StringList, ///< List of text strings.
     };
 
     // ── Constructors ──────────────────────────────────────────────────────
@@ -99,6 +102,9 @@ public:
 
     /** @brief Constructs an Int64 variant from an @c int, widening to 64-bit. */
     /* implicit */ Variant(int value) noexcept;
+
+    /** @brief Constructs an Int64 variant from an @c unsigned, widening to 64-bit. */
+    /* implicit */ Variant(unsigned value) noexcept;
 
     /** @brief Constructs an Int64 variant. */
     /* implicit */ Variant(std::int64_t value) noexcept;
@@ -114,6 +120,9 @@ public:
 
     /** @brief Constructs a Color variant. */
     /* implicit */ Variant(ModelColor value) noexcept;
+
+    /** @brief Constructs a StringList variant. */
+    /* implicit */ Variant(std::vector<std::string> value);
 
     // ── Type query ────────────────────────────────────────────────────────
 
@@ -132,7 +141,7 @@ public:
      * @brief Returns @c true if the stored value is exactly of type @p T.
      *
      * @p T must be one of `bool`, `std::int64_t`, `double`, `std::string`,
-     * `ModelColor`, or `std::monostate`.
+     * `ModelColor`, `std::vector<std::string>`, or `std::monostate`.
      */
     template<typename T>
     bool holds() const noexcept
@@ -168,11 +177,19 @@ public:
      *
      * - Int64  → stored value
      * - Bool   → 0 or 1
-     * - Double → truncated cast
-     * - String → parsed via `std::stoll`; @p defaultValue on parse failure
-     * - All others → @p defaultValue
+     * - Double → truncated towards zero; fails if not finite or out of range
+     * - String → the whole string must be a decimal integer; surrounding whitespace is ignored
+     * - All others → fails
+     *
+     * @param defaultValue Returned when the conversion fails.
+     * @param ok If not null, set to whether the conversion succeeded.
      */
-    std::int64_t toInt64(std::int64_t defaultValue = 0) const noexcept;
+    std::int64_t toInt64(std::int64_t defaultValue = 0, bool* ok = nullptr) const noexcept;
+
+    /**
+     * @brief Same as toInt64(), and it also fails if the value does not fit in an @c int.
+     */
+    int toInt(int defaultValue = 0, bool* ok = nullptr) const noexcept;
 
     /**
      * @brief Converts the stored value to @c double.
@@ -180,10 +197,13 @@ public:
      * - Double → stored value
      * - Int64  → widened cast
      * - Bool   → 0.0 or 1.0
-     * - String → parsed via `std::stod`; @p defaultValue on parse failure
-     * - All others → @p defaultValue
+     * - String → the whole string must be a number as read by `std::strtod`; surrounding whitespace is ignored
+     * - All others → fails
+     *
+     * @param defaultValue Returned when the conversion fails.
+     * @param ok If not null, set to whether the conversion succeeded.
      */
-    double toDouble(double defaultValue = 0.0) const noexcept;
+    double toDouble(double defaultValue = 0.0, bool* ok = nullptr) const noexcept;
 
     /**
      * @brief Converts the stored value to a display string.
@@ -191,9 +211,10 @@ public:
      * - Null   → `""`
      * - Bool   → `"true"` or `"false"`
      * - Int64  → decimal representation
-     * - Double → shortest decimal representation
+     * - Double → shortest representation that reads back as the same value; integral values
+     *            up to 2^53 have no exponent nor decimal point
      * - String → stored value
-     * - Color  → `""`
+     * - Color, StringList → `""`
      */
     std::string toString() const;
 
@@ -203,13 +224,19 @@ public:
      */
     ModelColor toColor() const noexcept;
 
+    /**
+     * @brief Returns the stored list. A String reads as a list of one; all other types as an empty list.
+     */
+    std::vector<std::string> toStringList() const;
+
     // ── Comparison ────────────────────────────────────────────────────────
 
     bool operator==(const Variant& other) const;
     bool operator!=(const Variant& other) const;
 
 private:
-    using Storage = std::variant<std::monostate, bool, std::int64_t, double, std::string, ModelColor>;
+    using Storage = std::variant<std::monostate, bool, std::int64_t, double, std::string, ModelColor,
+                                 std::vector<std::string>>;
     Storage m_value;
 };
 

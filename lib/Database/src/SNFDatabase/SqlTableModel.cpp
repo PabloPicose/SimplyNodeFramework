@@ -284,7 +284,8 @@ bool SqlTableModel::setData(int row, int column, const std::string& value)
 
 bool SqlTableModel::setData(const ModelIndex& idx, const Variant& value, ModelDataRole role)
 {
-    if (role == ModelDataRole::Decoration) {
+    // A list has no SQL literal: accepting it would write NULL on submit().
+    if (role == ModelDataRole::Decoration || value.type() == Variant::Type::StringList) {
         return false;
     }
 
@@ -347,6 +348,7 @@ std::string SqlTableModel::variantToSqlLiteral(const Variant& value)
             return "'" + escaped + "'";
         }
         case Variant::Type::Color:
+        case Variant::Type::StringList:
             return "NULL";
     }
     return "NULL";

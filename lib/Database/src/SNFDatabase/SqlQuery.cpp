@@ -65,6 +65,11 @@ bool SqlQuery::bindValue(int index, const Variant& value)
         return false;
     }
 
+    if (value.type() == Variant::Type::StringList) {
+        setError(SqlDatabase::DatabaseError::InvalidOperation, "String list values cannot be bound");
+        return false;
+    }
+
     if (! m_driver->bindValue(index, value)) {
         setError(m_driver->lastError(), m_driver->errorString());
         return false;
