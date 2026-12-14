@@ -1,5 +1,6 @@
 add_executable(SNFSslTests
     "${CMAKE_CURRENT_SOURCE_DIR}/SslSocketTests.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SslServerTests.cpp"
 )
 
 target_link_libraries(SNFSslTests

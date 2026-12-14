@@ -115,6 +115,24 @@ protected:
      */
     virtual TcpSocket* createSocket(int acceptedFd);
 
+    /**
+     * @brief Handles a socket returned by `createSocket()`, already a child of the server.
+     *
+     * The default queues it at once. An override that has to prepare the socket
+     * first calls `addPendingConnection()` when it is ready, or deletes it.
+     */
+    virtual void incomingConnection(TcpSocket* socket);
+
+    /** @brief Queues @p socket, a child of the server, and emits `newConnection`. */
+    void addPendingConnection(TcpSocket* socket);
+
+    /**
+     * @brief Connections counted against `maxPendingConnections()`.
+     *
+     * Overrides add the sockets they are still preparing.
+     */
+    virtual std::size_t queuedConnections() const;
+
 private:
     void acceptPendingConnections();
     void emitNewConnection();

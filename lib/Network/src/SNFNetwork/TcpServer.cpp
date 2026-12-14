@@ -279,26 +279,39 @@ void TcpServer::acceptPendingConnections()
             return;
         }
 
-        bool canQueue = false;
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            canQueue = m_pendingConnections.size() < m_maxPendingConnections;
-        }
-
-        if (!canQueue) {
+        if (queuedConnections() >= maxPendingConnections()) {
             ::close(acceptedFd);
             continue;
         }
 
         TcpSocket* acceptedSocket = createSocket(acceptedFd);
         acceptedSocket->setParent(this);
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            m_pendingConnections.push_back(acceptedSocket);
-        }
 
-        emitNewConnection();
+        // An override may run slots that close or destroy the server.
+        const NodePtr<TcpServer> self(this);
+        incomingConnection(acceptedSocket);
+        if (!self || descriptor() != listenFd) {
+            return;
+        }
     }
+}
+
+void TcpServer::incomingConnection(TcpSocket* socket) { addPendingConnection(socket); }
+
+void TcpServer::addPendingConnection(TcpSocket* socket)
+{
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_pendingConnections.push_back(socket);
+    }
+
+    emitNewConnection();
+}
+
+std::size_t TcpServer::queuedConnections() const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_pendingConnections.size();
 }
 
 TcpSocket* TcpServer::createSocket(int acceptedFd) { return new TcpSocket(acceptedFd, false); }
