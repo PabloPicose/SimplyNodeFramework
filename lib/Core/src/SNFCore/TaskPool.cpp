@@ -138,7 +138,9 @@ void TaskPool::shutdown()
         // caller's own reservations (shutdown() from a move hook) cannot be.
         m_strandReleased.wait(lock, [this]() {
             return std::none_of(m_strands.begin(), m_strands.end(), [](const std::unique_ptr<detail::Strand>& strand) {
-                return strand->m_reserved && strand->m_reservedBy != std::this_thread::get_id();
+                return std::any_of(strand->m_reservedBy.begin(), strand->m_reservedBy.end(), [](std::thread::id id) {
+                    return id != std::this_thread::get_id();
+                });
             });
         });
         strands.resize(m_strands.size());
@@ -179,15 +181,36 @@ detail::Strand* TaskPool::acquireStrand()
         strand = m_strands.back().get();
     }
     strand->m_free = false;
-    strand->m_reserved = true;
-    strand->m_reservedBy = std::this_thread::get_id();
+    strand->m_reservedBy.push_back(std::this_thread::get_id());
     return strand;
+}
+
+bool TaskPool::reserveStrand(detail::Strand* strand)
+{
+    std::lock_guard<std::mutex> lock(m_strandMutex);
+    {
+        std::lock_guard<std::mutex> queueLock(m_mutex);
+        if (m_stopping || m_workers.empty()) {
+            return false;
+        }
+    }
+    if (strand->m_free) {
+        strand->m_free = false;
+        m_freeStrands.erase(std::remove(m_freeStrands.begin(), m_freeStrands.end(), strand), m_freeStrands.end());
+    }
+    strand->m_reservedBy.push_back(std::this_thread::get_id());
+    return true;
 }
 
 void TaskPool::releaseStrandReservation(detail::Strand* strand)
 {
     std::lock_guard<std::mutex> lock(m_strandMutex);
-    strand->m_reserved = false;
+    auto& owners = strand->m_reservedBy;
+    if (const auto own = std::find(owners.begin(), owners.end(), std::this_thread::get_id()); own != owners.end()) {
+        owners.erase(own);
+    } else if (! owners.empty()) {
+        owners.pop_back();
+    }
     m_strandReleased.notify_all();
     if (strand->isRecyclable()) {
         strand->m_free = true;

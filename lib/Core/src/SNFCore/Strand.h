@@ -52,7 +52,13 @@ public:
      */
     static Strand* acquire(TaskPool& pool);
 
-    /** @brief Drops the reservation taken by acquire(). */
+    /**
+     * @brief Reserves a strand already in use, to move more nodes onto it.
+     * @return `false` if its pool no longer accepts work.
+     */
+    static bool reserve(Strand* strand);
+
+    /** @brief Drops one reservation taken by acquire() or reserve(). */
     static void release(Strand* strand);
 
     /** @brief Returns the strand whose work the calling thread runs, or `nullptr`. */
@@ -118,8 +124,7 @@ private:
     std::atomic<std::size_t> m_nodeCount{0};
 
     // Guarded by the pool's strand mutex.
-    bool m_reserved = false;
-    std::thread::id m_reservedBy;
+    std::vector<std::thread::id> m_reservedBy;  // one entry per reservation
     bool m_free = false;
 };
 

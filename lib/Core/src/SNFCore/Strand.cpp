@@ -37,6 +37,8 @@ private:
 
 Strand* Strand::acquire(TaskPool& pool) { return pool.acquireStrand(); }
 
+bool Strand::reserve(Strand* strand) { return strand->m_pool.reserveStrand(strand); }
+
 void Strand::release(Strand* strand)
 {
     if (strand) {
@@ -194,7 +196,7 @@ void Strand::drain()
 
 bool Strand::isRecyclable() const
 {
-    if (m_free || m_reserved || m_nodeCount.load(std::memory_order_acquire) != 0) {
+    if (m_free || ! m_reservedBy.empty() || m_nodeCount.load(std::memory_order_acquire) != 0) {
         return false;
     }
     std::lock_guard<std::mutex> lock(m_mutex);

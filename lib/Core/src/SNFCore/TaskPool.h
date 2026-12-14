@@ -142,6 +142,7 @@ private:
     // Strand support. Strands are created on demand, never freed while the
     // pool lives, and recycled once idle without nodes.
     detail::Strand* acquireStrand();
+    bool reserveStrand(detail::Strand* strand);
     void releaseStrandReservation(detail::Strand* strand);
     void recycleStrandIfIdle(detail::Strand* strand);
     // Like start(), but also accepted while shutdown() drains the queue.

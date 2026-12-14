@@ -10,6 +10,7 @@
 #include "SNFCore/Application.h"
 #include "SNFCore/EventLoop.h"
 #include "SNFCore/Executor.h"
+#include "SNFCore/Logging.h"
 #include "SNFCore/NodePtr.h"
 #include "SNFCore/Strand.h"
 #include "SNFCore/TaskPool.h"
@@ -71,15 +72,7 @@ void Node::addChild(Node* child)
         std::cerr << "Node::addChild(): Child is nullptr" << std::endl;
         return;
     }
-    // if the child is a root node, remove it from its owner loop's root list
-    if (child->isRoot()) {
-        child->m_isRoot = false;
-        if (Executor* childOwner = child->ownerExecutor()) {
-            childOwner->removeRootNode(child);
-        }
-    }
-    child->m_parent = this;
-    m_children.push_back(child);
+    child->setParent(this);
 }
 
 Node* Node::getChild(const std::size_t index) const
@@ -196,39 +189,135 @@ void Node::run()
     }
 
     // Children marked from here on are deleted by the next run().
-    for (auto child : m_children) {
-        child->run();
+    // By index: an update() may add or move children. The new ones wait for the
+    // next turn.
+    const std::size_t count = m_children.size();
+    for (std::size_t i = 0; i < count && i < m_children.size(); ++i) {
+        m_children[i]->run();
     }
     update();
 }
 
 void Node::setParent(Node* parent)
 {
+    Executor* const owner = ownerExecutor();
+    Executor* const target = parent ? parent->ownerExecutor() : owner;
+
+    if (parent && owner && target && owner != target) {
+        if (! owner->isCurrent()) {
+            throw std::logic_error(
+                "snf::Node::setParent(): the parent has another owner: call it inside the child's owner");
+        }
+        if (! migrateToParent(parent, parent->m_lifetimeBlock, target)) {
+            throw std::logic_error(
+                "snf::Node::setParent(): the parent's owner cannot take this node: it has shut down, "
+                "or it is a TaskPool strand and the subtree requires an EventLoop");
+        }
+        return;
+    }
+
+    for (const Node* node = parent; node; node = node->m_parent) {
+        if (node == this) {
+            throw std::logic_error("snf::Node::setParent(): a node cannot hang from itself or its descendants");
+        }
+    }
     warnIfTouchedOffOwner("re-parented", "change the tree inside the node's owner");
     if (parent) {
         parent->warnIfTouchedOffOwner("given a child", "change the tree inside the parent's owner");
     }
 
+    ++m_parentRequest;
+    detachFromTree();
+    attachTo(parent);
+}
+
+void Node::detachFromTree()
+{
     if (m_parent) {
-        for (auto it = m_parent->m_children.begin(); it != m_parent->m_children.end(); ++it) {
-            if (*it == this) {
-                m_parent->m_children.erase(it);
-                break;
-            }
-        }
-    } else if (Executor* owner = ownerExecutor()) {
+        auto& children = m_parent->m_children;
+        children.erase(std::remove(children.begin(), children.end(), this), children.end());
+        auto& toDelete = m_parent->m_childrenToDelete;
+        toDelete.erase(std::remove(toDelete.begin(), toDelete.end(), this), toDelete.end());
+        m_parent = nullptr;
+    } else if (Executor* owner = ownerExecutor(); owner && m_isRoot) {
         owner->removeRootNode(this);
     }
-    if (! parent) {
-        m_parent = nullptr;
+    m_isRoot = false;
+}
+
+void Node::attachTo(Node* parent)
+{
+    Executor* const owner = ownerExecutor();
+    if (parent) {
+        m_parent = parent;
+        parent->m_children.push_back(this);
+    } else {
         m_isRoot = true;
-        if (Executor* owner = ownerExecutor()) {
+        if (owner) {
             owner->addRootNode(this);
         }
-    } else {
-        m_isRoot = false;
-        parent->addChild(this);
     }
+    // Its pending delete may have been in the list of the parent it left.
+    if (owner && m_lifetimeBlock->markedForDelete.load(std::memory_order_acquire) &&
+        (owner->eventLoop() || owner->isCurrent())) {
+        owner->enqueueDelete(this);
+    }
+}
+
+bool Node::migrateToParent(Node* parent, std::shared_ptr<NodeLifetimeBlock> parentBlock, Executor* target)
+{
+    if (target->isRetired() || (! target->eventLoop() && subtreeRequiresEventLoop())) {
+        return false;
+    }
+
+    // Holds a strand so that a concurrent TaskPool::shutdown() waits until the
+    // subtree is on it, and destroys it with the rest.
+    struct Reservation {
+        detail::Strand* strand = nullptr;
+        ~Reservation() { detail::Strand::release(strand); }
+    } reservation;
+    if (auto* strand = dynamic_cast<detail::Strand*>(target)) {
+        if (! detail::Strand::reserve(strand)) {
+            return false;
+        }
+        reservation.strand = strand;
+    }
+
+    const std::uint64_t request = ++m_parentRequest;
+    const std::shared_ptr<NodeLifetimeBlock> block = m_lifetimeBlock;
+    detachFromTree();
+    m_isRoot = true;  // a root until it gets there
+    ownerExecutor()->addRootNode(this);
+    applyMoveTo(target);
+
+    // From here on the destination may destroy the node: only the copies.
+    postMoveToOwner(this, block, target, [parent, parentBlock = std::move(parentBlock), request](Node* child) {
+        if (child->m_parentRequest != request) {
+            return;  // replaced by a later setParent()
+        }
+        if (! parentBlock->alive.load(std::memory_order_acquire) ||
+            parentBlock->markedForDelete.load(std::memory_order_acquire)) {
+            child->deleteLater();  // ownership had already passed to the parent
+            return;
+        }
+        Executor* const parentOwner = parentBlock->owner.load(std::memory_order_acquire);
+        if (parentOwner != child->ownerExecutor()) {
+            // The parent moved meanwhile: follow it.
+            if (! child->migrateToParent(parent, parentBlock, parentOwner)) {
+                sError() << "Node: '" << child->getName() << "' cannot follow its new parent; it stays a root";
+            }
+            return;
+        }
+        for (const Node* node = parent; node; node = node->m_parent) {
+            if (node == child) {
+                sError() << "Node: '" << child->getName() << "' stays a root: its new parent now hangs from it";
+                return;
+            }
+        }
+        child->detachFromTree();
+        child->attachTo(parent);
+    });
+    return true;
 }
 
 Node* Node::parent() const { return m_parent; }
@@ -331,7 +420,7 @@ Node::Node(Node* parent) : m_parent(parent)
         m_parent->warnIfTouchedOffOwner("given a child", "create children inside the parent's owner");
         owner = m_parent->ownerExecutor();
         setOwnerExecutor(owner);
-        m_parent->addChild(this);
+        m_parent->m_children.push_back(this);
     } else {
         if (creatingStrand) {
             owner = creatingStrand;  // a new root of the strand that creates it
