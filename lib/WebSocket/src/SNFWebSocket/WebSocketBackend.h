@@ -38,6 +38,16 @@ public:
     virtual void connectToCurrentHost(std::uint16_t port, const std::string& path) = 0;
 #endif
 
+#ifdef SNF_HAS_SSL
+    virtual void connectToHostEncrypted(const HostAddress& address,
+                                        std::uint16_t port,
+                                        const std::string& path,
+                                        const std::string& peerVerifyName) = 0;
+    virtual void setSslConfiguration(SslConfiguration configuration) = 0;
+    virtual void ignoreSslErrors() = 0;
+    virtual void ignoreSslErrors(std::vector<SslError> errors) = 0;
+#endif
+
     // initialData: bytes that followed the Upgrade request in the same read.
     virtual void beginServerConnection(std::string initialData) = 0;
 };

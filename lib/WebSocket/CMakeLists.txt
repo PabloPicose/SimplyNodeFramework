@@ -45,6 +45,12 @@ target_link_libraries(SNFWebSocket
         SNFNetwork
 )
 
+# wss:// client support. TARGET SNFSsl only exists with SNF_ENABLE_SSL on native builds.
+if(TARGET SNFSsl)
+    target_link_libraries(SNFWebSocket PUBLIC SNFSsl::SNFSsl)
+    target_compile_definitions(SNFWebSocket PUBLIC SNF_HAS_SSL)
+endif()
+
 target_include_directories(SNFWebSocket
     PUBLIC
         $<BUILD_INTERFACE:${SRC_DIR}>

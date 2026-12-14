@@ -9,6 +9,10 @@
 #include "SNFCore/Connection.h"
 #include "SNFCore/Node.h"
 #include "SNFNetwork/HostAddress.h"
+#ifdef SNF_HAS_SSL
+#include "SNFSsl/SslConfiguration.h"
+#include "SNFSsl/SslError.h"
+#endif
 
 #include <cstddef>
 #include <cstdint>
@@ -35,7 +39,7 @@ enum class WebSocketState : std::uint8_t {
 /**
  * @class WebSocket
  * @ingroup SNFWebSocket
- * @brief Non-blocking WebSocket endpoint for `ws://` client and server-side connections.
+ * @brief Non-blocking WebSocket endpoint for `ws://` and `wss://` client and server-side connections.
  *
  * A `WebSocket` can initiate an outgoing connection with `connectToHost()`.
  * Instances returned by `WebSocketServer::nextPendingConnection()` are already
@@ -56,6 +60,37 @@ public:
      * @param path WebSocket resource path, usually `/`.
      */
     void connectToHost(const HostAddress& address, std::uint16_t port, const std::string& path = "/");
+
+#ifdef SNF_HAS_SSL
+    /**
+     * @brief Connects to a `wss://` endpoint. Needs `SNF_ENABLE_SSL`.
+     * @param address Remote host/address.
+     * @param port Remote TCP port.
+     * @param path WebSocket resource path.
+     * @param peerVerifyName Name the certificate must match, if different from @p address.
+     */
+    void connectToHostEncrypted(const HostAddress& address,
+                                std::uint16_t port,
+                                const std::string& path = "/",
+                                const std::string& peerVerifyName = {});
+
+    /** @brief Sets the TLS settings used by the next `connectToHostEncrypted()`. */
+    void setSslConfiguration(SslConfiguration configuration);
+
+    /** @brief Accepts every verification error of the current or next handshake. */
+    void ignoreSslErrors();
+
+    /** @brief Accepts exactly these errors, on every handshake of this WebSocket. */
+    void ignoreSslErrors(std::vector<SslError> errors);
+
+    /**
+     * @brief Emitted when the server certificate fails verification.
+     *
+     * Emitted synchronously during the handshake: call `ignoreSslErrors()` from
+     * the slot to continue. A slot must not `delete` or reconnect the WebSocket.
+     */
+    Signal<std::vector<SslError>> sslErrors;
+#endif
 
 #ifdef __EMSCRIPTEN__
     /**

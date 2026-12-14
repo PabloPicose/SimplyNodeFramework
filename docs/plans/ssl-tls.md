@@ -1,6 +1,6 @@
 # Plan: conexiones cifradas y certificados (SNFSsl)
 
-Estado: fases 1, 2 y 3 hechas.
+Estado: fases 1 a 4 hechas.
 
 ## Objetivo
 
@@ -54,8 +54,8 @@ Ofrecer TLS y gestión de certificados con una API parecida a la de Qt (`QSslSoc
 
 ### 4. Protocolos superiores
 
-- [ ] HTTPS en `HttpServer`.
-- [ ] `wss://` en `WebSocket` y `WebSocketServer`.
+- [x] HTTPS en `HttpServer`: recibe un `SslServer` por constructor, sin depender de OpenSSL.
+- [x] `wss://` en `WebSocket` y `WebSocketServer`. El servidor recibe un `SslServer`; el cliente usa `connectToHostEncrypted` y, con `SNF_ENABLE_SSL`, `SNFWebSocket` enlaza `SNFSsl`.
 
 ### 5. Empaquetado y CI
 

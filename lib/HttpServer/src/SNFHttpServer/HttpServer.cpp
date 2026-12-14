@@ -66,12 +66,19 @@ HttpResponse redirectToDirectory(const HttpRequest& request)
 } // namespace
 
 HttpServer::HttpServer(Node* parent)
+    : HttpServer(std::make_unique<TcpServer>(), parent)
+{
+}
+
+HttpServer::HttpServer(std::unique_ptr<TcpServer> server, Node* parent)
     : Node()
 {
     if (parent)
         parent->addChild(this);
 
-    _tcpServer = std::make_unique<TcpServer>(this);
+    _tcpServer = std::move(server);
+    if (_tcpServer)
+        _tcpServer->setParent(this);
 }
 
 HttpServer::~HttpServer() = default;
@@ -167,6 +174,12 @@ void HttpServer::_onNewConnection()
             if (state.pendingClose && state.totalSent >= state.totalToSend)
                 _closeSocket(socket);
         }));
+
+        // An encrypted socket can arrive with data already read, or already closed.
+        _onSocketReadyRead(socket);
+        // Not ours anymore if it was closed or handed off to an upgrade handler.
+        if (_socketStates.count(socket) != 0 && socket->state() != TcpSocketState::Connected)
+            _closeSocket(socket);
     }
 }
 
