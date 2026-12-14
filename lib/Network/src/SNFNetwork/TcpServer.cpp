@@ -290,7 +290,8 @@ void TcpServer::acceptPendingConnections()
             continue;
         }
 
-        auto* acceptedSocket = new TcpSocket(acceptedFd, false, this);
+        TcpSocket* acceptedSocket = createSocket(acceptedFd);
+        acceptedSocket->setParent(this);
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_pendingConnections.push_back(acceptedSocket);
@@ -299,6 +300,8 @@ void TcpServer::acceptPendingConnections()
         emitNewConnection();
     }
 }
+
+TcpSocket* TcpServer::createSocket(int acceptedFd) { return new TcpSocket(acceptedFd, false); }
 
 void TcpServer::emitNewConnection()
 {

@@ -41,7 +41,7 @@ namespace snf {
  * });
  * @endcode
  */
-class TcpServer final : public IOEvent
+class TcpServer : public IOEvent
 {
 public:
     /** @brief Constructs a TcpServer, optionally attaching it to @p parent. */
@@ -106,6 +106,14 @@ protected:
     /** @cond INTERNAL */
     void handleEvents(std::uint32_t nativeEvents) override;
     /** @endcond */
+
+    /**
+     * @brief Creates the socket for an accepted connection.
+     * @param acceptedFd Connected, non-blocking descriptor. The returned socket owns it.
+     * @return A heap-allocated socket, which the server adopts as a child.
+     *         Never `nullptr`.
+     */
+    virtual TcpSocket* createSocket(int acceptedFd);
 
 private:
     void acceptPendingConnections();
