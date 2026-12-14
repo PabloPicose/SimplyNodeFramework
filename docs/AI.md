@@ -38,6 +38,7 @@ exact signatures. Everything is in `namespace snf` (widgets in `snf::widgets`).
 | Byte buffer with a read offset | `ByteArray` | `<SNFCore/ByteArray.h>` |
 | Read-only view of contiguous data | `Span<const T>` | `<SNFCore/Span.h>` |
 | Read, write, remove files | `File` | `<SNFCore/File.h>` |
+| Own a POSIX file descriptor | `FileDescriptor` | `<SNFCore/FileDescriptor.h>` |
 | Temporary file | `TempFile` | `<SNFCore/TempFile.h>` |
 | INI configuration | `IniParser` | `<SNFCore/IniParser.h>` |
 | Command line arguments | `CommandLineParser` | `<SNFCore/CommandLineParser.h>` |

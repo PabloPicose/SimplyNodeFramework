@@ -1,13 +1,15 @@
 #include <gtest/gtest.h>
 
-#include "SNFCore/Application.h"
-#include "SNFCore/EventLoop.h"
-#include "SNFCore/Process.h"
-#include "SNFCore/Timer.h"
-
 #include <chrono>
 #include <string>
 #include <thread>
+
+#include "SNFCore/Application.h"
+#include "SNFCore/EventLoop.h"
+#include "SNFCore/File.h"
+#include "SNFCore/Process.h"
+#include "SNFCore/TempFile.h"
+#include "SNFCore/Timer.h"
 
 using namespace snf;
 using namespace std::chrono_literals;
@@ -260,4 +262,28 @@ TEST_F(ProcessFixture, waitForFinishedCanBeCalledFromForeignThread)
 
     EXPECT_TRUE(result);
     EXPECT_EQ(process.state(), ProcessState::NotRunning);
+}
+
+TEST_F(ProcessFixture, doesNotPassOpenFilesToTheChild)
+{
+    TempFile temp;
+    ASSERT_TRUE(temp.open());
+    File file(temp.filePath());
+    ASSERT_TRUE(file.open(File::OpenMode::ReadOnly));
+    temp.close();
+
+    Process process;
+    std::string output;
+    process.readyReadStandardOutput.connect([&]() { output += process.readAllStandardOutput().toString(); });
+    process.finished.connect([&](int, ProcessExitStatus) {
+        if (EventLoop* loop = process.ownerEventLoop()) {
+            loop->stop();
+        }
+    });
+
+    ASSERT_TRUE(process.start("/bin/sh", {"-c", "ls -l /proc/$$/fd"}));
+    ASSERT_TRUE(runWithTimeout(5s));
+
+    EXPECT_FALSE(output.empty());
+    EXPECT_EQ(output.find(temp.filePath()), std::string::npos) << output;
 }

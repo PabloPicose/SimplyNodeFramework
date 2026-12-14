@@ -39,6 +39,7 @@ target_sources(SNFCore
         "${SNFCORE_DIR}/AbstractTableModel.cpp"
         "${SNFCORE_DIR}/Variant.cpp"
         "${SNFCORE_DIR}/File.cpp"
+        "${SNFCORE_DIR}/FileDescriptor.cpp"
         "${SNFCORE_DIR}/TempFile.cpp"
         $<$<NOT:$<BOOL:${SNF_WEB_ASSEMBLY}>>:${SNFCORE_DIR}/Process.cpp>
         ${SNFCORE_POLLER_SRC}
@@ -79,6 +80,7 @@ target_sources(SNFCore
             "${SNFCORE_DIR}/Result.h"
             "${SNFCORE_DIR}/ByteArray.h"
             "${SNFCORE_DIR}/File.h"
+            "${SNFCORE_DIR}/FileDescriptor.h"
             "${SNFCORE_DIR}/TempFile.h"
             $<$<NOT:$<BOOL:${SNF_WEB_ASSEMBLY}>>:${SNFCORE_DIR}/Process.h>
             "${SNFCORE_DIR}/EpollPoller.h"

@@ -212,3 +212,60 @@ TEST(FileTryReadAllTest, RejectsDirectory)
     EXPECT_EQ(result.error().code, File::FileError::ReadFailed);
     EXPECT_FALSE(File::readAll(directory).has_value());
 }
+
+// /proc and /sys announce a size that is not the size of their content.
+TEST_F(FileFixture, readsFilesWhoseSizeIsNotAnnounced)
+{
+    const auto content = File::tryReadAll("/proc/self/status");
+    ASSERT_TRUE(content.isOk());
+    EXPECT_GT(content.value().remainingSize(), 0u);
+
+    File file("/proc/self/status");
+    ASSERT_TRUE(file.open(File::OpenMode::ReadOnly));
+    const auto read = file.readAll();
+    ASSERT_TRUE(read.has_value());
+    EXPECT_GT(read->remainingSize(), 0u);
+
+    const std::string mtu = "/sys/class/net/lo/mtu";
+    if (File::exists(mtu)) {
+        const auto value = File::readAll(mtu);
+        ASSERT_TRUE(value.has_value());
+        EXPECT_GT(value->remainingSize(), 0u);
+    }
+}
+
+TEST_F(FileFixture, writeAllKeepsPermissionsAndLeavesNoTemporaries)
+{
+    const auto directory = newTempPath();
+    std::filesystem::create_directory(directory);
+    const auto path = directory / "data";
+    ASSERT_TRUE(File::writeAll(path.string(), ByteArray(std::string("first"))));
+    std::filesystem::permissions(path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
+
+    ASSERT_TRUE(File::writeAll(path.string(), ByteArray(std::string("second"))));
+
+    EXPECT_EQ(std::filesystem::status(path).permissions(),
+              std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
+    EXPECT_EQ(File::readAll(path.string())->toString(), "second");
+    EXPECT_EQ(std::distance(std::filesystem::directory_iterator(directory), std::filesystem::directory_iterator()), 1);
+    std::filesystem::remove_all(directory);
+}
+
+TEST_F(FileFixture, writeAllWritesThroughASymlink)
+{
+    const auto target = newTempPath();
+    const auto link = newTempPath();
+    ASSERT_TRUE(File::writeAll(target.string(), ByteArray(std::string("old"))));
+    std::filesystem::create_symlink(target, link);
+
+    ASSERT_TRUE(File::writeAll(link.string(), ByteArray(std::string("new"))));
+
+    EXPECT_TRUE(std::filesystem::is_symlink(link));
+    EXPECT_EQ(File::readAll(target.string())->toString(), "new");
+}
+
+TEST_F(FileFixture, writeAllDoesNotReplaceADevice)
+{
+    ASSERT_TRUE(File::writeAll("/dev/null", ByteArray(std::string("x"))));
+    EXPECT_TRUE(std::filesystem::is_character_file("/dev/null"));
+}
