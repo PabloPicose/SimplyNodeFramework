@@ -40,6 +40,7 @@ exact signatures. Everything is in `namespace snf` (widgets in `snf::widgets`).
 | Read, write, remove files | `File` | `<SNFCore/File.h>` |
 | Watch your own file descriptor (Linux) | `IOEvent` | `<SNFCore/IOEvent.h>` |
 | Base of your own byte stream device (Linux) | `StreamDevice` | `<SNFCore/StreamDevice.h>` |
+| Read or write one end of a pipe (Linux) | `Pipe` | `<SNFCore/Pipe.h>` |
 | Own a POSIX file descriptor | `FileDescriptor` | `<SNFCore/FileDescriptor.h>` |
 | Temporary file | `TempFile` | `<SNFCore/TempFile.h>` |
 | INI configuration | `IniParser` | `<SNFCore/IniParser.h>` |

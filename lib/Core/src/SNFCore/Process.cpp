@@ -1,15 +1,9 @@
 #include "SNFCore/Process.h"
 
-#include "SNFCore/EventLoop.h"
-#include "SNFCore/NodePtr.h"
-#include "SNFCore/Timer.h"
-
-#include <sys/epoll.h>
-#include <sys/types.h>
-#include <sys/wait.h>
-
 #include <fcntl.h>
 #include <signal.h>
+#include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <cerrno>
@@ -19,27 +13,20 @@
 #include <thread>
 #include <utility>
 
+#include "SNFCore/EventLoop.h"
+#include "SNFCore/NodePtr.h"
+#include "SNFCore/Pipe.h"
+#include "SNFCore/Timer.h"
+
 extern char** environ;
 
 namespace snf {
 
 namespace {
 
-constexpr std::uint32_t kReadEvents = EPOLLIN | EPOLLERR | EPOLLHUP | EPOLLRDHUP;
-constexpr std::uint32_t kWriteEvents = EPOLLOUT | EPOLLERR | EPOLLHUP;
-
-bool setNonBlocking(int fd)
+void appendData(ByteArray& target, const ByteArray& data)
 {
-    if (fd < 0) {
-        return false;
-    }
-
-    const int flags = ::fcntl(fd, F_GETFL, 0);
-    if (flags < 0) {
-        return false;
-    }
-
-    return ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
+    target.append(reinterpret_cast<const std::uint8_t*>(data.remainingData()), data.remainingSize());
 }
 
 void closeFd(int& fd)
@@ -47,6 +34,16 @@ void closeFd(int& fd)
     if (fd >= 0) {
         ::close(fd);
         fd = -1;
+    }
+}
+
+/** @brief In the child: makes @p fd the standard descriptor @p target, open across exec. */
+void redirect(int fd, int target)
+{
+    if (fd == target) {
+        ::fcntl(fd, F_SETFD, 0);
+    } else {
+        ::dup2(fd, target);
     }
 }
 
@@ -88,6 +85,32 @@ void applyEnvironment(const std::vector<std::string>& entries)
 Process::Process(Node* parent) : Node(parent)
 {
     requireEventLoopOwner("Process");
+    const NodePtr<Process> self(this);
+    m_stdin = new Pipe(this);
+    m_stdin->bytesWritten.connect(self,
+                                  [](Process& process, std::size_t written) { process.emitBytesWritten(written); });
+    m_stdin->errorOccurred.connect(
+        self, [](Process& process, const std::string& message) { process.emitErrorOccurred(message); });
+    m_stdout = new Pipe(this);
+    m_stdout->readyRead.connect(self, [](Process& process) {
+        {
+            std::lock_guard<std::mutex> lock(process.m_mutex);
+            appendData(process.m_stdoutBuffer, process.m_stdout->readAll());
+        }
+        process.emitReadyReadStandardOutput();
+    });
+    m_stdout->errorOccurred.connect(
+        self, [](Process& process, const std::string& message) { process.emitErrorOccurred(message); });
+    m_stderr = new Pipe(this);
+    m_stderr->readyRead.connect(self, [](Process& process) {
+        {
+            std::lock_guard<std::mutex> lock(process.m_mutex);
+            appendData(process.m_stderrBuffer, process.m_stderr->readAll());
+        }
+        process.emitReadyReadStandardError();
+    });
+    m_stderr->errorOccurred.connect(
+        self, [](Process& process, const std::string& message) { process.emitErrorOccurred(message); });
     m_exitPollTimer = new Timer(this);
     m_exitPollTimer->setInterval(15);
     m_exitPollTimer->timeout.connect(NodePtr<Process>(this), [](Process& self) { self.pollChildExit(); });
@@ -95,8 +118,6 @@ Process::Process(Node* parent) : Node(parent)
 
 Process::~Process()
 {
-    unregisterIOWatches();
-
     if (m_exitPollTimer) {
         m_exitPollTimer->stop();
     }
@@ -246,7 +267,7 @@ std::size_t Process::write(ByteArray data)
     if (EventLoop* loop = ownerEventLoop(); loop && ! loop->isInThisThread()) {
         const bool canQueue = [this]() {
             std::lock_guard<std::mutex> lock(m_mutex);
-            return m_state == ProcessState::Running && m_stdinFd >= 0;
+            return m_state == ProcessState::Running && m_stdin->isOpen();
         }();
 
         if (! canQueue) {
@@ -281,7 +302,7 @@ void Process::closeWriteChannel()
         return;
     }
 
-    closePipeWrite(m_stdinFd);
+    m_stdin->close();
 }
 
 ByteArray Process::readAllStandardOutput()
@@ -375,16 +396,6 @@ int Process::processId() const
 
 void Process::update() {}
 
-void Process::onAboutToMoveToThread(EventLoop* /*newLoop*/)
-{
-    unregisterIOWatches();
-}
-
-void Process::onMovedToThread(EventLoop* /*oldLoop*/)
-{
-    registerIOWatches();
-}
-
 void Process::startImpl(std::string program, std::vector<std::string> arguments)
 {
     if (program.empty()) {
@@ -398,7 +409,7 @@ void Process::startImpl(std::string program, std::vector<std::string> arguments)
     int stdoutPipe[2] = {-1, -1};
     int stderrPipe[2] = {-1, -1};
 
-    if (::pipe(stdinPipe) != 0 || ::pipe(stdoutPipe) != 0) {
+    if (::pipe2(stdinPipe, O_CLOEXEC) != 0 || ::pipe2(stdoutPipe, O_CLOEXEC) != 0) {
         closeFd(stdinPipe[0]);
         closeFd(stdinPipe[1]);
         closeFd(stdoutPipe[0]);
@@ -408,7 +419,7 @@ void Process::startImpl(std::string program, std::vector<std::string> arguments)
         return;
     }
 
-    if (! m_mergedChannels && ::pipe(stderrPipe) != 0) {
+    if (! m_mergedChannels && ::pipe2(stderrPipe, O_CLOEXEC) != 0) {
         closeFd(stdinPipe[0]);
         closeFd(stdinPipe[1]);
         closeFd(stdoutPipe[0]);
@@ -445,20 +456,10 @@ void Process::startImpl(std::string program, std::vector<std::string> arguments)
             ::chdir(workingDirectory.c_str());
         }
 
-        ::dup2(stdinPipe[0], STDIN_FILENO);
-        ::dup2(stdoutPipe[1], STDOUT_FILENO);
-        if (m_mergedChannels) {
-            ::dup2(stdoutPipe[1], STDERR_FILENO);
-        } else {
-            ::dup2(stderrPipe[1], STDERR_FILENO);
-        }
-
-        closeFd(stdinPipe[0]);
-        closeFd(stdinPipe[1]);
-        closeFd(stdoutPipe[0]);
-        closeFd(stdoutPipe[1]);
-        closeFd(stderrPipe[0]);
-        closeFd(stderrPipe[1]);
+        // The pipe descriptors themselves are closed by exec.
+        redirect(stdinPipe[0], STDIN_FILENO);
+        redirect(stdoutPipe[1], STDOUT_FILENO);
+        redirect(m_mergedChannels ? stdoutPipe[1] : stderrPipe[1], STDERR_FILENO);
 
         if (! inheritParentEnvironment) {
             applyEnvironment(environment);
@@ -472,34 +473,20 @@ void Process::startImpl(std::string program, std::vector<std::string> arguments)
     closeFd(stdoutPipe[1]);
     closeFd(stderrPipe[1]);
 
-    if (! setNonBlocking(stdinPipe[1]) || ! setNonBlocking(stdoutPipe[0])
-        || (! m_mergedChannels && ! setNonBlocking(stderrPipe[0]))) {
-        closeFd(stdinPipe[1]);
-        closeFd(stdoutPipe[0]);
-        closeFd(stderrPipe[0]);
-        ::kill(pid, SIGKILL);
-        int status = 0;
-        while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
-        }
-        emitErrorOccurred("Failed to configure non-blocking pipes");
-        setState(ProcessState::NotRunning);
-        return;
-    }
-
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_program = std::move(program);
         m_arguments = std::move(arguments);
         m_pid = static_cast<int>(pid);
-        m_stdinFd = stdinPipe[1];
-        m_stdoutFd = stdoutPipe[0];
-        m_stderrFd = m_mergedChannels ? -1 : stderrPipe[0];
         m_stdoutBuffer.clear();
         m_stderrBuffer.clear();
-        m_writeQueue.clear();
     }
 
-    registerIOWatches();
+    m_stdin->openForWriting(stdinPipe[1]);
+    m_stdout->openForReading(stdoutPipe[0]);
+    if (stderrPipe[0] >= 0) {
+        m_stderr->openForReading(stderrPipe[0]);
+    }
     beginExitPolling();
     setState(ProcessState::Running);
     emitStarted();
@@ -528,19 +515,14 @@ std::size_t Process::writeImpl(ByteArray data)
         return 0;
     }
 
-    const std::size_t accepted = data.remainingSize();
-
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (m_state != ProcessState::Running || m_stdinFd < 0) {
+        if (m_state != ProcessState::Running) {
             return 0;
         }
-        m_writeQueue.push_back(std::move(data));
     }
 
-    flushWriteQueue();
-    refreshStdinWatch();
-    return accepted;
+    return m_stdin->write(std::move(data));
 }
 
 void Process::setState(ProcessState state)
@@ -613,17 +595,12 @@ void Process::handleChildExit(int waitStatus)
         m_exitPollTimer->stop();
     }
 
-    closePipeWrite(m_stdinFd);
+    m_stdin->close();
 
-    if (m_stdoutFd >= 0) {
-        readFromPipe(m_stdoutFd, m_stdoutBuffer, readyReadStandardOutput);
-        closePipeRead(m_stdoutFd);
-    }
-
-    if (m_stderrFd >= 0) {
-        readFromPipe(m_stderrFd, m_stderrBuffer, readyReadStandardError);
-        closePipeRead(m_stderrFd);
-    }
+    m_stdout->readPending();
+    m_stdout->close();
+    m_stderr->readPending();
+    m_stderr->close();
 
     ProcessExitStatus exitStatus = ProcessExitStatus::CrashExit;
     int exitCode = -1;
@@ -638,244 +615,11 @@ void Process::handleChildExit(int waitStatus)
     emitFinished(exitCode, exitStatus);
 }
 
-void Process::registerIOWatches()
-{
-    EventLoop* loop = ownerEventLoop();
-    if (! loop) {
-        return;
-    }
-
-    if (m_stdoutFd >= 0 && ! m_stdoutWatchRegistered) {
-        loop->registerIO(m_stdoutFd,
-                         kReadEvents,
-                         [self = NodePtr<Process>(this)](std::uint32_t events) {
-                             if (self) {
-                                 self->handleStdoutEvents(events);
-                             }
-                         });
-        m_stdoutWatchRegistered = true;
-    }
-
-    if (m_stderrFd >= 0 && ! m_stderrWatchRegistered) {
-        loop->registerIO(m_stderrFd,
-                         kReadEvents,
-                         [self = NodePtr<Process>(this)](std::uint32_t events) {
-                             if (self) {
-                                 self->handleStderrEvents(events);
-                             }
-                         });
-        m_stderrWatchRegistered = true;
-    }
-
-    refreshStdinWatch();
-}
-
-void Process::unregisterIOWatches()
-{
-    EventLoop* loop = ownerEventLoop();
-    if (! loop) {
-        return;
-    }
-
-    if (m_stdoutWatchRegistered && m_stdoutFd >= 0) {
-        loop->unregisterIO(m_stdoutFd);
-    }
-    if (m_stderrWatchRegistered && m_stderrFd >= 0) {
-        loop->unregisterIO(m_stderrFd);
-    }
-    if (m_stdinWatchRegistered && m_stdinFd >= 0) {
-        loop->unregisterIO(m_stdinFd);
-    }
-
-    m_stdoutWatchRegistered = false;
-    m_stderrWatchRegistered = false;
-    m_stdinWatchRegistered = false;
-}
-
-void Process::refreshStdinWatch()
-{
-    EventLoop* loop = ownerEventLoop();
-    if (! loop) {
-        return;
-    }
-
-    if (m_stdinFd < 0) {
-        if (m_stdinWatchRegistered) {
-            m_stdinWatchRegistered = false;
-        }
-        return;
-    }
-
-    const bool hasPendingWrites = ! m_writeQueue.empty();
-    const std::uint32_t events = hasPendingWrites ? kWriteEvents : (EPOLLERR | EPOLLHUP);
-
-    if (! m_stdinWatchRegistered) {
-        loop->registerIO(m_stdinFd,
-                         events,
-                         [self = NodePtr<Process>(this)](std::uint32_t nativeEvents) {
-                             if (self) {
-                                 self->handleStdinEvents(nativeEvents);
-                             }
-                         });
-        m_stdinWatchRegistered = true;
-        return;
-    }
-
-    loop->modifyIO(m_stdinFd, events);
-}
-
-void Process::handleStdoutEvents(std::uint32_t nativeEvents)
-{
-    const bool stillOpen = readFromPipe(m_stdoutFd, m_stdoutBuffer, readyReadStandardOutput);
-    if (! stillOpen && (nativeEvents & (EPOLLHUP | EPOLLRDHUP | EPOLLERR)) != 0U) {
-        closePipeRead(m_stdoutFd);
-    }
-}
-
-void Process::handleStderrEvents(std::uint32_t nativeEvents)
-{
-    const bool stillOpen = readFromPipe(m_stderrFd, m_stderrBuffer, readyReadStandardError);
-    if (! stillOpen && (nativeEvents & (EPOLLHUP | EPOLLRDHUP | EPOLLERR)) != 0U) {
-        closePipeRead(m_stderrFd);
-    }
-}
-
-void Process::handleStdinEvents(std::uint32_t nativeEvents)
-{
-    if ((nativeEvents & EPOLLOUT) != 0U) {
-        flushWriteQueue();
-    }
-
-    if ((nativeEvents & (EPOLLERR | EPOLLHUP)) != 0U) {
-        closePipeWrite(m_stdinFd);
-    }
-
-    refreshStdinWatch();
-}
-
-bool Process::readFromPipe(int fd, ByteArray& target, Signal<>& readySignal)
-{
-    if (fd < 0) {
-        return false;
-    }
-
-    bool appended = false;
-    std::uint8_t buffer[4096];
-
-    while (true) {
-        const ssize_t count = ::read(fd, buffer, sizeof(buffer));
-        if (count > 0) {
-            {
-                std::lock_guard<std::mutex> lock(m_mutex);
-                target.append(buffer, static_cast<std::size_t>(count));
-            }
-            appended = true;
-            continue;
-        }
-
-        if (count == 0) {
-            if (appended) {
-                readySignal.emit();
-            }
-            return false;
-        }
-
-        if (errno == EINTR) {
-            continue;
-        }
-
-        if (errno == EAGAIN || errno == EWOULDBLOCK) {
-            if (appended) {
-                readySignal.emit();
-            }
-            return true;
-        }
-
-        emitErrorOccurred(std::string("read() failed: ") + std::strerror(errno));
-        return false;
-    }
-}
-
-bool Process::flushWriteQueue()
-{
-    if (m_stdinFd < 0) {
-        return false;
-    }
-
-    while (! m_writeQueue.empty()) {
-        ByteArray& front = m_writeQueue.front();
-        const std::byte* data = front.remainingData();
-        const std::size_t remaining = front.remainingSize();
-
-        const ssize_t written = ::write(m_stdinFd, data, remaining);
-        if (written > 0) {
-            front.advance(static_cast<std::size_t>(written));
-            emitBytesWritten(static_cast<std::size_t>(written));
-
-            if (front.fullyConsumed()) {
-                m_writeQueue.pop_front();
-            }
-            continue;
-        }
-
-        if (written < 0 && errno == EINTR) {
-            continue;
-        }
-
-        if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-            return false;
-        }
-
-        if (written < 0 && (errno == EPIPE || errno == ECONNRESET)) {
-            closePipeWrite(m_stdinFd);
-            return false;
-        }
-
-        emitErrorOccurred(std::string("write() failed: ") + std::strerror(errno));
-        closePipeWrite(m_stdinFd);
-        return false;
-    }
-
-    return true;
-}
-
-void Process::closePipeRead(int& fd)
-{
-    EventLoop* loop = ownerEventLoop();
-    if (loop && fd >= 0) {
-        loop->unregisterIO(fd);
-    }
-
-    if (fd == m_stdoutFd) {
-        m_stdoutWatchRegistered = false;
-    }
-    if (fd == m_stderrFd) {
-        m_stderrWatchRegistered = false;
-    }
-
-    closeFd(fd);
-}
-
-void Process::closePipeWrite(int& fd)
-{
-    EventLoop* loop = ownerEventLoop();
-    if (loop && fd >= 0) {
-        loop->unregisterIO(fd);
-    }
-
-    if (fd == m_stdinFd) {
-        m_stdinWatchRegistered = false;
-        m_writeQueue.clear();
-    }
-
-    closeFd(fd);
-}
-
 void Process::cleanupProcessResources()
 {
-    closePipeWrite(m_stdinFd);
-    closePipeRead(m_stdoutFd);
-    closePipeRead(m_stderrFd);
+    m_stdin->close();
+    m_stdout->close();
+    m_stderr->close();
 }
 
 void Process::emitStarted()

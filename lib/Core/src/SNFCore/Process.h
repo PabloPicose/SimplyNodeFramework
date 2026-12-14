@@ -12,13 +12,13 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <mutex>
 #include <string>
 #include <vector>
 
 namespace snf {
 
+class Pipe;
 class Timer;
 class EventLoop;
 
@@ -100,9 +100,6 @@ public:
 
 protected:
     void update() override;
-    void onAboutToMoveToThread(EventLoop* newLoop) override;
-    void onMovedToThread(EventLoop* oldLoop) override;
-
 private:
     void startImpl(std::string program, std::vector<std::string> arguments);
     void terminateImpl(bool forceKill);
@@ -113,18 +110,6 @@ private:
     void pollChildExit();
     void handleChildExit(int waitStatus);
 
-    void registerIOWatches();
-    void unregisterIOWatches();
-    void refreshStdinWatch();
-    void handleStdoutEvents(std::uint32_t nativeEvents);
-    void handleStderrEvents(std::uint32_t nativeEvents);
-    void handleStdinEvents(std::uint32_t nativeEvents);
-
-    bool readFromPipe(int fd, ByteArray& target, Signal<>& readySignal);
-    bool flushWriteQueue();
-
-    void closePipeRead(int& fd);
-    void closePipeWrite(int& fd);
     void cleanupProcessResources();
 
     void emitStarted();
@@ -141,14 +126,6 @@ private:
     ProcessState m_state = ProcessState::NotRunning;
     int m_pid = -1;
 
-    int m_stdinFd = -1;
-    int m_stdoutFd = -1;
-    int m_stderrFd = -1;
-
-    bool m_stdinWatchRegistered = false;
-    bool m_stdoutWatchRegistered = false;
-    bool m_stderrWatchRegistered = false;
-
     bool m_mergedChannels = false;
     bool m_inheritParentEnvironment = true;
 
@@ -160,8 +137,9 @@ private:
     ByteArray m_stdoutBuffer;
     ByteArray m_stderrBuffer;
 
-    std::deque<ByteArray> m_writeQueue;
-
+    Pipe* m_stdin = nullptr;  ///< Child nodes, as the timer below.
+    Pipe* m_stdout = nullptr;
+    Pipe* m_stderr = nullptr;
     Timer* m_exitPollTimer = nullptr;
 };
 

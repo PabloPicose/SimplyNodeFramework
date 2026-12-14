@@ -76,7 +76,12 @@ void StreamDevice::adoptDescriptor(int fd)
         return;
     }
 
-    setStreamState(StreamState::Connected);
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_state = StreamState::Connected;
+        m_readBuffer.clear();
+    }
+    // Set even if the flags are the default ones: a reused device may have other ones.
     updateInterestForState();
     m_watcher->start();
 }
@@ -99,6 +104,20 @@ void StreamDevice::onConnectFailed(int errorCode)
     // Keep the state, so that `disconnected` follows the error.
     emitErrorOccurred(std::string("connect() failed: ") + std::strerror(errorCode));
     applyDisconnectedState(true);
+}
+
+void StreamDevice::onWriteFailed(int errorCode)
+{
+    // Not failWithErrno(): leaving Connected first would suppress `disconnected`.
+    emitErrorOccurred(std::string("send() failed: ") + std::strerror(errorCode));
+    applyDisconnectedState(true);
+}
+
+void StreamDevice::readAvailable()
+{
+    if (streamState() == StreamState::Connected) {
+        handleReadable();
+    }
 }
 
 ssize_t StreamDevice::writeSome(int fd, const void* data, std::size_t size, bool dontWait)
@@ -139,7 +158,7 @@ void StreamDevice::handleEvents(std::uint32_t nativeEvents)
     // A peer that writes and closes right away delivers its last bytes in the
     // same wakeup as the hang-up. Drain them first; handleReadable() reports
     // the disconnect itself once the read returns 0.
-    if ((nativeEvents & (EPOLLIN | failureEvents)) != 0u && streamState() == StreamState::Connected) {
+    if (m_readable && (nativeEvents & (EPOLLIN | failureEvents)) != 0u && streamState() == StreamState::Connected) {
         const NodePtr<StreamDevice> self(this);
         handleReadable();
         if (! self || streamState() != StreamState::Connected) {
@@ -345,7 +364,11 @@ bool StreamDevice::flushPendingWrites()
                     }
                 }
             }
+            const NodePtr<StreamDevice> self(this);
             onBytesSent(static_cast<std::size_t>(written));
+            if (! self) {
+                return false;
+            }
             continue;
         }
 
@@ -357,9 +380,7 @@ bool StreamDevice::flushPendingWrites()
             continue;
         }
 
-        // Not failWithErrno(): leaving Connected first would suppress `disconnected`.
-        emitErrorOccurred(std::string("send() failed: ") + std::strerror(errno));
-        applyDisconnectedState(true);
+        onWriteFailed(errno);
         return false;
     }
 }
@@ -440,10 +461,11 @@ void StreamDevice::deliverAndDisconnect(bool hasNewData)
     const bool shouldEmit = transitionToDisconnected(true);
     releaseDescriptor();
 
+    const NodePtr<StreamDevice> self(this);
     if (hasNewData) {
         postSignal(&StreamDevice::readyRead);
     }
-    if (shouldEmit) {
+    if (shouldEmit && self) {
         postSignal(&StreamDevice::disconnected);
     }
 }
@@ -470,8 +492,11 @@ void StreamDevice::drainWriteQueue()
 
 void StreamDevice::handleWritable()
 {
+    const NodePtr<StreamDevice> self(this);
     flushPendingWrites();
-    updateInterestForState();
+    if (self) {
+        updateInterestForState();
+    }
 }
 
 void StreamDevice::applyConnectedState()
@@ -541,7 +566,9 @@ void StreamDevice::updateInterestForState()
     }
 
     if (streamState() == StreamState::Connected) {
-        flags |= IOEventFlags::Read;
+        if (m_readable) {
+            flags |= IOEventFlags::Read;
+        }
 
         std::lock_guard<std::mutex> lock(m_mutex);
         if (! m_writeQueue.empty()) {
@@ -554,7 +581,7 @@ void StreamDevice::updateInterestForState()
 
 void StreamDevice::postSignal(Signal<> StreamDevice::* signal)
 {
-    if (Executor* owner = ownerExecutor()) {
+    if (Executor* owner = ownerExecutor(); owner && ! m_directSignals) {
         owner->post([self = NodePtr<StreamDevice>(this), signal]() {
             if (self) {
                 (self.get()->*signal).emit();
@@ -568,7 +595,7 @@ void StreamDevice::postSignal(Signal<> StreamDevice::* signal)
 
 void StreamDevice::emitBytesWritten(std::size_t written)
 {
-    if (Executor* owner = ownerExecutor()) {
+    if (Executor* owner = ownerExecutor(); owner && ! m_directSignals) {
         owner->post([self = NodePtr<StreamDevice>(this), written]() {
             if (self) {
                 self->bytesWritten.emit(written);
@@ -582,7 +609,7 @@ void StreamDevice::emitBytesWritten(std::size_t written)
 
 void StreamDevice::emitErrorOccurred(std::string message)
 {
-    if (Executor* owner = ownerExecutor()) {
+    if (Executor* owner = ownerExecutor(); owner && ! m_directSignals) {
         owner->post([self = NodePtr<StreamDevice>(this), message = std::move(message)]() {
             if (self) {
                 self->errorOccurred.emit(message);

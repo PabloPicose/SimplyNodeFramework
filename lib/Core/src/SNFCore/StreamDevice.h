@@ -29,7 +29,7 @@ class IOEvent;
  * the descriptor and hand it over with openDescriptor() or adoptDescriptor().
  *
  * Calls made from outside the owner of the node are posted to it. Signals are delivered in a later
- * turn of the owner.
+ * turn of the owner, unless the subclass calls setDirectSignals().
  */
 class StreamDevice : public Node
 {
@@ -109,6 +109,18 @@ protected:
     /** @brief Called when a pending connect() fails. By default reports it and disconnects. */
     virtual void onConnectFailed(int errorCode);
 
+    /** @brief Called when writing fails. By default reports it and disconnects. */
+    virtual void onWriteFailed(int errorCode);
+
+    /** @brief Emits the signals from the call that causes them instead of in a later turn. */
+    void setDirectSignals() { m_directSignals = true; }
+
+    /** @brief False for a descriptor that can only be written. Set it before opening. */
+    void setReadable(bool readable) { m_readable = readable; }
+
+    /** @brief Reads and delivers what is available now. */
+    void readAvailable();
+
     /** @brief One write attempt; with @p dontWait it must not block. send(2) by default. */
     virtual ssize_t writeSome(int fd, const void* data, std::size_t size, bool dontWait);
 
@@ -154,6 +166,8 @@ private:
     mutable std::mutex m_mutex;
     bool m_blocking = false;
     bool m_closeAfterDelivery = false;  ///< Owner thread only.
+    bool m_directSignals = false;
+    bool m_readable = true;
     StreamState m_state = StreamState::Disconnected;
     ByteArray::Storage m_readBuffer;
     std::deque<ByteArray> m_writeQueue;

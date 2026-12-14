@@ -287,3 +287,23 @@ TEST_F(ProcessFixture, doesNotPassOpenFilesToTheChild)
     EXPECT_FALSE(output.empty());
     EXPECT_EQ(output.find(temp.filePath()), std::string::npos) << output;
 }
+
+TEST_F(ProcessFixture, writingToAChildThatClosedItsInputDoesNotKillTheParent)
+{
+    Process process;
+    process.finished.connect([&](int, ProcessExitStatus) {
+        if (EventLoop* loop = process.ownerEventLoop()) {
+            loop->stop();
+        }
+    });
+
+    // `exec` keeps a single process, so terminate() ends the sleep too.
+    ASSERT_TRUE(process.start("/bin/sh", {"-c", "exec 0<&-; exec sleep 5"}));
+
+    // Written before the loop runs, so that it cannot have noticed that the pipe has no reader.
+    std::this_thread::sleep_for(300ms);
+    process.write(std::string("too late"));
+
+    process.terminate();
+    EXPECT_TRUE(runWithTimeout(4s));
+}

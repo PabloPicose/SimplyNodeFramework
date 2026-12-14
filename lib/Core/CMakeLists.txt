@@ -44,6 +44,7 @@ target_sources(SNFCore
         $<$<NOT:$<BOOL:${SNF_WEB_ASSEMBLY}>>:${SNFCORE_DIR}/Process.cpp>
         $<$<NOT:$<BOOL:${SNF_WEB_ASSEMBLY}>>:${SNFCORE_DIR}/IOEvent.cpp>
         $<$<NOT:$<BOOL:${SNF_WEB_ASSEMBLY}>>:${SNFCORE_DIR}/StreamDevice.cpp>
+        $<$<NOT:$<BOOL:${SNF_WEB_ASSEMBLY}>>:${SNFCORE_DIR}/Pipe.cpp>
         ${SNFCORE_POLLER_SRC}
         "${SNFCORE_DIR}/CommandLineOption.cpp"
         "${SNFCORE_DIR}/CommandLineParser.cpp"
@@ -86,6 +87,7 @@ target_sources(SNFCore
             "${SNFCORE_DIR}/TempFile.h"
             $<$<NOT:$<BOOL:${SNF_WEB_ASSEMBLY}>>:${SNFCORE_DIR}/Process.h>
             "${SNFCORE_DIR}/EpollPoller.h"
+            $<$<NOT:$<BOOL:${SNF_WEB_ASSEMBLY}>>:${SNFCORE_DIR}/Pipe.h>
             $<$<NOT:$<BOOL:${SNF_WEB_ASSEMBLY}>>:${SNFCORE_DIR}/IOEvent.h>
             $<$<NOT:$<BOOL:${SNF_WEB_ASSEMBLY}>>:${SNFCORE_DIR}/StreamDevice.h>
             "${SNFCORE_DIR}/CommandLineOption.h"
