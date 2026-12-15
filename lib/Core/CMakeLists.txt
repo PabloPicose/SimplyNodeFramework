@@ -82,6 +82,7 @@ target_sources(SNFCore
             "${SNFCORE_DIR}/Span.h"
             "${SNFCORE_DIR}/Result.h"
             "${SNFCORE_DIR}/ByteArray.h"
+            "${SNFCORE_DIR}/IODevice.h"
             "${SNFCORE_DIR}/File.h"
             "${SNFCORE_DIR}/FileDescriptor.h"
             "${SNFCORE_DIR}/TempFile.h"

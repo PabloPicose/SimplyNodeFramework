@@ -99,9 +99,9 @@ void testFileApiSurface()
         Application app(0, nullptr);
         File file(path);
         expect(file.open(File::OpenMode::ReadOnly), "WebAssembly File opens virtual FS path");
-        const auto content = file.readAll();
-        expect(content.has_value(), "WebAssembly File instance reads virtual FS data");
-        expect(content.has_value() && content->size() == 4, "WebAssembly File instance read size is correct");
+        const auto content = file.tryReadAll();
+        expect(content.isOk(), "WebAssembly File instance reads virtual FS data");
+        expect(content.isOk() && content.value().size() == 4, "WebAssembly File instance read size is correct");
     }
 
     {
@@ -112,8 +112,8 @@ void testFileApiSurface()
         expect(File::exists(tempFile.filePath()), "WebAssembly TempFile exists in virtual FS");
         expect(tempFile.write(ByteArray(std::string("tmp"))), "WebAssembly TempFile writes data");
         expect(tempFile.flush(), "WebAssembly TempFile flushes data");
-        const auto content = tempFile.readAll();
-        expect(content.has_value() && content->size() == 3, "WebAssembly TempFile reads data");
+        const auto content = tempFile.tryReadAll();
+        expect(content.isOk() && content.value().size() == 3, "WebAssembly TempFile reads data");
     }
 
     expect(File::remove(path), "WebAssembly File removes virtual FS data");

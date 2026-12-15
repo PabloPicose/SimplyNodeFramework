@@ -137,12 +137,12 @@ std::string resolveLinks(std::string path)
 }  // namespace
 
 File::File(Node* parent)
-    : Node(parent)
+    : IODevice(parent)
 {
 }
 
 File::File(std::string filePath, Node* parent)
-    : Node(parent)
+    : IODevice(parent)
     , m_filePath(std::move(filePath))
 {
 }
@@ -167,40 +167,42 @@ const std::string& File::filePath() const noexcept
     return m_filePath;
 }
 
-bool File::open(OpenMode mode)
+bool File::open(OpenMode mode) { return tryOpen(mode).isOk(); }
+
+Result<void, File::Error> File::tryOpen(OpenMode mode)
 {
+    using Failed = Result<void, Error>;
+
     if (isOpen()) {
         close();
     }
 
     if (m_filePath.empty()) {
-        setError(FileError::InvalidFilePath, "File path is empty");
-        return false;
+        return Failed::err(fail(FileError::InvalidFilePath, "File path is empty"));
     }
 
     bool readable = false;
     bool writable = false;
     const int flags = openFlags(mode, readable, writable);
     if (flags < 0) {
-        setError(FileError::OpenFailed, "Invalid file open mode");
-        return false;
+        return Failed::err(fail(FileError::OpenFailed, "Invalid file open mode"));
     }
 
     errno = 0;
     m_file = FileDescriptor::open(m_filePath.c_str(), flags);
     if (! m_file.isValid()) {
-        setError(FileError::OpenFailed, systemErrorString("Failed to open file", m_filePath));
+        const std::string message = systemErrorString("Failed to open file", m_filePath);
         m_openMode = OpenMode::NotOpen;
         m_readable = false;
         m_writable = false;
-        return false;
+        return Failed::err(fail(FileError::OpenFailed, message));
     }
 
     m_openMode = mode;
     m_readable = readable;
     m_writable = writable;
     clearError();
-    return true;
+    return Failed::ok();
 }
 
 void File::close()
@@ -221,101 +223,139 @@ bool File::exists() const
 
 std::optional<std::uintmax_t> File::size() const
 {
+    auto result = trySize();
+    if (result.isErr()) {
+        return std::nullopt;
+    }
+
+    return result.value();
+}
+
+Result<std::uintmax_t, File::Error> File::trySize() const
+{
+    using Failed = Result<std::uintmax_t, Error>;
+
     if (m_filePath.empty()) {
         setError(FileError::InvalidFilePath, "File path is empty");
-        return std::nullopt;
+        return Failed::err(Error{FileError::InvalidFilePath, m_errorString});
     }
 
     errno = 0;
     auto result = sizeForPath(m_filePath);
     if (! result.has_value()) {
         setError(FileError::SizeFailed, systemErrorString("Failed to read file size", m_filePath));
-        return std::nullopt;
+        return Failed::err(Error{FileError::SizeFailed, m_errorString});
     }
 
     clearError();
-    return result;
+    return Failed::ok(*result);
 }
 
-std::optional<ByteArray> File::readAll()
+ByteArray File::readAll()
 {
+    auto result = tryReadAll();
+    if (result.isErr()) {
+        return ByteArray();
+    }
+
+    return std::move(result).value();
+}
+
+Result<ByteArray, File::Error> File::tryReadAll()
+{
+    using Failed = Result<ByteArray, Error>;
+
     if (! isOpen()) {
-        setError(FileError::NotOpen, "File is not open");
-        return std::nullopt;
+        return Failed::err(fail(FileError::NotOpen, "File is not open"));
     }
 
     if (! canRead()) {
-        setError(FileError::ReadFailed, "File is not open for reading");
-        return std::nullopt;
+        return Failed::err(fail(FileError::ReadFailed, "File is not open for reading"));
     }
 
     errno = 0;
     auto result = readToEnd(m_file, true);
     if (! result.has_value()) {
-        setError(FileError::ReadFailed, systemErrorString("Failed to read file", m_filePath));
-        return std::nullopt;
+        return Failed::err(fail(FileError::ReadFailed, systemErrorString("Failed to read file", m_filePath)));
     }
 
     clearError();
-    return result;
+    return Failed::ok(std::move(*result));
 }
 
-bool File::readAll(ByteArray& output)
+std::size_t File::bytesAvailable() const
 {
-    auto result = readAll();
-    if (! result.has_value()) {
-        return false;
+    if (! isOpen() || ! canRead()) {
+        return 0;
     }
 
-    output = std::move(*result);
-    return true;
+    struct stat status{};
+    if (::fstat(m_file.get(), &status) != 0 || ! S_ISREG(status.st_mode)) {
+        return 0;
+    }
+
+    return static_cast<std::size_t>(status.st_size);
 }
 
-bool File::write(const ByteArray& data)
+std::size_t File::write(ByteArray data)
 {
+    auto result = tryWrite(data);
+    if (result.isErr()) {
+        return 0;
+    }
+
+    return result.value();
+}
+
+Result<std::size_t, File::Error> File::tryWrite(const ByteArray& data)
+{
+    using Failed = Result<std::size_t, Error>;
+
     if (! isOpen()) {
-        setError(FileError::NotOpen, "File is not open");
-        return false;
+        return Failed::err(fail(FileError::NotOpen, "File is not open"));
     }
 
     if (! canWrite()) {
-        setError(FileError::WriteFailed, "File is not open for writing");
-        return false;
+        return Failed::err(fail(FileError::WriteFailed, "File is not open for writing"));
     }
 
     const std::size_t size = data.remainingSize();
     if (size == 0) {
         clearError();
-        return true;
+        return Failed::ok(0);
     }
 
     errno = 0;
     if (! writeData(m_file, data)) {
-        setError(FileError::WriteFailed, systemErrorString("Failed to write file", m_filePath));
-        return false;
+        return Failed::err(fail(FileError::WriteFailed, systemErrorString("Failed to write file", m_filePath)));
     }
 
     clearError();
-    return true;
+    bytesWritten.emit(size);
+    return Failed::ok(size);
 }
 
-bool File::flush()
+bool File::flush() { return tryFlush().isOk(); }
+
+Result<void, File::Error> File::tryFlush()
 {
     if (! isOpen()) {
-        setError(FileError::NotOpen, "File is not open");
-        return false;
+        return Result<void, Error>::err(fail(FileError::NotOpen, "File is not open"));
     }
 
     // Writes are not buffered in the process, so there is nothing left to hand over.
     clearError();
-    return true;
+    return Result<void, Error>::ok();
 }
 
-bool File::remove()
+bool File::remove() { return tryRemove().isOk(); }
+
+Result<void, File::Error> File::tryRemove()
 {
+    using Failed = Result<void, Error>;
+
     if (m_filePath.empty()) {
-        setError(FileError::InvalidFilePath, "File path is empty");
-        return false;
+        return Failed::err(fail(FileError::InvalidFilePath, "File path is empty"));
     }
 
     if (isOpen()) {
@@ -324,12 +364,11 @@ bool File::remove()
 
     errno = 0;
     if (std::remove(m_filePath.c_str()) != 0) {
-        setError(FileError::RemoveFailed, systemErrorString("Failed to remove file", m_filePath));
-        return false;
+        return Failed::err(fail(FileError::RemoveFailed, systemErrorString("Failed to remove file", m_filePath)));
     }
 
     clearError();
-    return true;
+    return Failed::ok();
 }
 
 File::FileError File::lastError() const noexcept
@@ -337,7 +376,7 @@ File::FileError File::lastError() const noexcept
     return m_lastError;
 }
 
-const std::string& File::errorString() const noexcept
+std::string File::errorString() const
 {
     return m_errorString;
 }
@@ -477,6 +516,13 @@ bool File::remove(const std::string& filePath)
 }
 
 void File::update() {}
+
+File::Error File::fail(FileError error, std::string message)
+{
+    setError(error, message);
+    errorOccurred.emit(message);
+    return Error{error, std::move(message)};
+}
 
 void File::clearError() const
 {

@@ -27,7 +27,7 @@ private:
     StreamDevice* m_device;
 };
 
-StreamDevice::StreamDevice(bool blocking, Node* parent) : Node(parent), m_blocking(blocking)
+StreamDevice::StreamDevice(bool blocking, Node* parent) : IODevice(parent), m_blocking(blocking)
 {
     m_watcher = new Watcher(this);
     m_watcher->setInterest(IOEventFlags::Read | IOEventFlags::Error | IOEventFlags::HangUp);
@@ -330,6 +330,20 @@ std::size_t StreamDevice::bytesToWrite() const
     return total;
 }
 
+bool StreamDevice::isOpen() const { return streamState() == StreamState::Connected; }
+
+std::size_t StreamDevice::bytesAvailable() const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_readBuffer.size();
+}
+
+std::string StreamDevice::errorString() const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_errorString;
+}
+
 ByteArray StreamDevice::readAll()
 {
     std::lock_guard<std::mutex> lock(m_mutex);
@@ -627,6 +641,11 @@ void StreamDevice::emitBytesWritten(std::size_t written)
 
 void StreamDevice::emitErrorOccurred(std::string message)
 {
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_errorString = message;
+    }
+
     if (Executor* owner = ownerExecutor(); owner && ! m_directSignals) {
         detail::postToNodeOwner(NodePtr<StreamDevice>(this), [message = std::move(message)](StreamDevice& self) {
             self.errorOccurred.emit(message);

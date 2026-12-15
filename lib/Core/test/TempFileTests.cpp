@@ -61,10 +61,10 @@ TEST_F(TempFileFixture, WriteAndReadWork)
     ASSERT_TRUE(file.write(ByteArray(std::string("temporary")))) << file.errorString();
     ASSERT_TRUE(file.flush()) << file.errorString();
 
-    const auto content = file.readAll();
+    const auto content = file.tryReadAll();
 
-    ASSERT_TRUE(content.has_value()) << file.errorString();
-    EXPECT_EQ(std::string(reinterpret_cast<const char*>(content->data()), content->size()), "temporary");
+    ASSERT_TRUE(content.isOk()) << file.errorString();
+    EXPECT_EQ(std::string(reinterpret_cast<const char*>(content.value().data()), content.value().size()), "temporary");
 }
 
 TEST_F(TempFileFixture, FileExistsWhileObjectIsAlive)
@@ -135,8 +135,8 @@ TEST_F(TempFileFixture, BinaryByteArrayRoundTrips)
     ASSERT_TRUE(file.write(ByteArray(expected))) << file.errorString();
     ASSERT_TRUE(file.flush()) << file.errorString();
 
-    const auto content = file.readAll();
+    const auto content = file.tryReadAll();
 
-    ASSERT_TRUE(content.has_value()) << file.errorString();
-    EXPECT_EQ(toUInt8Vector(*content), expected);
+    ASSERT_TRUE(content.isOk()) << file.errorString();
+    EXPECT_EQ(toUInt8Vector(content.value()), expected);
 }

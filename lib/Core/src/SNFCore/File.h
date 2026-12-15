@@ -6,13 +6,14 @@
  * @ingroup SNFCore_IO
  */
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
 
 #include "SNFCore/ByteArray.h"
 #include "SNFCore/FileDescriptor.h"
-#include "SNFCore/Node.h"
+#include "SNFCore/IODevice.h"
 #include "SNFCore/Result.h"
 
 namespace snf {
@@ -26,7 +27,7 @@ namespace snf {
  * filesystem. It can read files embedded with `--preload-file` or
  * `--embed-file`, and writes only affect virtual filesystem paths.
  */
-class File : public Node
+class File : public IODevice
 {
 public:
     enum class OpenMode : unsigned
@@ -66,21 +67,41 @@ public:
     void setFilePath(std::string filePath);
     const std::string& filePath() const noexcept;
 
+    /** @brief Opens the file. Use tryOpen() to learn why it failed. */
     bool open(OpenMode mode);
-    void close();
-    bool isOpen() const noexcept;
+    Result<void, Error> tryOpen(OpenMode mode);
+    void close() override;
+    bool isOpen() const noexcept override;
 
     bool exists() const;
     std::optional<std::uintmax_t> size() const;
+    Result<std::uintmax_t, Error> trySize() const;
 
-    std::optional<ByteArray> readAll();
-    bool readAll(ByteArray& output);
-    bool write(const ByteArray& data);
+    /**
+     * @brief Writes @p data at the current position.
+     * @return The bytes written, or 0 on failure (see errorString()). Emits `bytesWritten`, or `errorOccurred`.
+     */
+    std::size_t write(ByteArray data) override;
+    Result<std::size_t, Error> tryWrite(const ByteArray& data);
+
+    /**
+     * @brief Reads the whole file, from its start.
+     *
+     * Empty on failure as well as for an empty file: use tryReadAll() to tell them apart.
+     */
+    ByteArray readAll() override;
+    Result<ByteArray, Error> tryReadAll();
+
+    /** @brief The size of the file when it is open for reading; 0 for files that report none (/proc). */
+    std::size_t bytesAvailable() const override;
+
     bool flush();
+    Result<void, Error> tryFlush();
     bool remove();
+    Result<void, Error> tryRemove();
 
     FileError lastError() const noexcept;
-    const std::string& errorString() const noexcept;
+    std::string errorString() const override;
 
     static bool exists(const std::string& filePath);
     static std::optional<ByteArray> readAll(const std::string& filePath);
@@ -102,6 +123,8 @@ protected:
     void update() override;
     void clearError() const;
     void setError(FileError error, std::string errorString) const;
+    /** @brief Records the failure, emits `errorOccurred` and returns it. */
+    Error fail(FileError error, std::string message);
 
 private:
     bool canRead() const noexcept;

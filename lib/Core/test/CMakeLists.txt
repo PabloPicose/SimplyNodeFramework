@@ -30,6 +30,7 @@ add_executable(SNFCoreTests
     DeferredDeleteTests.cpp
     ReparentTests.cpp
     HandoffTests.cpp
+    IODeviceTests.cpp
 )
 
 target_link_libraries(SNFCoreTests

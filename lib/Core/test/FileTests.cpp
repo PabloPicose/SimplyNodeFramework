@@ -11,6 +11,7 @@
 
 #include "SNFCore/Application.h"
 #include "SNFCore/File.h"
+#include "SNFCore/IODevice.h"
 
 using namespace snf;
 
@@ -68,10 +69,10 @@ TEST_F(FileFixture, CreatesWritesAndReadsFileWithByteArray)
     file.close();
 
     ASSERT_TRUE(file.open(File::OpenMode::ReadOnly)) << file.errorString();
-    const auto content = file.readAll();
+    const auto content = file.tryReadAll();
 
-    ASSERT_TRUE(content.has_value()) << file.errorString();
-    EXPECT_EQ(std::string(reinterpret_cast<const char*>(content->data()), content->size()), "hello");
+    ASSERT_TRUE(content.isOk()) << file.errorString();
+    EXPECT_EQ(std::string(reinterpret_cast<const char*>(content.value().data()), content.value().size()), "hello");
 }
 
 TEST_F(FileFixture, EmptyFileReadIsDistinctFromError)
@@ -82,10 +83,10 @@ TEST_F(FileFixture, EmptyFileReadIsDistinctFromError)
     File file(path.string());
     ASSERT_TRUE(file.open(File::OpenMode::ReadOnly)) << file.errorString();
 
-    const auto content = file.readAll();
+    const auto content = file.tryReadAll();
 
-    ASSERT_TRUE(content.has_value()) << file.errorString();
-    EXPECT_TRUE(content->empty());
+    ASSERT_TRUE(content.isOk()) << file.errorString();
+    EXPECT_TRUE(content.value().empty());
     EXPECT_EQ(file.lastError(), File::FileError::NoError);
 }
 
@@ -224,9 +225,9 @@ TEST_F(FileFixture, readsFilesWhoseSizeIsNotAnnounced)
 
     File file("/proc/self/status");
     ASSERT_TRUE(file.open(File::OpenMode::ReadOnly));
-    const auto read = file.readAll();
-    ASSERT_TRUE(read.has_value());
-    EXPECT_GT(read->remainingSize(), 0u);
+    const auto read = file.tryReadAll();
+    ASSERT_TRUE(read.isOk());
+    EXPECT_GT(read.value().remainingSize(), 0u);
 
     const std::string mtu = "/sys/class/net/lo/mtu";
     if (File::exists(mtu)) {
@@ -295,9 +296,9 @@ TEST_F(FileFixture, readingAnEndlessDeviceReturnsNothing)
 
     File file("/dev/zero");
     ASSERT_TRUE(file.open(File::OpenMode::ReadOnly));
-    const auto read = file.readAll();
-    ASSERT_TRUE(read.has_value());
-    EXPECT_EQ(read->remainingSize(), 0u);
+    const auto read = file.tryReadAll();
+    ASSERT_TRUE(read.isOk());
+    EXPECT_EQ(read.value().remainingSize(), 0u);
 }
 
 // A rename gives the path a new inode; rewriting in place would keep it.
@@ -329,4 +330,131 @@ TEST_F(FileFixture, writeAllStaysAtomicWithALongNameOrLeftoverTemporaries)
         EXPECT_NE(inode(path), before) << path;
     }
     std::filesystem::remove_all(directory);
+}
+
+namespace {
+
+/** Writes @p text and reads it back through the common interface only. */
+std::string roundTrip(IODevice& writer, IODevice& reader, const std::string& text)
+{
+    EXPECT_EQ(writer.write(ByteArray(text)), text.size());
+    return reader.readAll().toString();
+}
+
+}  // namespace
+
+TEST_F(FileFixture, FileIsAnIODevice)
+{
+    const auto path = newTempPath();
+    File writer(path.string());
+    File reader(path.string());
+    ASSERT_TRUE(writer.open(File::OpenMode::WriteOnly | File::OpenMode::Truncate));
+    ASSERT_TRUE(reader.open(File::OpenMode::ReadOnly));
+
+    IODevice& base = writer;
+    EXPECT_TRUE(base.isOpen());
+    EXPECT_EQ(roundTrip(writer, reader, "generic"), "generic");
+
+    EXPECT_EQ(static_cast<IODevice&>(reader).bytesAvailable(), 7u);
+    base.close();
+    EXPECT_FALSE(base.isOpen());
+}
+
+TEST_F(FileFixture, TryOpenReportsWhyItFailed)
+{
+    File file(newTempPath().string());
+
+    const auto result = file.tryOpen(File::OpenMode::ReadOnly);
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, File::FileError::OpenFailed);
+    EXPECT_FALSE(result.error().message.empty());
+    EXPECT_EQ(file.errorString(), result.error().message);
+}
+
+TEST_F(FileFixture, TryOpenSucceedsWithoutValue)
+{
+    File file(newTempPath().string());
+
+    const auto result = file.tryOpen(File::OpenMode::WriteOnly | File::OpenMode::Truncate);
+
+    EXPECT_TRUE(result.isOk());
+    EXPECT_TRUE(file.isOpen());
+}
+
+TEST_F(FileFixture, TryWriteReturnsWrittenBytesOrWhyItFailed)
+{
+    File file(newTempPath().string());
+
+    const auto closed = file.tryWrite(ByteArray(std::string("x")));
+    ASSERT_TRUE(closed.isErr());
+    EXPECT_EQ(closed.error().code, File::FileError::NotOpen);
+
+    ASSERT_TRUE(file.tryOpen(File::OpenMode::WriteOnly | File::OpenMode::Truncate).isOk());
+    EXPECT_EQ(file.tryWrite(ByteArray(std::string("abcd"))).value(), 4u);
+
+    file.close();
+    ASSERT_TRUE(file.tryOpen(File::OpenMode::ReadOnly).isOk());
+    const auto readOnly = file.tryWrite(ByteArray(std::string("x")));
+    ASSERT_TRUE(readOnly.isErr());
+    EXPECT_EQ(readOnly.error().code, File::FileError::WriteFailed);
+}
+
+TEST_F(FileFixture, TryReadAllDistinguishesEmptyFromError)
+{
+    const auto path = newTempPath();
+    ASSERT_TRUE(File::writeAll(path.string(), ByteArray()));
+    File file(path.string());
+
+    const auto closed = file.tryReadAll();
+    ASSERT_TRUE(closed.isErr());
+    EXPECT_EQ(closed.error().code, File::FileError::NotOpen);
+
+    ASSERT_TRUE(file.tryOpen(File::OpenMode::ReadOnly).isOk());
+    const auto empty = file.tryReadAll();
+    ASSERT_TRUE(empty.isOk());
+    EXPECT_EQ(empty.value().remainingSize(), 0u);
+}
+
+TEST_F(FileFixture, ReadAllOfAClosedFileIsEmptyAndKeepsTheError)
+{
+    File file(newTempPath().string());
+
+    EXPECT_TRUE(file.readAll().empty());
+    EXPECT_EQ(file.lastError(), File::FileError::NotOpen);
+    EXPECT_FALSE(file.errorString().empty());
+}
+
+TEST_F(FileFixture, TryFlushTryRemoveAndTrySizeReturnResults)
+{
+    const auto path = newTempPath();
+    File file(path.string());
+
+    EXPECT_EQ(file.tryFlush().error().code, File::FileError::NotOpen);
+    EXPECT_EQ(file.trySize().error().code, File::FileError::SizeFailed);
+
+    ASSERT_TRUE(file.tryOpen(File::OpenMode::WriteOnly | File::OpenMode::Truncate).isOk());
+    ASSERT_EQ(file.tryWrite(ByteArray(std::string("12345"))).value(), 5u);
+    EXPECT_TRUE(file.tryFlush().isOk());
+    EXPECT_EQ(file.trySize().value(), 5u);
+
+    EXPECT_TRUE(file.tryRemove().isOk());
+    EXPECT_EQ(file.tryRemove().error().code, File::FileError::RemoveFailed);
+}
+
+TEST_F(FileFixture, WriteEmitsBytesWrittenAndFailuresEmitErrorOccurred)
+{
+    File file(newTempPath().string());
+    std::size_t written = 0;
+    std::string reported;
+    file.bytesWritten.connect([&written](std::size_t count) { written += count; });
+    file.errorOccurred.connect([&reported](const std::string& message) { reported = message; });
+
+    EXPECT_EQ(file.write(ByteArray(std::string("x"))), 0u);
+    EXPECT_EQ(reported, file.errorString());
+    EXPECT_FALSE(reported.empty());
+
+    ASSERT_TRUE(file.open(File::OpenMode::WriteOnly | File::OpenMode::Truncate));
+    EXPECT_EQ(file.write(ByteArray(std::string("abc"))), 3u);
+    EXPECT_EQ(written, 3u);
 }
