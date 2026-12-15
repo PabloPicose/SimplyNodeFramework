@@ -175,7 +175,7 @@ Internal: `<SNFJson/JsonStorage.h>`.
 | Base widget | `<SNFWidgets/Widget.h>` |
 | Window, popup, modal | `<SNFWidgets/Window.h>` |
 | Layouts | `<SNFWidgets/Layout.h>`, `<SNFWidgets/Splitter.h>`, `<SNFWidgets/ScrollArea.h>` |
-| Verify a screen headless (overlaps, overflow) | `<SNFWidgets/LayoutCheck.h>`, `checkLayout()`; how each widget is checked: `docs/guides/widget-layout-testing.md` |
+| Verify a screen headless (overlaps, overflow) | `<SNFWidgets/LayoutCheck.h>`, `checkLayout()`; how each widget is checked: `docs/guides/widget-layout-testing.md`; Qt rules pinned by tests: `docs/guides/qt-parity.md` |
 | Pages | `<SNFWidgets/Tabs.h>`, `<SNFWidgets/StackedWidget.h>` |
 | Text | `<SNFWidgets/Label.h>`, `<SNFWidgets/LineEdit.h>`, `<SNFWidgets/TextEdit.h>` |
 | Buttons and choices | `<SNFWidgets/PushButton.h>`, `<SNFWidgets/CheckBox.h>`, `<SNFWidgets/RadioButton.h>`, `<SNFWidgets/ComboBox.h>` |

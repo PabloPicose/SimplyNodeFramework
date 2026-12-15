@@ -10,6 +10,7 @@
 #include "SNFWidgets/PushButton.h"
 #include "SNFWidgets/TableView.h"
 #include "SNFWidgets/Window.h"
+#include "WindowTestSupport.h"
 #include "imgui.h"
 #include "imgui_internal.h"
 
@@ -174,61 +175,15 @@ TEST_F(WindowFixture, alwaysOnTopConfiguration)
     EXPECT_FALSE(window.isAlwaysOnTop());
 }
 
-namespace {
-
-class TestWindow final : public Window
-{
-public:
-    using Window::Window;
-
-    void renderForTest() { renderImGui(); }
-};
-
-// Drags the bottom-right resize grip of the window toward `target` over many
-// frames, as a user would, and returns the final ImGui window size. The
-// harness only provides the ImGui context: its own frame window steals focus
-// every frame, which would cancel the drag.
-ImVec2 dragCornerTo(TestWindow& window, const char* title, ImVec2 target, const std::function<void()>& inspect = {})
-{
-    snf::widgets::test::ImGuiInteractionHarness harness;
-    auto frame = [&](ImVec2 mouse, bool down) {
-        ImGuiIO& io = ImGui::GetIO();
-        io.AddMousePosEvent(mouse.x, mouse.y);
-        io.AddMouseButtonEvent(0, down);
-        ImGui::NewFrame();
-        window.renderForTest();
-        ImGui::Render();
-    };
-
-    const ImVec2 away(-100.0f, -100.0f);
-    frame(away, false);
-    frame(away, false);
-    const ImGuiWindow* win = ImGui::FindWindowByName(title);
-    const ImVec2 grip(win->Pos.x + win->Size.x - 4.0f, win->Pos.y + win->Size.y - 4.0f);
-
-    frame(grip, false);
-    frame(grip, true);
-    for (int i = 1; i <= 20; ++i) {
-        const float t = static_cast<float>(i) / 20.0f;
-        frame(ImVec2(grip.x + (target.x - grip.x) * t, grip.y + (target.y - grip.y) * t), true);
-    }
-    frame(target, false);
-    if (inspect) {
-        inspect();
-    }
-    return win->Size;
-}
-
-}  // namespace
 
 TEST_F(WindowFixture, resizingNeverShrinksTheWindowToNothing)
 {
-    TestWindow window("MinSizeWindow");
+    snf::widgets::test::TestWindow window("MinSizeWindow");
     window.setInitialSize(300.0f, 200.0f);
     window.setInitialPosition(100.0f, 100.0f);
     window.setResizable(true);
 
-    const ImVec2 size = dragCornerTo(window, "MinSizeWindow", ImVec2(101.0f, 101.0f));
+    const ImVec2 size = snf::widgets::test::dragCornerTo(window, "MinSizeWindow", ImVec2(101.0f, 101.0f));
 
     EXPECT_GE(size.x, 100.0f);
     EXPECT_GE(size.y, 60.0f);
@@ -251,13 +206,13 @@ TEST_F(WindowFixture, minimumSizeDefaultsAndClamps)
 
 TEST_F(WindowFixture, customMinimumSizeStopsTheResizeDrag)
 {
-    TestWindow window("CustomMinWindow");
+    snf::widgets::test::TestWindow window("CustomMinWindow");
     window.setInitialSize(400.0f, 300.0f);
     window.setInitialPosition(100.0f, 100.0f);
     window.setResizable(true);
     window.setMinimumSize(250.0f, 180.0f);
 
-    const ImVec2 size = dragCornerTo(window, "CustomMinWindow", ImVec2(101.0f, 101.0f));
+    const ImVec2 size = snf::widgets::test::dragCornerTo(window, "CustomMinWindow", ImVec2(101.0f, 101.0f));
 
     EXPECT_FLOAT_EQ(size.x, 250.0f);
     EXPECT_FLOAT_EQ(size.y, 180.0f);
@@ -265,12 +220,12 @@ TEST_F(WindowFixture, customMinimumSizeStopsTheResizeDrag)
 
 TEST_F(WindowFixture, largerWindowsStillResizeFreely)
 {
-    TestWindow window("FreeResizeWindow");
+    snf::widgets::test::TestWindow window("FreeResizeWindow");
     window.setInitialSize(300.0f, 200.0f);
     window.setInitialPosition(100.0f, 100.0f);
     window.setResizable(true);
 
-    const ImVec2 size = dragCornerTo(window, "FreeResizeWindow", ImVec2(560.0f, 480.0f));
+    const ImVec2 size = snf::widgets::test::dragCornerTo(window, "FreeResizeWindow", ImVec2(560.0f, 480.0f));
 
     EXPECT_GT(size.x, 400.0f);
     EXPECT_GT(size.y, 300.0f);
@@ -286,7 +241,7 @@ TEST_F(WindowFixture, windowCannotBeShrunkBelowItsLayoutMinimum)
         std::string data(int r, int c) const override { return std::to_string(r + c); }
     } model;
 
-    TestWindow window("LayoutMinWindow");
+    snf::widgets::test::TestWindow window("LayoutMinWindow");
     window.setInitialSize(500.0f, 400.0f);
     window.setInitialPosition(50.0f, 50.0f);
     window.setResizable(true);
@@ -301,7 +256,7 @@ TEST_F(WindowFixture, windowCannotBeShrunkBelowItsLayoutMinimum)
     Size layoutMin{};
     float chromeWidth = 0.0f;
     float chromeHeight = 0.0f;
-    const ImVec2 size = dragCornerTo(window, "LayoutMinWindow", ImVec2(51.0f, 51.0f), [&] {
+    const ImVec2 size = snf::widgets::test::dragCornerTo(window, "LayoutMinWindow", ImVec2(51.0f, 51.0f), [&] {
         layoutMin = layout->minimumSizeHint();
         const ImGuiStyle& style = ImGui::GetStyle();
         chromeWidth = style.WindowPadding.x * 2.0f;
