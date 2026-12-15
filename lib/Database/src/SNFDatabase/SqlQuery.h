@@ -8,6 +8,7 @@
 
 #include "SNFDatabase/SqlDatabase.h"
 
+#include <SNFCore/NodePtr.h>
 #include <SNFCore/Variant.h>
 
 #include <memory>
@@ -116,7 +117,7 @@ private:
     Result<void, SqlDatabase::Error> failFromDriver();
 
 private:
-    SqlDatabase* m_database = nullptr;
+    NodePtr<SqlDatabase> m_database;
     std::unique_ptr<SqlQueryDriver> m_driver;
     SqlDatabase::DatabaseError m_lastError = SqlDatabase::DatabaseError::NoError;
     std::string m_errorString;
