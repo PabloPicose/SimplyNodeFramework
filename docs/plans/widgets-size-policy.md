@@ -1,6 +1,6 @@
 # Plan: política de tamaño en SNFWidgets (`QSizePolicy`)
 
-Estado: fases 1, 2, 3 y 5 hechas. La 5 se hizo antes que la 3: con todas las políticas en `Preferred`, los layouts con el motor descuadrarían las pantallas. Sigue a [../guides/qt-parity.md](../guides/qt-parity.md): los tamaños mínimos ya están hechos y esto completa el resto del modelo de tamaño de Qt.
+Estado: fases 1, 2, 3, 4 y 5 hechas. La 5 se hizo antes que la 3: con todas las políticas en `Preferred`, los layouts con el motor descuadrarían las pantallas. Sigue a [../guides/qt-parity.md](../guides/qt-parity.md): los tamaños mínimos ya están hechos y esto completa el resto del modelo de tamaño de Qt.
 
 ## Objetivo
 
@@ -159,8 +159,8 @@ Cada fase empieza con el test que falla. Los tests de reglas de Qt van en `QtPar
 
 ### 4. `FormLayout`
 
-- [ ] Tests: las filas `Fixed` no crecen; una fila `Expanding` toma el sobrante; las filas encogen igual que hoy.
-- [ ] Código: el reparto de filas usa el motor.
+- [x] Tests (`LayoutPolicyTests.cpp`): las filas que no expanden conservan su hint y el sobrante queda abajo; una fila `Expanding` toma el sobrante; la fila es al menos tan alta como una de etiqueta; por debajo de los mínimos las filas conservan su mínimo y desbordan; el mínimo del form cuenta el hint de una fila `Fixed`.
+- [x] Código: el reparto de filas usa el motor, con un elemento extra de stretch al final cuando ninguna fila expande, como `QFormLayout` (verificado en `qformlayout.cpp`). El sobrante queda abajo, no centrado como en las cajas. `minimumSizeHint` usa el mismo mínimo que el reparto.
 
 ### 5. Políticas por defecto
 

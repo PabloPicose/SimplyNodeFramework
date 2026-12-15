@@ -589,9 +589,11 @@ Size FormLayout::minimumSizeHint() const
             labelWidth = std::max(labelWidth, ImGui::CalcTextSize(row.label.c_str()).x);
         }
 
-        const Size min = row.widget ? row.widget->minimumSizeHint() : Size{};
-        fieldWidth = std::max(fieldWidth, min.width);
-        height += std::max(rowHeight, min.height) + rowPadding;
+        // The same minimum the rows are laid out with, so a Fixed row counts its hint.
+        const AxisItem vertical = row.widget ? axisItem(row.widget.get(), true, 0) : AxisItem{};
+        const AxisItem horizontal = row.widget ? axisItem(row.widget.get(), false, 0) : AxisItem{};
+        fieldWidth = std::max(fieldWidth, horizontal.minimum);
+        height += std::max(rowHeight, vertical.minimum) + rowPadding;
     }
 
     return Size{labelWidth + columnSpacing + fieldWidth, height};
@@ -634,29 +636,58 @@ void FormLayout::renderImGui()
         ImGuiTableFlags_NoSavedSettings |
         ImGuiTableFlags_NoPadOuterX;
 
-    // Rows keep their preferred height while it fits. When the form is given
-    // less, each row shrinks toward its minimum in proportion to how much it
-    // can shrink, as in Qt, instead of spilling out of the form.
+    // Rows are shared out with the size policies, as QFormLayout does with
+    // qGeomCalc. A row is as tall as the larger of its label and its field, and
+    // the cell padding is part of it. With no row that expands, Qt adds a
+    // stretch at the bottom, so the extra space stays under the last row.
     const float rowHeight = ImGui::GetFrameHeight();
     const float rowPadding = ImGui::GetStyle().CellPadding.y * 2.0f;
-    std::vector<float> rowHeights;
-    std::vector<float> rowShrink;
-    float totalHeight = 0.0f;
-    float totalShrink = 0.0f;
+    std::vector<AxisItem> elements;
+    bool anyExpansive = false;
     for (const auto& row : m_rows) {
         if (! row.widget || row.widget.isMarkedToDelete()) {
             continue;
         }
-        const float hint = std::max(rowHeight, row.widget->sizeHint().height);
-        const float min = std::min(hint, std::max(rowHeight, row.widget->minimumSizeHint().height));
-        rowHeights.push_back(hint);
-        rowShrink.push_back(hint - min);
-        totalHeight += hint + rowPadding;
-        totalShrink += hint - min;
+        AxisItem element = axisItem(row.widget.get(), true, 0);
+        element.hint = std::max(rowHeight, element.hint) + rowPadding;
+        element.minimum = std::max(rowHeight, element.minimum) + rowPadding;
+        if (element.maximum < kNoSizeLimit) {
+            element.maximum = std::max(element.minimum, element.maximum + rowPadding);
+        }
+        element.hint = std::max(element.minimum, std::min(element.hint, element.maximum));
+        anyExpansive = anyExpansive || element.expansive || element.stretch > 0;
+        elements.push_back(element);
+    }
+    if (! anyExpansive) {
+        AxisItem bottom;
+        bottom.expansive = true;
+        bottom.stretch = 1;
+        elements.push_back(bottom);
+    }
+
+    float hintTotal = 0.0f;
+    float minimumTotal = 0.0f;
+    for (const auto& element : elements) {
+        hintTotal += element.hint;
+        minimumTotal += element.minimum;
     }
     const float available = ImGui::GetContentRegionAvail().y;
-    const float deficit = available > 0.0f ? std::max(0.0f, totalHeight - available) : 0.0f;
-    const float taken = std::min(deficit, totalShrink);
+    Distribution distribution;
+    if (available > 0.0f) {
+        distribution = distributeSpace(elements, available, 0.0f);
+        // As in a column, below the minimums the rows keep their minimum and
+        // the content overflows the end.
+        if (available < minimumTotal) {
+            for (std::size_t i = 0; i < elements.size(); ++i) {
+                distribution.sizes[i] = elements[i].minimum;
+            }
+        }
+    } else {
+        distribution.sizes.assign(elements.size(), 0.0f);
+        for (std::size_t i = 0; i < elements.size(); ++i) {
+            distribution.sizes[i] = elements[i].hint;
+        }
+    }
     std::size_t visibleRow = 0;
 
     if (ImGui::BeginTable("FormLayout", 2, flags)) {
@@ -677,8 +708,7 @@ void FormLayout::renderImGui()
 
             ImGui::TableSetColumnIndex(1);
             const float width = row.stretch > 0 ? ImGui::GetContentRegionAvail().x : -1.0f;
-            const float shrink = totalShrink > 0.0f ? taken * rowShrink[visibleRow] / totalShrink : 0.0f;
-            const float height = rowHeights[visibleRow] - shrink;
+            const float height = distribution.sizes[visibleRow] - rowPadding;
             ++visibleRow;
             renderWidget(row.widget.get(), width, row.widget->sizeHint().height > 0.0f ? height : -1.0f);
         }

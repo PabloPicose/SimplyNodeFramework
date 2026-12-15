@@ -429,3 +429,118 @@ TEST_F(BoxPolicyFixture, belowTheMinimumsARowShrinksItsWidgets)
     EXPECT_FLOAT_EQ(a.width, 71.0f);
     EXPECT_FLOAT_EQ(b.width, 71.0f);
 }
+
+namespace {
+
+class TestForm final : public FormLayout
+{
+public:
+    void renderForTest(float w, float h) { renderImGuiConstrained(w, h); }
+};
+
+constexpr float k_rowPadding = 4.0f;  // ImGui's default CellPadding.y, twice
+
+}  // namespace
+
+// Qt, QFormLayout: with no row that expands, a stretch is added at the bottom,
+// so rows keep their hint and the extra space stays under the last one.
+TEST_F(BoxPolicyFixture, formRowsThatDoNotExpandKeepTheirHintAndLeaveTheExtraAtTheBottom)
+{
+    TestForm form;
+    Probe a(Size{100.0f, 30.0f});
+    Probe b(Size{100.0f, 30.0f});
+    a.setSizePolicy(SizePolicy::Preferred, SizePolicy::Fixed);
+    b.setSizePolicy(SizePolicy::Preferred, SizePolicy::Preferred);
+    form.addRow("A", &a);
+    form.addRow("B", &b);
+
+    render(form, 400.0f, 300.0f);
+
+    EXPECT_FLOAT_EQ(a.height, 30.0f);
+    EXPECT_FLOAT_EQ(b.height, 30.0f);
+    EXPECT_NEAR(b.y - a.y, 30.0f + k_rowPadding, 0.01f);
+}
+
+// Qt, QFormLayout: an expanding row takes the extra. Rows are 34 and 34 with
+// the cell padding; 300 - 34 = 266 goes to the second, so its widget gets 262.
+TEST_F(BoxPolicyFixture, anExpandingFormRowTakesTheExtra)
+{
+    TestForm form;
+    Probe a(Size{100.0f, 30.0f});
+    Probe b(Size{100.0f, 30.0f});
+    a.setSizePolicy(SizePolicy::Preferred, SizePolicy::Fixed);
+    b.setSizePolicy(SizePolicy::Preferred, SizePolicy::Expanding);
+    form.addRow("A", &a);
+    form.addRow("B", &b);
+
+    render(form, 400.0f, 300.0f);
+
+    EXPECT_FLOAT_EQ(a.height, 30.0f);
+    EXPECT_FLOAT_EQ(b.height, 262.0f);
+}
+
+// Qt, QFormLayout: the row height is the larger of the label and the field, and
+// a field smaller than a label row is not squeezed below it.
+TEST_F(BoxPolicyFixture, aFormRowIsAtLeastAsTallAsALabelRow)
+{
+    TestForm form;
+    Probe a(Size{100.0f, 4.0f});
+    Probe b(Size{100.0f, 4.0f});
+    a.setSizePolicy(SizePolicy::Preferred, SizePolicy::Fixed);
+    b.setSizePolicy(SizePolicy::Preferred, SizePolicy::Fixed);
+    form.addRow("A", &a);
+    form.addRow("B", &b);
+
+    render(form, 400.0f, 300.0f);
+
+    EXPECT_GE(b.y - a.y, 4.0f + k_rowPadding);
+}
+
+// Same deliberate difference as a column: below the sum of the minimums the
+// rows keep their minimum and the content overflows the end.
+TEST_F(BoxPolicyFixture, belowTheMinimumsFormRowsKeepTheirMinimumAndOverflow)
+{
+    TestForm form;
+    Probe a(Size{100.0f, 40.0f}, Size{100.0f, 40.0f});
+    Probe b(Size{100.0f, 40.0f}, Size{100.0f, 40.0f});
+    form.addRow("A", &a);
+    form.addRow("B", &b);
+
+    render(form, 400.0f, 50.0f);
+
+    EXPECT_FLOAT_EQ(a.height, 40.0f);
+    EXPECT_FLOAT_EQ(b.height, 40.0f);
+}
+
+// The minimum of the form is the sum of its rows, each at least a label row tall.
+TEST_F(BoxPolicyFixture, aFormMinimumIsTheSumOfItsRowMinimums)
+{
+    snf::widgets::test::ImGuiInteractionHarness harness;
+    harness.beginFrame();
+    TestForm form;
+    Probe a(Size{100.0f, 40.0f}, Size{100.0f, 40.0f});
+    Probe b(Size{100.0f, 40.0f}, Size{100.0f, 40.0f});
+    a.setSizePolicy(SizePolicy::Preferred, SizePolicy::Fixed);
+    form.addRow("A", &a);
+    form.addRow("B", &b);
+
+    EXPECT_FLOAT_EQ(form.minimumSizeHint().height, 2.0f * (40.0f + k_rowPadding));
+    ImGui::Dummy(ImVec2(1.0f, 1.0f));
+    harness.endFrame();
+}
+
+// Qt: a Fixed row cannot shrink, so its minimum is its hint and not the smaller
+// minimum hint of the widget. The form's minimum must agree with its layout.
+TEST_F(BoxPolicyFixture, aFixedFormRowCountsItsHintInTheMinimum)
+{
+    snf::widgets::test::ImGuiInteractionHarness harness;
+    harness.beginFrame();
+    TestForm form;
+    Probe a(Size{100.0f, 40.0f}, Size{100.0f, 10.0f});
+    a.setSizePolicy(SizePolicy::Preferred, SizePolicy::Fixed);
+    form.addRow("A", &a);
+
+    EXPECT_FLOAT_EQ(form.minimumSizeHint().height, 40.0f + k_rowPadding);
+    ImGui::Dummy(ImVec2(1.0f, 1.0f));
+    harness.endFrame();
+}
