@@ -25,6 +25,7 @@ add_executable(SNFCoreTests
     ProcessTests.cpp
     ThreadStorageTests.cpp
     TimeLapseTests.cpp
+    EventLoopTests.cpp
     UnixSignalTests.cpp
 )
 

@@ -2,6 +2,9 @@
 #include "SNFCore/NodePtr.h"
 #include "SNFCore/Timer.h"
 #include "SNFNetwork/TcpSocket.h"
+#ifdef SNF_HAS_SSL
+#include "SNFSsl/SslSocket.h"
+#endif
 #include "SNFWebSocket/WebSocketBackend.h"
 #include "SNFWebSocket/WebSocketFrame.h"
 #include "SNFWebSocket/WebSocketHandshake.h"
@@ -96,7 +99,19 @@ public:
     std::size_t bytesToWrite() const override;
     void beginServerConnection(std::string initialData) override;
 
+#ifdef SNF_HAS_SSL
+    void connectToHostEncrypted(const HostAddress& address,
+                                std::uint16_t port,
+                                const std::string& path,
+                                const std::string& peerVerifyName) override;
+    void setSslConfiguration(SslConfiguration configuration) override;
+    void ignoreSslErrors() override;
+    void ignoreSslErrors(std::vector<SslError> errors) override;
+#endif
+
 private:
+    bool prepareConnect(const HostAddress& address, std::uint16_t port, const std::string& path);
+    void startConnect(std::unique_ptr<TcpSocket> socket);
     void attachSocketSignals();
     void handleTcpConnected();
     void handleTcpReadyRead();
@@ -146,9 +161,76 @@ private:
     std::unique_ptr<websocket::detail::WebSocketFrameParser> m_frameParser;
     std::unique_ptr<Timer> m_closeTimer;
     Connection m_drainConnection;
+#ifdef SNF_HAS_SSL
+    SslConfiguration m_sslConfiguration;
+    std::vector<SslError> m_expectedSslErrors;
+    bool m_ignoreNextSslErrors = false;
+    SslSocket* m_sslSocket = nullptr;  ///< m_socket while it is encrypted, else null.
+#endif
 };
 
 void WebSocketImplNative::connectToHost(const HostAddress& address, std::uint16_t port, const std::string& path)
+{
+    if (! prepareConnect(address, port, path)) {
+        return;
+    }
+
+#ifdef SNF_HAS_SSL
+    m_sslSocket = nullptr;
+#endif
+    startConnect(std::make_unique<TcpSocket>(false));
+    m_socket->connectToHost(address, port);
+}
+
+#ifdef SNF_HAS_SSL
+void WebSocketImplNative::connectToHostEncrypted(const HostAddress& address,
+                                                 std::uint16_t port,
+                                                 const std::string& path,
+                                                 const std::string& peerVerifyName)
+{
+    if (! prepareConnect(address, port, path)) {
+        return;
+    }
+
+    auto socket = std::make_unique<SslSocket>();
+    m_sslSocket = socket.get();
+    m_sslSocket->setSslConfiguration(m_sslConfiguration);
+    m_sslSocket->ignoreSslErrors(m_expectedSslErrors);
+    if (m_ignoreNextSslErrors) {
+        m_sslSocket->ignoreSslErrors();
+        m_ignoreNextSslErrors = false;
+    }
+    m_sslSocket->sslErrors.connect([this](const std::vector<SslError>& errors) { m_owner.sslErrors.emit(errors); });
+
+    startConnect(std::move(socket));
+    // The upgrade request written on `connected` is held until the handshake ends.
+    m_sslSocket->connectToHostEncrypted(address.host(), port, peerVerifyName);
+}
+
+void WebSocketImplNative::setSslConfiguration(SslConfiguration configuration)
+{
+    m_sslConfiguration = std::move(configuration);
+}
+
+void WebSocketImplNative::ignoreSslErrors()
+{
+    if (m_sslSocket && m_state == WebSocketState::Connecting) {
+        m_sslSocket->ignoreSslErrors();
+    } else {
+        m_ignoreNextSslErrors = true;
+    }
+}
+
+void WebSocketImplNative::ignoreSslErrors(std::vector<SslError> errors)
+{
+    m_expectedSslErrors = std::move(errors);
+    if (m_sslSocket) {
+        m_sslSocket->ignoreSslErrors(m_expectedSslErrors);
+    }
+}
+#endif
+
+bool WebSocketImplNative::prepareConnect(const HostAddress& address, std::uint16_t port, const std::string& path)
 {
     close();
     resetCloseState();
@@ -156,10 +238,9 @@ void WebSocketImplNative::connectToHost(const HostAddress& address, std::uint16_
     if (isWildcardConnectAddress(address)) {
         fail("WebSocket client cannot connect to wildcard address '" + address.toString() +
              "'. Use a concrete peer address such as 127.0.0.1.");
-        return;
+        return false;
     }
 
-    m_socket = std::make_unique<TcpSocket>(false);
     m_clientMode = true;
     m_handshakeComplete = false;
     m_handshakeBuffer.clear();
@@ -172,10 +253,14 @@ void WebSocketImplNative::connectToHost(const HostAddress& address, std::uint16_
     m_fragmentPayload.clear();
     m_fragmentOpcode = static_cast<std::uint8_t>(websocket::detail::OpCode::Continuation);
     m_utf8.reset();
+    return true;
+}
 
+void WebSocketImplNative::startConnect(std::unique_ptr<TcpSocket> socket)
+{
+    m_socket = std::move(socket);
     attachSocketSignals();
     setState(WebSocketState::Connecting);
-    m_socket->connectToHost(address, port);
 }
 
 bool WebSocketImplNative::sendTextMessage(const std::string& message)
@@ -352,6 +437,11 @@ void WebSocketImplNative::handleTcpDisconnected()
     m_drainConnection.disconnect();
     if (m_closeTimer) {
         m_closeTimer->stop();
+    }
+
+    // Already reported through errorOccurred.
+    if (m_state == WebSocketState::Error) {
+        return;
     }
 
     if (m_state == WebSocketState::Connecting && !m_handshakeComplete) {

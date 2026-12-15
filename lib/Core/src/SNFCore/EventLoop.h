@@ -10,7 +10,6 @@
 
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -41,11 +40,10 @@ class EpollPoller;
  * - **Timers** — `Timer` objects scheduled via `scheduleTimer()`.
  * - **I/O** — file-descriptor readiness queued by the platform dispatcher.
  *
- * On native Linux builds, file descriptors are watched by a dedicated epoll
- * thread that sleeps in `epoll_wait()` until an fd becomes ready. The resulting
- * callbacks are queued back to this owner `EventLoop`, so socket code still
- * executes on the thread that owns the object. WebAssembly builds use the
- * browser/event-system specific path and do not start an epoll thread.
+ * On native Linux builds, the loop itself sleeps in `epoll_wait()` until an fd
+ * becomes ready, the next timer is due, or another thread wakes it. I/O
+ * callbacks therefore run on the thread that owns the loop, and no helper
+ * thread is involved. WebAssembly builds have no fd-based I/O.
  *
  * @note `EventLoop` is not part of the public library API that end-users
  *       call directly. Prefer `Application::run()`, `Timer`, and node signals
@@ -260,35 +258,28 @@ private:
     struct IOWatchEntry {
         std::uint32_t events = 0;
         std::function<void(std::uint32_t)> callback;
-        bool queued = false;
+        std::uint64_t generation = 0;  // Tells a watch apart from a later one on the same fd.
     };
 
     struct ReadyIOEntry {
         int fd = -1;
         std::uint32_t events = 0;
-        std::function<void(std::uint32_t)> callback;
+        std::uint64_t generation = 0;
     };
 
-    std::vector<ReadyIOEntry> takeReadyIO();
-    void markReadyIOHandled(int fd);
-    void ensureIoThreadRunning();
-    void stopIoThread();
-    void ioThreadMain();
+    std::vector<ReadyIOEntry> pollReadyIO();
+    int waitTimeoutMsLocked() const;
 
 private:
     mutable std::mutex m_mutex;
-    std::condition_variable m_condition;
     std::queue<Task> m_tasks;
     std::vector<Node*> m_nodesToDelete;
     std::vector<Node*> m_nodes;
     std::vector<Node*> m_rootNodes;
     std::vector<TimerEntry> m_timers;
     std::unordered_map<int, IOWatchEntry> m_ioWatches;
-    std::vector<ReadyIOEntry> m_readyIO;
     std::unique_ptr<EpollPoller> m_ioPoller;
-    std::thread m_ioThread;
-    bool m_ioThreadStarted = false;
-    std::atomic_bool m_ioThreadStop{false};
+    std::uint64_t m_ioGeneration = 0;
     bool m_stop = false;
     std::atomic_bool m_manualTime{false};
     // Time since the epoch of steady_clock; only meaningful with m_manualTime.

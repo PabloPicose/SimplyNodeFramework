@@ -1,13 +1,16 @@
 #include <gtest/gtest.h>
 
-#include "SNFCore/Application.h"
-#include "SNFCore/EventLoop.h"
-#include "SNFCore/Process.h"
-#include "SNFCore/Timer.h"
-
 #include <chrono>
 #include <string>
 #include <thread>
+
+#include "SNFCore/Application.h"
+#include "SNFCore/EventLoop.h"
+#include "SNFCore/File.h"
+#include "SNFCore/NodePtr.h"
+#include "SNFCore/Process.h"
+#include "SNFCore/TempFile.h"
+#include "SNFCore/Timer.h"
 
 using namespace snf;
 using namespace std::chrono_literals;
@@ -260,4 +263,155 @@ TEST_F(ProcessFixture, waitForFinishedCanBeCalledFromForeignThread)
 
     EXPECT_TRUE(result);
     EXPECT_EQ(process.state(), ProcessState::NotRunning);
+}
+
+TEST_F(ProcessFixture, doesNotPassOpenFilesToTheChild)
+{
+    TempFile temp;
+    ASSERT_TRUE(temp.open());
+    File file(temp.filePath());
+    ASSERT_TRUE(file.open(File::OpenMode::ReadOnly));
+    temp.close();
+
+    Process process;
+    std::string output;
+    process.readyReadStandardOutput.connect([&]() { output += process.readAllStandardOutput().toString(); });
+    process.finished.connect([&](int, ProcessExitStatus) {
+        if (EventLoop* loop = process.ownerEventLoop()) {
+            loop->stop();
+        }
+    });
+
+    ASSERT_TRUE(process.start("/bin/sh", {"-c", "ls -l /proc/$$/fd"}));
+    ASSERT_TRUE(runWithTimeout(5s));
+
+    EXPECT_FALSE(output.empty());
+    EXPECT_EQ(output.find(temp.filePath()), std::string::npos) << output;
+}
+
+TEST_F(ProcessFixture, writingToAChildThatClosedItsInputDoesNotKillTheParent)
+{
+    Process process;
+    process.finished.connect([&](int, ProcessExitStatus) {
+        if (EventLoop* loop = process.ownerEventLoop()) {
+            loop->stop();
+        }
+    });
+
+    // `exec` keeps a single process, so terminate() ends the sleep too.
+    ASSERT_TRUE(process.start("/bin/sh", {"-c", "exec 0<&-; exec sleep 5"}));
+
+    // Written before the loop runs, so that it cannot have noticed that the pipe has no reader.
+    std::this_thread::sleep_for(300ms);
+    process.write(std::string("too late"));
+
+    process.terminate();
+    EXPECT_TRUE(runWithTimeout(4s));
+}
+
+namespace {
+
+/** Restarts @p process from the first output it delivers, and collects the output of the second run. */
+void restartOnFirstOutput(Process& process, int& runs, std::string& secondOutput)
+{
+    process.readyReadStandardOutput.connect([&]() {
+        const std::string output = process.readAllStandardOutput().toString();
+        if (runs == 1) {
+            runs = 2;
+            EXPECT_TRUE(process.waitForFinished(1000));
+            EXPECT_TRUE(process.start("/bin/sh", {"-c", "sleep 0.2; echo second"}));
+        } else {
+            secondOutput += output;
+        }
+    });
+    process.finished.connect([&](int, ProcessExitStatus) {
+        if (runs == 2 && ! secondOutput.empty()) {
+            if (EventLoop* loop = process.ownerEventLoop()) {
+                loop->stop();
+            }
+        }
+    });
+}
+
+}  // namespace
+
+TEST_F(ProcessFixture, canBeRestartedFromItsOutputSlot)
+{
+    Process process;
+    int runs = 1;
+    std::string secondOutput;
+    restartOnFirstOutput(process, runs, secondOutput);
+
+    ASSERT_TRUE(process.start("/bin/sh", {"-c", "echo first"}));
+    std::this_thread::sleep_for(100ms);  // output and hang-up in the same wakeup
+    EXPECT_TRUE(runWithTimeout(3s));
+    EXPECT_EQ(secondOutput, "second\n");
+}
+
+TEST_F(ProcessFixture, canBeRestartedWhileItsExitIsBeingDelivered)
+{
+    Process process;
+    int runs = 1;
+    std::string secondOutput;
+    restartOnFirstOutput(process, runs, secondOutput);
+
+    ASSERT_TRUE(process.start("/bin/sh", {"-c", "echo first"}));
+    EXPECT_TRUE(process.waitForFinished(2000));  // delivers the output itself
+    EXPECT_TRUE(runWithTimeout(3s));
+    EXPECT_EQ(secondOutput, "second\n");
+}
+
+// Writing the next chunk from bytesWritten must not nest one write inside another.
+TEST_F(ProcessFixture, aProducerCanWriteFromBytesWritten)
+{
+    constexpr int kChunks = 100000;
+    const std::string chunk(16, 'x');
+    int left = kChunks;
+    std::string output;
+
+    Process process;
+    process.bytesWritten.connect([&](std::size_t) {
+        if (left > 0) {
+            --left;
+            process.write(chunk);
+        } else {
+            process.closeWriteChannel();
+        }
+    });
+    process.readyReadStandardOutput.connect([&]() { output += process.readAllStandardOutput().toString(); });
+    process.finished.connect([&](int, ProcessExitStatus) {
+        if (EventLoop* loop = process.ownerEventLoop()) {
+            loop->stop();
+        }
+    });
+
+    ASSERT_TRUE(process.start("/bin/sh", {"-c", "wc -c"}));
+    --left;
+    process.write(chunk);
+
+    EXPECT_TRUE(runWithTimeout(20s));
+    EXPECT_EQ(std::stoul(output.empty() ? "0" : output), kChunks * chunk.size());
+}
+
+TEST_F(ProcessFixture, canBeDeletedFromItsOutputSlot)
+{
+    for (const bool fromExit : {false, true}) {
+        auto* process = new Process();
+        NodePtr<Process> watch(process);
+        process->readyReadStandardOutput.connect([&]() {
+            delete process;
+            if (EventLoop* loop = app->getOrCreateCurrentThreadEventLoop()) {
+                loop->stop();
+            }
+        });
+
+        ASSERT_TRUE(process->start("/bin/sh", {"-c", "echo x"}));
+        if (fromExit) {
+            EXPECT_TRUE(process->waitForFinished(2000));
+        } else {
+            std::this_thread::sleep_for(100ms);
+            EXPECT_TRUE(runWithTimeout(3s));
+        }
+        EXPECT_FALSE(watch) << "fromExit=" << fromExit;
+    }
 }

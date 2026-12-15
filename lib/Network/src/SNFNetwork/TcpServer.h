@@ -41,7 +41,7 @@ namespace snf {
  * });
  * @endcode
  */
-class TcpServer final : public IOEvent
+class TcpServer : public IOEvent
 {
 public:
     /** @brief Constructs a TcpServer, optionally attaching it to @p parent. */
@@ -106,6 +106,32 @@ protected:
     /** @cond INTERNAL */
     void handleEvents(std::uint32_t nativeEvents) override;
     /** @endcond */
+
+    /**
+     * @brief Creates the socket for an accepted connection.
+     * @param acceptedFd Connected, non-blocking descriptor. The returned socket owns it.
+     * @return A heap-allocated socket, which the server adopts as a child.
+     *         Never `nullptr`.
+     */
+    virtual TcpSocket* createSocket(int acceptedFd);
+
+    /**
+     * @brief Handles a socket returned by `createSocket()`, already a child of the server.
+     *
+     * The default queues it at once. An override that has to prepare the socket
+     * first calls `addPendingConnection()` when it is ready, or deletes it.
+     */
+    virtual void incomingConnection(TcpSocket* socket);
+
+    /** @brief Queues @p socket, a child of the server, and emits `newConnection`. */
+    void addPendingConnection(TcpSocket* socket);
+
+    /**
+     * @brief Connections counted against `maxPendingConnections()`.
+     *
+     * Overrides add the sockets they are still preparing.
+     */
+    virtual std::size_t queuedConnections() const;
 
 private:
     void acceptPendingConnections();

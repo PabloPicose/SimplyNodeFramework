@@ -550,3 +550,40 @@ TEST_F(TimerFixture, aTimerMovedByAnotherTimeoutOfTheSamePassFiresOnlyOnItsNewTh
     EXPECT_EQ(fired, 1);
     EXPECT_EQ(firedOn.load(), worker);
 }
+
+TEST_F(TimerFixture, repeatingTimerKeepsItsPhaseAfterALateTick)
+{
+    Timer timer;
+    int count = 0;
+    timer.timeout.connect([&]() {
+        ++count;
+        if (count == 1) {
+            std::this_thread::sleep_for(180ms);  // Makes the second tick 80 ms late.
+        } else if (count == 4) {
+            timer.stop();
+            timer.ownerEventLoop()->stop();
+        }
+    });
+
+    const auto begin = std::chrono::steady_clock::now();
+    timer.start(100);
+    app->run();
+
+    // Ticks at 100, 280, 300 and 400 ms. Rearming from "now" ends near 480 ms.
+    const auto elapsed = std::chrono::steady_clock::now() - begin;
+    EXPECT_GE(elapsed, 400ms);
+    EXPECT_LT(elapsed, 440ms);
+}
+
+TEST_F(TimerFixture, zeroIntervalTimerFiresOncePerLoopPass)
+{
+    Timer timer;
+    int count = 0;
+    timer.timeout.connect([&]() { ++count; });
+    timer.start(0);
+
+    timer.ownerEventLoop()->runPendingWork();
+    EXPECT_EQ(count, 1);
+    timer.ownerEventLoop()->runPendingWork();
+    EXPECT_EQ(count, 2);
+}

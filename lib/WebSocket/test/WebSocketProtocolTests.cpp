@@ -362,11 +362,15 @@ TEST_F(WebSocketProtocolFixture, DataAfterCloseIsIgnored)
 TEST_F(WebSocketProtocolFixture, LargeEchoIsFullyFlushedBeforeCloseEcho)
 {
     // The server queues a large echo and then a Close echo; closing the TCP
-    // socket must not drop the bytes still waiting in the write queue.
+    // socket must not drop the bytes still waiting in the write queue. The
+    // session ends when the server closes; the long timeout is for sanitizers.
     const std::string big(8 * 1024 * 1024, 'z');
-    const auto r = run(concat({rawFrame(true, OpCode::Text, text(big)),
-                               rawFrame(true, OpCode::Close, closePayload(1000))}),
-                       {}, {}, 5000ms, /*echo=*/true);
+    const auto r =
+        run(concat({rawFrame(true, OpCode::Text, text(big)), rawFrame(true, OpCode::Close, closePayload(1000))}),
+            {},
+            {},
+            30000ms,
+            /*echo=*/true);
     ASSERT_EQ(r.frames.size(), 2u);
     EXPECT_EQ(r.frames[0].opcode, OpCode::Text);
     EXPECT_EQ(r.frames[0].payload.size(), big.size());

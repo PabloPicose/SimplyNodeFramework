@@ -108,7 +108,6 @@ Application::~Application()
     m_logger->stop();
     // Clearing the event-loops map destroys each EventLoop, whose destructor
     // deletes its root nodes (and their subtrees) in the correct owner thread.
-    // It also stops and joins each EventLoop's I/O thread.
     m_eventLoops.clear();
     // Stop memory tracking last, so that it covers the whole shutdown.
     snf::profiler::detail::disableMemoryTracker();

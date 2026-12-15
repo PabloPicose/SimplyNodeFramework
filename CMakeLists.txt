@@ -33,6 +33,9 @@ option(SNF_ENABLE_MYSQL
 option(SNF_ENABLE_SNMP
     "Build the SNFSnmp module (requires net-snmp / libsnmp-dev)"
     OFF)
+option(SNF_ENABLE_SSL
+    "Build the SNFSsl module (requires OpenSSL 1.1.1 or newer)"
+    OFF)
 option(SNF_ENABLE_PROFILING
     "Build the SNFProfiler module (profiling with WebSocket dashboard)"
     OFF)
@@ -93,10 +96,13 @@ if(NOT SNF_WEB_ASSEMBLY)
     if(SNF_ENABLE_SNMP)
         add_subdirectory(lib/Snmp)
     endif()
+    if(SNF_ENABLE_SSL)
+        add_subdirectory(lib/Ssl)
+    endif()
 endif()
 
-# SNFWebSocket provides non-TLS ws:// client support on all platforms.
-# Its server and manual framing backend are native-only.
+# SNFWebSocket provides ws:// client support on all platforms, and wss:// with
+# SNF_ENABLE_SSL. Its server and manual framing backend are native-only.
 add_subdirectory(lib/WebSocket)
 
 if(SNF_ENABLE_PROFILING AND NOT SNF_WEB_ASSEMBLY)
@@ -169,6 +175,11 @@ snf_install_package_config(SNFCore)
 snf_install_package_config(SNFNetwork)
 snf_install_package_config(SNFJson)
 snf_install_package_config(SNFDatabase)
+if(TARGET SNFSsl)
+    set(SNF_WEBSOCKET_HAS_SSL ON)
+else()
+    set(SNF_WEBSOCKET_HAS_SSL OFF)
+endif()
 snf_install_package_config(SNFWebSocket)
 
 # ── Package config: native-only modules ──────────────────────────────────────
@@ -181,6 +192,10 @@ if(NOT SNF_WEB_ASSEMBLY)
     # when net-snmp is unavailable and lib/Snmp returns early.
     if(TARGET SNFSnmp)
         snf_install_package_config(SNFSnmp)
+    endif()
+
+    if(TARGET SNFSsl)
+        snf_install_package_config(SNFSsl)
     endif()
 endif()
 

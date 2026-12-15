@@ -40,7 +40,7 @@ jobs:
             base-devel git cmake ninja pkgconf \
             wayland wayland-protocols libxkbcommon \
             libx11 libxrandr libxinerama libxcursor libxi \
-            mesa sqlite mariadb-libs mariadb-clients
+            mesa sqlite openssl mariadb-libs mariadb-clients
 
       - name: Make mysqlclient pkg-config available
         run: |

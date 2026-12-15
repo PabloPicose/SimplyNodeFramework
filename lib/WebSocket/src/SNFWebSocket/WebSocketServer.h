@@ -25,7 +25,7 @@ class WebSocket;
 /**
  * @class WebSocketServer
  * @ingroup SNFWebSocket
- * @brief Listens for `ws://` clients and queues completed WebSocket connections.
+ * @brief Listens for `ws://` or `wss://` clients and queues completed WebSocket connections.
  *
  * The server accepts TCP clients, validates the WebSocket Upgrade handshake,
  * sends the server handshake response, and emits `newConnection` once a
@@ -33,11 +33,26 @@ class WebSocket;
  *
  * Connections accepted elsewhere (e.g. by `HttpServer` on its own port) can be
  * adopted with `handleUpgrade()`; this works with or without `listen()`.
+ *
+ * For `wss://`, hand the server a configured `SslServer` (module SNFSsl):
+ *
+ * @code
+ * auto tls = std::make_unique<snf::SslServer>();
+ * tls->setSslConfiguration(configuration);
+ * snf::WebSocketServer server(std::move(tls));
+ * server.listen(snf::HostAddress::LocalHost, 8443);
+ * @endcode
  */
 class WebSocketServer : public Node
 {
 public:
     explicit WebSocketServer(Node* parent = nullptr);
+
+    /**
+     * @brief Constructs a server that accepts its connections from @p server.
+     * @param server Not listening yet, never null. The WebSocket server owns it.
+     */
+    explicit WebSocketServer(std::unique_ptr<TcpServer> server, Node* parent = nullptr);
     ~WebSocketServer() override;
 
     void update() override {}

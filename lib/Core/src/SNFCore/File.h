@@ -7,11 +7,11 @@
  */
 
 #include <cstdint>
-#include <cstdio>
 #include <optional>
 #include <string>
 
 #include "SNFCore/ByteArray.h"
+#include "SNFCore/FileDescriptor.h"
 #include "SNFCore/Node.h"
 #include "SNFCore/Result.h"
 
@@ -87,6 +87,14 @@ public:
     /** @brief Like readAll(), but returns why the file could not be read. */
     static Result<ByteArray, Error> tryReadAll(const std::string& filePath);
     static bool readAll(const std::string& filePath, ByteArray& output);
+    /**
+     * @brief Replaces the content of @p filePath.
+     *
+     * The data is written and synced to a temporary file that is then renamed over the target, so a
+     * crash leaves the old content or the new one. The permissions are kept and symbolic links are
+     * followed; other hard links keep the old content. A file without write permission is not replaced. Devices, pipes
+     * and files whose directory does not allow creating the temporary are overwritten in place.
+     */
     static bool writeAll(const std::string& filePath, const ByteArray& data);
     static bool remove(const std::string& filePath);
 
@@ -101,7 +109,7 @@ private:
 
 private:
     std::string m_filePath;
-    std::FILE* m_handle = nullptr;
+    FileDescriptor m_file;
     OpenMode m_openMode = OpenMode::NotOpen;
     bool m_readable = false;
     bool m_writable = false;

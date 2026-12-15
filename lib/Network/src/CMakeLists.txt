@@ -11,7 +11,6 @@ set(SNFNETWORK_HEADERS
 
 if(NOT SNF_WEB_ASSEMBLY)
     list(APPEND SNFNETWORK_SOURCES
-    "${SNFNETWORK_DIR}/IOEvent.cpp"
     "${SNFNETWORK_DIR}/TcpSocket.cpp"
     "${SNFNETWORK_DIR}/TcpServer.cpp"
     "${SNFNETWORK_DIR}/LocalSocket.cpp"

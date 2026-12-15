@@ -241,7 +241,6 @@ void Timer::dispatchTimeout(std::uint64_t generation)
 {
     bool shouldEmit = false;
     bool shouldReschedule = false;
-    Duration nextInterval = Duration::zero();
     std::uint64_t nextGeneration = 0;
     std::chrono::steady_clock::time_point nextDeadline;
     {
@@ -255,11 +254,19 @@ void Timer::dispatchTimeout(std::uint64_t generation)
             m_active = false;
             ++m_generation;
         } else {
-            nextInterval = sanitizeInterval(m_interval);
+            // Advance from the previous deadline so that late dispatches do not
+            // accumulate. Ticks already missed are skipped, keeping the phase.
+            const Duration period = sanitizeInterval(m_interval);
+            const auto now = nowOf(ownerExecutor());
+            nextDeadline = m_deadline + period;
+            if (period == Duration::zero()) {
+                nextDeadline = now;
+            } else if (nextDeadline <= now) {
+                nextDeadline += ((now - nextDeadline) / period + 1) * period;
+            }
+            m_deadline = nextDeadline;
             shouldReschedule = true;
             nextGeneration = ++m_generation;
-            nextDeadline = nowOf(ownerExecutor()) + nextInterval;
-            m_deadline = nextDeadline;
         }
     }
 

@@ -38,6 +38,10 @@ exact signatures. Everything is in `namespace snf` (widgets in `snf::widgets`).
 | Byte buffer with a read offset | `ByteArray` | `<SNFCore/ByteArray.h>` |
 | Read-only view of contiguous data | `Span<const T>` | `<SNFCore/Span.h>` |
 | Read, write, remove files | `File` | `<SNFCore/File.h>` |
+| Watch your own file descriptor (Linux) | `IOEvent` | `<SNFCore/IOEvent.h>` |
+| Base of your own byte stream device (Linux) | `StreamDevice` | `<SNFCore/StreamDevice.h>` |
+| Read or write one end of a pipe (Linux) | `Pipe` | `<SNFCore/Pipe.h>` |
+| Own a POSIX file descriptor | `FileDescriptor` | `<SNFCore/FileDescriptor.h>` |
 | Temporary file | `TempFile` | `<SNFCore/TempFile.h>` |
 | INI configuration | `IniParser` | `<SNFCore/IniParser.h>` |
 | Command line arguments | `CommandLineParser` | `<SNFCore/CommandLineParser.h>` |
@@ -79,7 +83,6 @@ Application code rarely needs these: `<SNFCore/Executor.h>`, `<SNFCore/Strand.h>
 | Received UDP datagram | `NetworkDatagram` | `<SNFNetwork/NetworkDatagram.h>` |
 | Unix domain sockets | `LocalServer`, `LocalSocket` | `<SNFNetwork/LocalServer.h>`, `<SNFNetwork/LocalSocket.h>` |
 | Host or address | `HostAddress` | `<SNFNetwork/HostAddress.h>` |
-| Watch your own file descriptor | `IOEvent` | `<SNFNetwork/IOEvent.h>` |
 
 `<SNFNetwork/ByteArray.h>` only forwards to `<SNFCore/ByteArray.h>`.
 
@@ -101,6 +104,19 @@ Application code rarely needs these: `<SNFCore/Executor.h>`, `<SNFCore/Strand.h>
 
 Internal: `<SNFWebSocket/WebSocketBackend.h>`, `<SNFWebSocket/WebSocketFrame.h>`,
 `<SNFWebSocket/WebSocketHandshake.h>`.
+
+## SNFSsl (`SNF_ENABLE_SSL`, Linux)
+
+| Need | Use | Header |
+| --- | --- | --- |
+| TLS client or accepted socket, STARTTLS | `SslSocket` | `<SNFSsl/SslSocket.h>` |
+| TLS server | `SslServer` | `<SNFSsl/SslServer.h>` |
+| Certificates, key and verification settings | `SslConfiguration` | `<SNFSsl/SslConfiguration.h>` |
+| Certificate and private key | `SslCertificate`, `SslKey` | `<SNFSsl/SslCertificate.h>`, `<SNFSsl/SslKey.h>` |
+| Verification failure | `SslError` | `<SNFSsl/SslError.h>` |
+
+HTTPS and `wss://` server: pass an `SslServer` to the `HttpServer` or `WebSocketServer` constructor.
+`wss://` client: `WebSocket::connectToHostEncrypted()`.
 
 ## SNFJson
 

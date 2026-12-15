@@ -46,9 +46,12 @@ struct WebSocketServer::PendingUpgrade {
     Connection errorConnection;
 };
 
-WebSocketServer::WebSocketServer(Node* parent)
-    : Node(parent), m_tcpServer(std::make_unique<TcpServer>())
+WebSocketServer::WebSocketServer(Node* parent) : WebSocketServer(std::make_unique<TcpServer>(), parent) {}
+
+WebSocketServer::WebSocketServer(std::unique_ptr<TcpServer> server, Node* parent)
+    : Node(parent), m_tcpServer(std::move(server))
 {
+    m_tcpServer->setParent(nullptr);  // Owned by m_tcpServer only.
     m_tcpServer->newConnection.connect([this]() { handleTcpNewConnection(); });
     m_tcpServer->errorOccurred.connect([this](const std::string& errorMessage) {
         handleTcpServerError(errorMessage);
@@ -136,7 +139,13 @@ void WebSocketServer::handleTcpNewConnection()
             continue;
         }
 
-        adoptPending(std::move(socket));
+        auto pending = adoptPending(std::move(socket));
+
+        // An encrypted socket can arrive with data already read, or already closed.
+        handlePendingReadyRead(pending);
+        if (pending->socket && pending->socket->state() != TcpSocketState::Connected) {
+            handlePendingDisconnected(pending);
+        }
     }
 }
 

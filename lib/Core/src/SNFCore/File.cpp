@@ -1,10 +1,16 @@
 #include "SNFCore/File.h"
 
-#include <cerrno>
-#include <cstring>
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
 #include <utility>
-#include <vector>
 
 namespace snf {
 
@@ -29,41 +35,29 @@ std::string systemErrorString(const std::string& prefix, const std::string& file
     return error;
 }
 
-const char* modeString(File::OpenMode mode, bool& readable, bool& writable)
+/** @brief open(2) flags of @p mode, or -1 if it asks for no access. */
+int openFlags(File::OpenMode mode, bool& readable, bool& writable)
 {
     const bool append = hasMode(mode, File::OpenMode::Append);
     const bool truncate = hasMode(mode, File::OpenMode::Truncate);
-    bool read = hasMode(mode, File::OpenMode::ReadOnly);
-    bool write = hasMode(mode, File::OpenMode::WriteOnly);
+    readable = hasMode(mode, File::OpenMode::ReadOnly);
+    writable = hasMode(mode, File::OpenMode::WriteOnly) || append || truncate;
 
-    if (append || truncate) {
-        write = true;
+    if (! readable && ! writable) {
+        return -1;
     }
 
-    readable = read;
-    writable = write;
-
+    const int access = readable ? (writable ? O_RDWR : O_RDONLY) : O_WRONLY;
     if (append) {
-        return read ? "a+b" : "ab";
+        return access | O_CREAT | O_APPEND;
     }
 
-    if (truncate) {
-        return read ? "w+b" : "wb";
+    // Writing without reading replaces the content; ReadWrite needs an existing file.
+    if (truncate || ! readable) {
+        return access | O_CREAT | O_TRUNC;
     }
 
-    if (read && write) {
-        return "r+b";
-    }
-
-    if (write) {
-        return "wb";
-    }
-
-    if (read) {
-        return "rb";
-    }
-
-    return nullptr;
+    return access;
 }
 
 std::optional<std::uintmax_t> sizeForPath(const std::string& filePath)
@@ -78,43 +72,66 @@ std::optional<std::uintmax_t> sizeForPath(const std::string& filePath)
     return static_cast<std::uintmax_t>(status.st_size);
 }
 
-std::optional<ByteArray> readAllFromHandle(std::FILE* handle, bool flushBeforeRead)
+/**
+ * @brief Reads until end of file: the size that stat() reports is wrong for /proc and /sys.
+ *
+ * With @p fromStart the whole file is read and the file position does not move.
+ */
+std::optional<ByteArray> readToEnd(const FileDescriptor& file, bool fromStart)
 {
-    if (flushBeforeRead && std::fflush(handle) != 0) {
-        return std::nullopt;
+    // A character device may have no end (/dev/zero, a terminal): it has no content to return.
+    struct stat status{};
+    if (::fstat(file.get(), &status) == 0 && S_ISCHR(status.st_mode)) {
+        return ByteArray();
     }
 
-    const long originalPosition = std::ftell(handle);
-    if (originalPosition < 0) {
-        return std::nullopt;
-    }
+    ByteArray::Storage storage;
+    std::byte buffer[16384];
+    while (true) {
+        ssize_t count = 0;
+        if (fromStart) {
+            do {
+                count = ::pread(file.get(), buffer, sizeof(buffer), static_cast<off_t>(storage.size()));
+            } while (count < 0 && errno == EINTR);
+        } else {
+            count = file.read(buffer, sizeof(buffer));
+        }
 
-    if (std::fseek(handle, 0, SEEK_END) != 0) {
-        return std::nullopt;
-    }
-
-    const long endPosition = std::ftell(handle);
-    if (endPosition < 0) {
-        return std::nullopt;
-    }
-
-    if (std::fseek(handle, 0, SEEK_SET) != 0) {
-        return std::nullopt;
-    }
-
-    ByteArray::Storage storage(static_cast<std::size_t>(endPosition));
-    if (! storage.empty()) {
-        const std::size_t read = std::fread(storage.data(), 1, storage.size(), handle);
-        if (read != storage.size()) {
+        if (count < 0) {
             return std::nullopt;
         }
+        if (count == 0) {
+            return ByteArray(std::move(storage));
+        }
+        storage.insert(storage.end(), buffer, buffer + count);
     }
+}
 
-    if (std::fseek(handle, originalPosition, SEEK_SET) != 0) {
-        return std::nullopt;
+bool writeData(const FileDescriptor& file, const ByteArray& data)
+{
+    const std::size_t size = data.remainingSize();
+    return size == 0 || file.writeAll(data.remainingData(), size);
+}
+
+/** @brief Truncates and rewrites @p path. A crash in the middle leaves it incomplete. */
+bool writeInPlace(const std::string& path, const ByteArray& data)
+{
+    const FileDescriptor file = FileDescriptor::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC);
+    return file.isValid() && writeData(file, data);
+}
+
+/** @brief The file that writing to @p path would modify, following symbolic links. */
+std::string resolveLinks(std::string path)
+{
+    for (int depth = 0; depth < 40; ++depth) {
+        std::error_code error;
+        const std::filesystem::path target = std::filesystem::read_symlink(path, error);
+        if (error) {
+            break;
+        }
+        path = target.is_absolute() ? target.string() : (std::filesystem::path(path).parent_path() / target).string();
     }
-
-    return ByteArray(std::move(storage));
+    return path;
 }
 
 }  // namespace
@@ -163,15 +180,15 @@ bool File::open(OpenMode mode)
 
     bool readable = false;
     bool writable = false;
-    const char* modeText = modeString(mode, readable, writable);
-    if (modeText == nullptr) {
+    const int flags = openFlags(mode, readable, writable);
+    if (flags < 0) {
         setError(FileError::OpenFailed, "Invalid file open mode");
         return false;
     }
 
     errno = 0;
-    m_handle = std::fopen(m_filePath.c_str(), modeText);
-    if (m_handle == nullptr) {
+    m_file = FileDescriptor::open(m_filePath.c_str(), flags);
+    if (! m_file.isValid()) {
         setError(FileError::OpenFailed, systemErrorString("Failed to open file", m_filePath));
         m_openMode = OpenMode::NotOpen;
         m_readable = false;
@@ -188,20 +205,14 @@ bool File::open(OpenMode mode)
 
 void File::close()
 {
-    if (m_handle != nullptr) {
-        std::fclose(m_handle);
-        m_handle = nullptr;
-    }
+    m_file.reset();
 
     m_openMode = OpenMode::NotOpen;
     m_readable = false;
     m_writable = false;
 }
 
-bool File::isOpen() const noexcept
-{
-    return m_handle != nullptr;
-}
+bool File::isOpen() const noexcept { return m_file.isValid(); }
 
 bool File::exists() const
 {
@@ -239,7 +250,7 @@ std::optional<ByteArray> File::readAll()
     }
 
     errno = 0;
-    auto result = readAllFromHandle(m_handle, canWrite());
+    auto result = readToEnd(m_file, true);
     if (! result.has_value()) {
         setError(FileError::ReadFailed, systemErrorString("Failed to read file", m_filePath));
         return std::nullopt;
@@ -279,9 +290,7 @@ bool File::write(const ByteArray& data)
     }
 
     errno = 0;
-    const auto* bytes = reinterpret_cast<const unsigned char*>(data.remainingData());
-    const std::size_t written = std::fwrite(bytes, 1, size, m_handle);
-    if (written != size) {
+    if (! writeData(m_file, data)) {
         setError(FileError::WriteFailed, systemErrorString("Failed to write file", m_filePath));
         return false;
     }
@@ -297,12 +306,7 @@ bool File::flush()
         return false;
     }
 
-    errno = 0;
-    if (std::fflush(m_handle) != 0) {
-        setError(FileError::FlushFailed, systemErrorString("Failed to flush file", m_filePath));
-        return false;
-    }
-
+    // Writes are not buffered in the process, so there is nothing left to hand over.
     clearError();
     return true;
 }
@@ -369,28 +373,17 @@ Result<ByteArray, File::Error> File::tryReadAll(const std::string& filePath)
     }
 
     errno = 0;
-    std::FILE* handle = std::fopen(filePath.c_str(), "rb");
-    if (handle == nullptr) {
+    const FileDescriptor file = FileDescriptor::open(filePath.c_str(), O_RDONLY);
+    if (! file.isValid()) {
         return ReadResult::err({FileError::OpenFailed, systemErrorString("Failed to open file", filePath)});
     }
 
-    // fopen() accepts a directory, whose reported size is not the size of any content.
-    struct stat status{};
-    if (::fstat(::fileno(handle), &status) == 0 && S_ISDIR(status.st_mode)) {
-        std::fclose(handle);
-        errno = EISDIR;
+    errno = 0;
+    auto content = readToEnd(file, false);
+    if (! content) {
         return ReadResult::err({FileError::ReadFailed, systemErrorString("Failed to read file", filePath)});
     }
 
-    errno = 0;
-    auto content = readAllFromHandle(handle, false);
-    if (! content) {
-        Error error{FileError::ReadFailed, systemErrorString("Failed to read file", filePath)};
-        std::fclose(handle);
-        return ReadResult::err(std::move(error));
-    }
-
-    std::fclose(handle);
     return ReadResult::ok(std::move(*content));
 }
 
@@ -411,22 +404,66 @@ bool File::writeAll(const std::string& filePath, const ByteArray& data)
         return false;
     }
 
-    errno = 0;
-    std::FILE* handle = std::fopen(filePath.c_str(), "wb");
-    if (handle == nullptr) {
+    const std::string target = resolveLinks(filePath);
+
+    struct stat status{};
+    const bool exists = ::stat(target.c_str(), &status) == 0;
+
+    // Renaming over a device or a pipe would replace it with a regular file.
+    if (exists && ! S_ISREG(status.st_mode)) {
+        return writeInPlace(target, data);
+    }
+
+    // The rename only asks for permission on the directory: respect the one of the file.
+    if (exists && ::faccessat(AT_FDCWD, target.c_str(), W_OK, AT_EACCESS) != 0) {
         return false;
     }
 
-    bool ok = true;
-    const std::size_t size = data.remainingSize();
-    if (size > 0) {
-        const auto* bytes = reinterpret_cast<const unsigned char*>(data.remainingData());
-        ok = std::fwrite(bytes, 1, size, handle) == size;
+    // Not named after the target, which may leave no room for a suffix.
+    static std::atomic<unsigned> counter{0};
+    const std::filesystem::path parent = std::filesystem::path(target).parent_path();
+    const std::string directoryPath = parent.empty() ? "." : parent.string();
+
+    // Private until it gets the permissions of the file it replaces.
+    const mode_t mode = exists ? 0600 : 0666;
+    std::string temporary;
+    FileDescriptor file;
+    do {
+        temporary =
+            directoryPath + "/.snf-tmp-" + std::to_string(::getpid()) + "-" + std::to_string(counter.fetch_add(1));
+        file = FileDescriptor::open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL, mode);
+    } while (! file.isValid() && errno == EEXIST);
+
+    if (! file.isValid()) {
+        // The directory does not take new files (read-only, /proc, /sys). Other errors, such as a
+        // full disk, must not truncate the file.
+        const bool notAllowed = errno == EACCES || errno == EPERM || errno == EROFS || errno == ENOENT;
+        return notAllowed && writeInPlace(target, data);
     }
 
-    ok = std::fflush(handle) == 0 && ok;
-    ok = std::fclose(handle) == 0 && ok;
-    return ok;
+    bool ok = true;
+    if (exists) {
+        // Best effort: only a privileged process can give the file back to another owner.
+        if (::fchown(file.get(), status.st_uid, status.st_gid) != 0) {
+            errno = 0;
+        }
+        ok = ::fchmod(file.get(), status.st_mode & 07777) == 0;
+    }
+
+    ok = ok && writeData(file, data) && ::fsync(file.get()) == 0;
+    file.reset();
+    ok = ok && std::rename(temporary.c_str(), target.c_str()) == 0;
+    if (! ok) {
+        ::unlink(temporary.c_str());
+        return false;
+    }
+
+    // Makes the rename durable. The file is already complete if this fails.
+    const FileDescriptor directory = FileDescriptor::open(directoryPath.c_str(), O_RDONLY | O_DIRECTORY);
+    if (directory.isValid()) {
+        ::fsync(directory.get());
+    }
+    return true;
 }
 
 bool File::remove(const std::string& filePath)

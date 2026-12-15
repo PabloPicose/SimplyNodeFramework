@@ -1,13 +1,13 @@
-#include "SNFNetwork/IOEvent.h"
+#include "SNFCore/IOEvent.h"
+
+#include <sys/epoll.h>
+#include <unistd.h>
+
+#include <cerrno>
 
 #include "SNFCore/EventLoop.h"
 #include "SNFCore/Executor.h"
 #include "SNFCore/NodePtr.h"
-
-#include <cerrno>
-
-#include <sys/epoll.h>
-#include <unistd.h>
 
 namespace snf {
 
@@ -58,9 +58,7 @@ void IOEvent::setDescriptor(int fd)
         }
 
         if (wasActive && currentFd >= 0) {
-            owner->registerIO(currentFd,
-                             interestToNative(interest()),
-                             makeDispatchCallback(currentFd, generation));
+            owner->registerIO(currentFd, interestToNative(interest()), makeDispatchCallback(currentFd, generation));
         }
     }
 

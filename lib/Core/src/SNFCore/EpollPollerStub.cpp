@@ -8,8 +8,8 @@
  *
  * This stub fulfils the EpollPoller contract so that SNFCore compiles
  * cleanly with Emscripten:
- *   - addOrUpdate(), remove(), wakeUp(), and drainWakeupFd() are no-ops.
- *   - wait() returns an empty event list immediately regardless of timeout.
+ *   - addOrUpdate(), remove(), and drainWakeupFd() are no-ops.
+ *   - wait() never reports events. It blocks until wakeUp() or the timeout.
  *
  * Raw file-descriptor I/O registered on an EventLoop (registerIO /
  * modifyIO / unregisterIO) is accepted at the API level but has no
@@ -17,6 +17,8 @@
  * event processing is EventLoop::runPendingWork(), called from within
  * the Emscripten main-loop callback.
  */
+
+#include <chrono>
 
 #include "SNFCore/EpollPoller.h"
 
@@ -30,10 +32,30 @@ void EpollPoller::addOrUpdate(int /*fd*/, std::uint32_t /*events*/) {}
 
 void EpollPoller::remove(int /*fd*/) {}
 
-void EpollPoller::wakeUp() {}
-
-std::vector<EpollPoller::Event> EpollPoller::wait(int /*timeoutMs*/)
+void EpollPoller::wakeUp()
 {
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_wakeupPending = true;
+    }
+    m_condition.notify_one();
+}
+
+std::vector<EpollPoller::Event> EpollPoller::wait(int timeoutMs)
+{
+    // A zero timeout is a poll: leave any pending wakeUp() for the blocking wait.
+    if (timeoutMs == 0) {
+        return {};
+    }
+
+    std::unique_lock<std::mutex> lock(m_mutex);
+    const auto woken = [this]() { return m_wakeupPending; };
+    if (timeoutMs < 0) {
+        m_condition.wait(lock, woken);
+    } else {
+        m_condition.wait_for(lock, std::chrono::milliseconds(timeoutMs), woken);
+    }
+    m_wakeupPending = false;
     return {};
 }
 

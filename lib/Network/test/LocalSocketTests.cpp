@@ -113,6 +113,9 @@ public:
     Application* app = nullptr;
 };
 
+// Socket signals are delivered in a later turn of the loop.
+void runPendingWork() { Application::instance()->getOrCreateCurrentThreadEventLoop()->runPendingWork(); }
+
 }  // namespace
 
 // ============================================================================
@@ -134,6 +137,8 @@ TEST_F(LocalSocketPlainFixture, connectToNonExistentPathEmitsError)
 
     socket.connectToPath("/tmp/snf_no_such_socket_XXXXXX.sock");
 
+    runPendingWork();
+
     // Error state must be set synchronously (path doesn't exist).
     EXPECT_EQ(socket.state(), LocalSocketState::Error);
     EXPECT_FALSE(receivedError.empty());
@@ -148,6 +153,7 @@ TEST_F(LocalSocketPlainFixture, connectToTooLongPathEmitsError)
 
     // 108 chars exceeds the 107-byte limit for sun_path on Linux.
     socket.connectToPath(std::string(108, 'x'));
+    runPendingWork();
 
     EXPECT_TRUE(gotError);
     EXPECT_EQ(socket.state(), LocalSocketState::Error);
@@ -229,6 +235,8 @@ TEST_F(LocalSocketExternalFixture, connectToPathSucceeds)
     socket.connectToPath(m_serverPath);
 
     // UNIX domain sockets connect synchronously.
+    EXPECT_EQ(socket.state(), LocalSocketState::Connected);
+    runPendingWork();
     EXPECT_TRUE(connectedSignal);
     EXPECT_EQ(socket.state(), LocalSocketState::Connected);
 }
@@ -241,11 +249,13 @@ TEST_F(LocalSocketExternalFixture, closeTransitionsToDisconnected)
     socket.connected.connect([&] { connectedSignal = true; });
     socket.connectToPath(m_serverPath);
 
+    runPendingWork();
     ASSERT_TRUE(connectedSignal);
 
     bool disconnectedSignal = false;
     socket.disconnected.connect([&] { disconnectedSignal = true; });
     socket.close();
+    runPendingWork();
 
     EXPECT_EQ(socket.state(), LocalSocketState::Disconnected);
     EXPECT_TRUE(disconnectedSignal);
@@ -261,8 +271,10 @@ TEST_F(LocalSocketExternalFixture, disconnectedSignalEmittedOnClose)
     socket.connected.connect([&] { connectedSignal = true; });
     socket.connectToPath(m_serverPath);
 
+    runPendingWork();
     ASSERT_TRUE(connectedSignal);
     socket.close();
+    runPendingWork();
     EXPECT_TRUE(disconnected);
 }
 
@@ -354,11 +366,12 @@ TEST_F(LocalSocketFixture, connectAndReceiveConnectedSignal)
     bool connectedSignal = false;
     client.connected.connect([&] { connectedSignal = true; });
 
-    // UNIX domain sockets connect synchronously — signal fires before app->run().
+    // UNIX domain sockets connect synchronously; the signal comes with the loop.
     client.connectToPath(m_serverPath);
 
-    EXPECT_TRUE(connectedSignal);
     EXPECT_EQ(client.state(), LocalSocketState::Connected);
+    runPendingWork();
+    EXPECT_TRUE(connectedSignal);
 
     // Give the server one pass to accept (cleanup).
     Timer t;
@@ -593,6 +606,7 @@ TEST_F(LocalSocketPlainFixture, queuedByteArraysFlushInFifoOrder)
         }
     }
 
+    runPendingWork();
     ::close(descriptors[1]);
 
     ASSERT_EQ(received.size(), firstSize + secondSize + thirdSize);
@@ -650,7 +664,10 @@ TEST_F(LocalSocketPlainFixture, closeClearsPendingByteArrayQueue)
     ::close(descriptors[1]);
 
     EXPECT_EQ(socket.state(), LocalSocketState::Disconnected);
-    EXPECT_EQ(totalBytesWritten, received.size());
+    // close() sends what fits without waiting and drops the rest.
+    runPendingWork();
+    EXPECT_EQ(socket.bytesToWrite(), 0u);
+    EXPECT_LE(totalBytesWritten, received.size());
     EXPECT_LT(received.size(), first.size() + second.size());
     EXPECT_TRUE(std::all_of(received.begin(), received.end(),
                             [](std::uint8_t byte) { return byte == static_cast<std::uint8_t>('A'); }));
@@ -742,4 +759,91 @@ TEST_F(LocalSocketPlainFixture, disconnectSignalOnServerClose)
 
     delete accepted;
     server.close();
+}
+
+namespace {
+
+void recordEvents(LocalSocket& socket, std::vector<std::string>& events)
+{
+    socket.errorOccurred.connect([&events](const std::string& message) { events.push_back(message); });
+    socket.disconnected.connect([&events]() { events.push_back("disconnected"); });
+}
+
+void pumpUntilTwoEvents(Application& app, const std::vector<std::string>& events)
+{
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (events.size() < 2 && std::chrono::steady_clock::now() < deadline) {
+        app.getOrCreateCurrentThreadEventLoop()->runPendingWork();
+        std::this_thread::sleep_for(1ms);
+    }
+}
+
+}  // namespace
+
+TEST_F(LocalSocketPlainFixture, failedSendReportsAnErrorThenDisconnects)
+{
+    int fds[2] = {-1, -1};
+    ASSERT_EQ(::socketpair(AF_UNIX, SOCK_STREAM, 0, fds), 0);
+    LocalSocket socket(fds[0]);
+    std::vector<std::string> events;
+    recordEvents(socket, events);
+
+    ::close(fds[1]);
+    socket.write(std::string("lost"));
+
+    pumpUntilTwoEvents(*app, events);
+    EXPECT_EQ(events, (std::vector<std::string>{"send() failed: Broken pipe", "disconnected"}));
+    EXPECT_EQ(socket.state(), LocalSocketState::Disconnected);
+}
+
+// A peer that writes and closes at once reports data and hang-up in one wakeup.
+TEST(LocalSocketPeerClose, DataSentJustBeforeCloseIsDelivered)
+{
+    Application app(0, nullptr);
+
+    int fds[2] = {-1, -1};
+    ASSERT_EQ(::socketpair(AF_UNIX, SOCK_STREAM, 0, fds), 0);
+
+    LocalSocket socket(fds[0]);
+    ASSERT_EQ(::send(fds[1], "bye", 3, MSG_NOSIGNAL), 3);
+    ::close(fds[1]);
+
+    std::string received;
+    socket.readyRead.connect([&]() {
+        const ByteArray data = socket.readAll();
+        received.append(reinterpret_cast<const char*>(data.remainingData()), data.remainingSize());
+    });
+    socket.disconnected.connect([&]() { app.quit(); });
+
+    Timer timer;
+    armShutdown(timer, 2s);
+    app.run();
+
+    EXPECT_EQ(received, "bye");
+    EXPECT_EQ(socket.state(), LocalSocketState::Disconnected);
+}
+
+// Reading must stop when there is nothing left, or a blocking socket holds the loop forever.
+TEST(LocalSocketBlocking, receivingDataDoesNotBlockTheLoop)
+{
+    Application app(0, nullptr);
+
+    int fds[2] = {-1, -1};
+    ASSERT_EQ(::socketpair(AF_UNIX, SOCK_STREAM, 0, fds), 0);
+
+    LocalSocket socket(fds[0], true);
+    std::string received;
+    socket.readyRead.connect([&]() {
+        received += socket.readAll().toString();
+        app.quit();
+    });
+    ASSERT_EQ(::send(fds[1], "hi", 2, MSG_NOSIGNAL), 2);
+
+    Timer timer;
+    armShutdown(timer, 2s);
+    app.run();
+
+    EXPECT_EQ(received, "hi");
+    socket.close();
+    ::close(fds[1]);
 }

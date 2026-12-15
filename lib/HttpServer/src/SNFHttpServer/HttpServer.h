@@ -44,9 +44,18 @@ class TcpSocket;
  * Note: HTTP/1.1 without persistence; each request closes the connection.
  *       Not suitable for production use; designed for local development only.
  *
+ * For HTTPS, hand the server a configured `SslServer` (module SNFSsl):
+ *
+ * @code
+ * auto tls = std::make_unique<snf::SslServer>();
+ * tls->setSslConfiguration(configuration);
+ * snf::HttpServer server(std::move(tls));
+ * server.listen(snf::HostAddress::LocalHost, 8443);
+ * @endcode
+ *
  * @code
  * HttpServer server;
- * 
+ *
  * server.on_started.connect([](uint16_t port) {
  *     std::cout << "Server started on port " << port << "\n";
  * });
@@ -90,6 +99,12 @@ public:
 
     /** @brief Constructs an HTTP server, optionally attaching to @p parent. */
     explicit HttpServer(Node* parent = nullptr);
+
+    /**
+     * @brief Constructs a server that accepts its connections from @p server.
+     * @param server Not listening yet, never null. The HTTP server owns it.
+     */
+    explicit HttpServer(std::unique_ptr<TcpServer> server, Node* parent = nullptr);
     ~HttpServer() override;
 
     /** @brief Node update method (required by Node interface). */

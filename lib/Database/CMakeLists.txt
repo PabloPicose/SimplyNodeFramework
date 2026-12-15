@@ -18,7 +18,6 @@ set(SNFDATABASE_HEADERS
     "${SNFDATABASE_DIR}/SqlDatabaseProvider.h"
     "${SNFDATABASE_DIR}/SqlQuery.h"
     "${SNFDATABASE_DIR}/SqlTableModel.h"
-    "${SNFDATABASE_DIR}/MySqlDatabaseManager.h"
 )
 
 if(SNF_ENABLE_SQLITE)
@@ -95,6 +94,7 @@ if(SNF_ENABLE_MYSQL)
 
     list(APPEND SNFDATABASE_HEADERS
         "${SNFDATABASE_DIR}/MySqlDatabase.h"
+        "${SNFDATABASE_DIR}/MySqlDatabaseManager.h"
     )
 
     target_compile_definitions(SNFDatabase PUBLIC SNF_ENABLE_MYSQL)

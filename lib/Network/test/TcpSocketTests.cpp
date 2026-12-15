@@ -1,4 +1,13 @@
+#include <SNFCore/Application.h>
+#include <SNFCore/EventLoop.h>
+#include <SNFCore/Timer.h>
+#include <SNFNetwork/ByteArray.h>
+#include <SNFNetwork/TcpServer.h>
+#include <SNFNetwork/TcpSocket.h>
 #include <gtest/gtest.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
@@ -10,16 +19,6 @@
 #include <string_view>
 #include <thread>
 #include <vector>
-
-#include <SNFCore/Application.h>
-#include <SNFCore/EventLoop.h>
-#include <SNFCore/Timer.h>
-#include <SNFNetwork/ByteArray.h>
-#include <SNFNetwork/TcpServer.h>
-#include <SNFNetwork/TcpSocket.h>
-
-#include <sys/socket.h>
-#include <unistd.h>
 
 using namespace snf;
 using namespace std::chrono_literals;
@@ -114,6 +113,38 @@ bool pumpPendingWorkUntil(Application& application,
     }
     return predicate();
 }
+
+// Exercises the subclass hooks with a trivial reversible transform.
+class XorSocket final : public TcpSocket
+{
+public:
+    using TcpSocket::TcpSocket;
+    ~XorSocket() override { close(); }
+
+    int established = 0;
+
+protected:
+    ByteArray decodeIncoming(ByteArray data) override { return flip(data); }
+    ByteArray encodeOutgoing(ByteArray data) override { return flip(data); }
+    void onConnectionEstablished() override { ++established; }
+    void onAboutToClose() override { writeRaw(ByteArray(std::string("END"))); }
+
+private:
+    static ByteArray flip(const ByteArray& data)
+    {
+        std::string text = data.toString();
+        for (char& value : text) {
+            value = static_cast<char>(value ^ 0x20);
+        }
+        return ByteArray(text);
+    }
+};
+
+class XorServer final : public TcpServer
+{
+protected:
+    TcpSocket* createSocket(int acceptedFd) override { return new XorSocket(acceptedFd); }
+};
 
 }  // namespace
 
@@ -1428,4 +1459,208 @@ TEST_F(TcpSocketFixture, bytesToWriteReportsQueuedBytes)
 
     socket.close();
     ::close(descriptors[1]);
+}
+
+TEST_F(TcpSocketFixture, deliversDataReceivedTogetherWithPeerClose)
+{
+    TcpServer server;
+    ASSERT_TRUE(server.listen(HostAddress::LocalHost, 0));
+    server.newConnection.connect([this, &server]() {
+        TcpSocket* peer = server.nextPendingConnection();
+        ASSERT_NE(peer, nullptr);
+        acceptedSockets.push_back(peer);
+        peer->write(std::string("bye"));
+        peer->close();
+    });
+
+    TcpSocket client;
+    std::string received;
+    bool disconnected = false;
+    bool readBeforeDisconnect = false;
+    client.readyRead.connect([&]() {
+        received += client.readAll().toString();
+        readBeforeDisconnect = ! disconnected;
+    });
+    client.disconnected.connect([&]() { disconnected = true; });
+    client.connectToHost(HostAddress::LocalHost, server.serverPort());
+
+    ASSERT_TRUE(pumpPendingWorkUntil(*app, [&]() { return disconnected; }, 2s));
+    EXPECT_EQ(received, "bye");
+    EXPECT_TRUE(readBeforeDisconnect);
+}
+
+TEST_F(TcpSocketFixture, subclassHooksTransformTrafficAndSayGoodbyeOnClose)
+{
+    XorServer server;
+    ASSERT_TRUE(server.listen(HostAddress::LocalHost, 0));
+    TcpSocket* peer = nullptr;
+    server.newConnection.connect([&]() {
+        peer = server.nextPendingConnection();
+        ASSERT_NE(peer, nullptr);
+        acceptedSockets.push_back(peer);
+    });
+
+    TcpSocket client;
+    std::string received;
+    client.readyRead.connect([&]() { received += client.readAll().toString(); });
+    client.connectToHost(HostAddress::LocalHost, server.serverPort());
+    ASSERT_TRUE(pumpPendingWorkUntil(*app, [&]() { return peer != nullptr; }, 2s));
+    ASSERT_NE(dynamic_cast<XorSocket*>(peer), nullptr);
+
+    std::string decoded;
+    peer->readyRead.connect([&]() { decoded += peer->readAll().toString(); });
+    client.write(std::string("abc"));
+    peer->write(std::string("hello"));
+
+    ASSERT_TRUE(pumpPendingWorkUntil(*app, [&]() { return decoded.size() == 3 && received.size() == 5; }, 2s));
+    EXPECT_EQ(decoded, "ABC");
+    EXPECT_EQ(received, "HELLO");
+
+    peer->close();
+    ASSERT_TRUE(pumpPendingWorkUntil(*app, [&]() { return received.size() == 8; }, 2s));
+    EXPECT_EQ(received, "HELLOEND");
+}
+
+// "localhost" may resolve to ::1 first, where this IPv4 server does not listen.
+TEST_F(TcpSocketFixture, triesEveryResolvedAddress)
+{
+    TcpSocket client;
+    bool connected = false;
+    std::string error;
+    client.connected.connect([&]() { connected = true; });
+    client.errorOccurred.connect([&](const std::string& message) { error = message; });
+    client.connectToHost("localhost", echoServerPort);
+    client.write(std::string("queued"));
+
+    std::string received;
+    client.readyRead.connect([&]() { received += client.readAll().toString(); });
+    ASSERT_TRUE(pumpPendingWorkUntil(*app, [&]() { return received == "queued"; }, 2s)) << error;
+    EXPECT_TRUE(connected);
+    EXPECT_EQ(error, "");
+}
+
+TEST_F(TcpSocketFixture, refusedConnectionReportsAnErrorThenDisconnects)
+{
+    TcpServer server;
+    ASSERT_TRUE(server.listen(HostAddress::LocalHost, 0));
+    const std::uint16_t port = server.serverPort();
+    server.close();
+
+    TcpSocket client;
+    std::vector<std::string> events;
+    client.errorOccurred.connect([&](const std::string& message) { events.push_back(message); });
+    client.disconnected.connect([&]() { events.push_back("disconnected"); });
+    client.connectToHost("localhost", port);
+
+    ASSERT_TRUE(pumpPendingWorkUntil(*app, [&]() { return events.size() == 2; }, 2s));
+    EXPECT_EQ(events[0], "connect() failed: Connection refused");
+    EXPECT_EQ(events[1], "disconnected");
+    EXPECT_EQ(client.state(), TcpSocketState::Disconnected);
+}
+
+namespace {
+
+// Raw loopback peer, to end a connection with a reset instead of a FIN.
+class ResettingPeer
+{
+public:
+    ResettingPeer()
+    {
+        m_listenFd = ::socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        ::bind(m_listenFd, reinterpret_cast<sockaddr*>(&address), sizeof(address));
+        ::listen(m_listenFd, 1);
+        socklen_t length = sizeof(address);
+        ::getsockname(m_listenFd, reinterpret_cast<sockaddr*>(&address), &length);
+        port = ntohs(address.sin_port);
+    }
+
+    ~ResettingPeer() { ::close(m_listenFd); }
+
+    void reset()
+    {
+        const int fd = ::accept(m_listenFd, nullptr, nullptr);
+        const linger abortive{1, 0};
+        ::setsockopt(fd, SOL_SOCKET, SO_LINGER, &abortive, sizeof(abortive));
+        ::close(fd);
+        std::this_thread::sleep_for(20ms);  // Lets the reset arrive.
+    }
+
+    std::uint16_t port = 0;
+
+private:
+    int m_listenFd = -1;
+};
+
+class GoodbyeSocket : public TcpSocket
+{
+public:
+    ~GoodbyeSocket() override { close(); }
+
+protected:
+    void onAboutToClose() override { writeRaw(ByteArray(std::string("bye"))); }
+};
+
+void recordEvents(TcpSocket& socket, std::vector<std::string>& events)
+{
+    socket.errorOccurred.connect([&events](const std::string& message) { events.push_back(message); });
+    socket.disconnected.connect([&events]() { events.push_back("disconnected"); });
+}
+
+}  // namespace
+
+TEST_F(TcpSocketFixture, resetByThePeerReportsAnErrorThenDisconnects)
+{
+    ResettingPeer peer;
+    TcpSocket client;
+    std::vector<std::string> events;
+    recordEvents(client, events);
+    bool connected = false;
+    client.connected.connect([&]() { connected = true; });
+    client.connectToHost(HostAddress::LocalHost, peer.port);
+    ASSERT_TRUE(pumpPendingWorkUntil(*app, [&]() { return connected; }, 2s));
+
+    peer.reset();
+
+    ASSERT_TRUE(pumpPendingWorkUntil(*app, [&]() { return events.size() >= 2; }, 2s));
+    EXPECT_EQ(events, (std::vector<std::string>{"recv() failed: Connection reset by peer", "disconnected"}));
+    EXPECT_EQ(client.state(), TcpSocketState::Disconnected);
+}
+
+TEST_F(TcpSocketFixture, failedSendReportsAnErrorThenDisconnects)
+{
+    ResettingPeer peer;
+    TcpSocket client;
+    std::vector<std::string> events;
+    recordEvents(client, events);
+    bool connected = false;
+    client.connected.connect([&]() { connected = true; });
+    client.connectToHost(HostAddress::LocalHost, peer.port);
+    ASSERT_TRUE(pumpPendingWorkUntil(*app, [&]() { return connected; }, 2s));
+
+    peer.reset();
+    client.write(std::string("lost"));
+
+    ASSERT_TRUE(pumpPendingWorkUntil(*app, [&]() { return events.size() >= 2; }, 2s));
+    EXPECT_EQ(events, (std::vector<std::string>{"send() failed: Connection reset by peer", "disconnected"}));
+}
+
+TEST_F(TcpSocketFixture, failedSendWhileClosingDisconnectsOnce)
+{
+    ResettingPeer peer;
+    GoodbyeSocket client;
+    std::vector<std::string> events;
+    recordEvents(client, events);
+    bool connected = false;
+    client.connected.connect([&]() { connected = true; });
+    client.connectToHost(HostAddress::LocalHost, peer.port);
+    ASSERT_TRUE(pumpPendingWorkUntil(*app, [&]() { return connected; }, 2s));
+
+    peer.reset();
+    client.close();
+
+    pumpPendingWorkUntil(*app, []() { return false; }, 100ms);
+    EXPECT_EQ(events, (std::vector<std::string>{"send() failed: Connection reset by peer", "disconnected"}));
 }

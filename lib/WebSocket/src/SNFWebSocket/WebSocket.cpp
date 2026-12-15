@@ -33,6 +33,25 @@ void WebSocket::connectToHost(const HostAddress& address, std::uint16_t port, co
     m_backend->connectToHost(address, port, path);
 }
 
+#ifdef SNF_HAS_SSL
+void WebSocket::connectToHostEncrypted(const HostAddress& address,
+                                       std::uint16_t port,
+                                       const std::string& path,
+                                       const std::string& peerVerifyName)
+{
+    m_backend->connectToHostEncrypted(address, port, path, peerVerifyName);
+}
+
+void WebSocket::setSslConfiguration(SslConfiguration configuration)
+{
+    m_backend->setSslConfiguration(std::move(configuration));
+}
+
+void WebSocket::ignoreSslErrors() { m_backend->ignoreSslErrors(); }
+
+void WebSocket::ignoreSslErrors(std::vector<SslError> errors) { m_backend->ignoreSslErrors(std::move(errors)); }
+#endif
+
 #ifdef __EMSCRIPTEN__
 void WebSocket::connectToCurrentOrigin(const std::string& path)
 {
