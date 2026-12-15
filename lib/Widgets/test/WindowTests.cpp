@@ -231,6 +231,56 @@ TEST_F(WindowFixture, largerWindowsStillResizeFreely)
     EXPECT_GT(size.y, 300.0f);
 }
 
+// Qt: setMaximumSize stops the window from growing past it.
+TEST_F(WindowFixture, customMaximumSizeStopsTheResizeDrag)
+{
+    snf::widgets::test::TestWindow window("CustomMaxWindow");
+    window.setInitialSize(300.0f, 200.0f);
+    window.setInitialPosition(100.0f, 100.0f);
+    window.setResizable(true);
+    window.setMaximumSize(Size{450.0f, 320.0f});
+
+    const ImVec2 size = snf::widgets::test::dragCornerTo(window, "CustomMaxWindow", ImVec2(1500.0f, 1500.0f));
+
+    EXPECT_FLOAT_EQ(size.x, 450.0f);
+    EXPECT_FLOAT_EQ(size.y, 320.0f);
+}
+
+// A limit on one axis leaves the other free, as kNoSizeLimit means no maximum.
+TEST_F(WindowFixture, aMaximumOnOneAxisLeavesTheOtherFree)
+{
+    snf::widgets::test::TestWindow window("OneAxisMaxWindow");
+    window.setInitialSize(300.0f, 200.0f);
+    window.setInitialPosition(100.0f, 100.0f);
+    window.setResizable(true);
+    window.setMaximumSize(Size{kNoSizeLimit, 260.0f});
+
+    const ImVec2 size = snf::widgets::test::dragCornerTo(window, "OneAxisMaxWindow", ImVec2(900.0f, 900.0f));
+
+    EXPECT_GT(size.x, 600.0f);
+    EXPECT_FLOAT_EQ(size.y, 260.0f);
+}
+
+// Qt: QLayout::maximumSize() only reaches the window with SetMaximumSize or
+// SetFixedSize, so a layout of fixed widgets does not stop the window growing
+// under the default constraint (qlayout.cpp, QLayout::activate).
+TEST_F(WindowFixture, theLayoutMaximumDoesNotLimitTheWindow)
+{
+    snf::widgets::test::TestWindow window("LayoutMaxWindow");
+    window.setInitialSize(300.0f, 200.0f);
+    window.setInitialPosition(100.0f, 100.0f);
+    window.setResizable(true);
+    auto* column = new VBoxLayout(&window);
+    auto* button = new PushButton("Fixed", column);
+    button->setFixedSize(Size{80.0f, 24.0f});
+    column->addWidget(button);
+
+    const ImVec2 size = snf::widgets::test::dragCornerTo(window, "LayoutMaxWindow", ImVec2(900.0f, 900.0f));
+
+    EXPECT_GT(size.x, 600.0f);
+    EXPECT_GT(size.y, 500.0f);
+}
+
 TEST_F(WindowFixture, windowCannotBeShrunkBelowItsLayoutMinimum)
 {
     class Model final : public snf::AbstractTableModel

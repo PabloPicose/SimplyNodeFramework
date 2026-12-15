@@ -30,6 +30,13 @@ namespace widgets {
 class Layout : public Widget
 {
 public:
+    /**
+     * @brief Builds the engine element of @p widget along an axis: its hint,
+     * minimum and maximum after applying its size policy, as Qt's
+     * qSmartMinSize() and qSmartMaxSize() do.
+     */
+    static AxisItem axisItem(const Widget* widget, bool vertical, int stretch);
+
     enum class LayoutItemType
     {
         Widget,
@@ -86,9 +93,6 @@ protected:
      * one of its widgets expands or has a stretch there.
      */
     bool expandsAlong(bool vertical) const;
-
-    /** @brief Builds the engine element of @p widget along an axis. */
-    static AxisItem axisItem(const Widget* widget, bool vertical, int stretch);
 
     /** @brief Builds the engine elements of the active items along an axis. */
     std::vector<AxisItem> boxElements(const std::vector<Item>& active, bool vertical) const;

@@ -1,8 +1,9 @@
 #include "SNFWidgets/ScrollArea.h"
 
-#include "imgui.h"
-
 #include <algorithm>
+
+#include "SNFWidgets/Layout.h"
+#include "imgui.h"
 
 namespace snf {
 namespace widgets {
@@ -123,12 +124,18 @@ ScrollArea::ContentMetrics ScrollArea::contentMetricsForViewport(float viewportW
     const float resizableWidth = minimum.width > 0.0f ? minimum.width : hint.width;
     const float resizableHeight = minimum.height > 0.0f ? minimum.height : hint.height;
 
-    auto desiredWidth = [this, &hint, resizableWidth](float availableWidth) {
-        return m_widgetResizable ? std::max(availableWidth, resizableWidth)
+    // QScrollArea resizes to the viewport raised to the minimum and bounded by
+    // the maximum: qSmartMaxSize() is the explicit maximum, or the hint for a
+    // widget that cannot grow.
+    const float maximumWidth = Layout::axisItem(content, false, 0).maximum;
+    const float maximumHeight = Layout::axisItem(content, true, 0).maximum;
+
+    auto desiredWidth = [this, &hint, resizableWidth, maximumWidth](float availableWidth) {
+        return m_widgetResizable ? std::min(std::max(availableWidth, resizableWidth), maximumWidth)
                                  : (hint.width > 0.0f ? hint.width : availableWidth);
     };
-    auto desiredHeight = [this, &hint, resizableHeight](float availableHeight) {
-        return m_widgetResizable ? std::max(availableHeight, resizableHeight)
+    auto desiredHeight = [this, &hint, resizableHeight, maximumHeight](float availableHeight) {
+        return m_widgetResizable ? std::min(std::max(availableHeight, resizableHeight), maximumHeight)
                                  : (hint.height > 0.0f ? hint.height : availableHeight);
     };
 

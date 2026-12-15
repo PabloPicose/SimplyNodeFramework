@@ -1,6 +1,6 @@
 # Plan: política de tamaño en SNFWidgets (`QSizePolicy`)
 
-Estado: fases 1, 2, 3, 4 y 5 hechas. La 5 se hizo antes que la 3: con todas las políticas en `Preferred`, los layouts con el motor descuadrarían las pantallas. Sigue a [../guides/qt-parity.md](../guides/qt-parity.md): los tamaños mínimos ya están hechos y esto completa el resto del modelo de tamaño de Qt.
+Estado: fases 1 a 6 hechas. La 5 se hizo antes que la 3: con todas las políticas en `Preferred`, los layouts con el motor descuadrarían las pantallas. Sigue a [../guides/qt-parity.md](../guides/qt-parity.md): los tamaños mínimos ya están hechos y esto completa el resto del modelo de tamaño de Qt.
 
 ## Objetivo
 
@@ -101,7 +101,7 @@ Al ser puras, las dos se prueban con tablas de casos calculados a mano con las r
 
 - `VBoxLayout` y `HBoxLayout` llaman al motor en su eje principal. En el eje cruzado, un hijo `Expanding` ocupa todo el alto de la fila y los demás conservan su preferido. Esto corrige el hueco actual de `HBoxLayout`, que pinta los hijos con su alto preferido.
 - `FormLayout` usa el motor vertical para sus filas, en vez del reparto propio de esta semana.
-- `Window::setMaximumSize()` y el máximo del layout pasan a `SetNextWindowSizeConstraints`.
+- `Window::setMaximumSize()` pasa a `SetNextWindowSizeConstraints`. El máximo del layout **no** llega a la ventana: con la restricción por defecto (`SetDefaultConstraint`) Qt solo fija el mínimo, y el máximo solo se aplica con `SetMaximumSize` o `SetFixedSize` (`qlayout.cpp`, `QLayout::activate`). Esto corrige lo que decía el plan antes de leer el código.
 - `ScrollArea` limita el contenido por el máximo del widget.
 - `Splitter`, `Tabs` y `StackedWidget` son `Expanding` en los dos ejes. Un panel de `Splitter` ignora la política de su contenido, como en Qt.
 - Los layouts colocan los elementos con el hueco extra del motor, así que el sobrante se reparte como en Qt (ver la decisión 4).
@@ -170,8 +170,8 @@ Cada fase empieza con el test que falla. Los tests de reglas de Qt van en `QtPar
 
 ### 6. Máximos en ventana y áreas de scroll
 
-- [ ] Tests: `Window::setMaximumSize` detiene el arrastre del grip; el máximo del layout también; el contenido de un `ScrollArea` no supera el máximo del widget.
-- [ ] Código: `SetNextWindowSizeConstraints` con máximo, y el límite en `ScrollArea`.
+- [x] Tests: `Window::setMaximumSize` detiene el arrastre del grip, un máximo en un solo eje deja libre el otro, y el máximo del layout no limita la ventana (`WindowTests.cpp`); el contenido de un `ScrollArea` no supera su máximo explícito, un contenido `Fixed` conserva su hint, y un máximo mayor que el viewport no cambia nada (`ScrollAreaTests.cpp`).
+- [x] Código: `Window` pasa el máximo explícito a `SetNextWindowSizeConstraints` (un máximo menor que el mínimo cede ante él, como `expandedTo` en Qt). `ScrollArea` acota el contenido con `Layout::axisItem(...).maximum`, el equivalente de `qSmartMaxSize`, ahora público. El contenido sigue anclado arriba a la izquierda.
 
 ### 7. Comprobador, guías y demo
 

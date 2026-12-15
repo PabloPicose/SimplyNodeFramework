@@ -368,7 +368,13 @@ void Window::renderImGui()
             minimumWidth = std::max(minimumWidth, content.width + style.WindowPadding.x * 2.0f);
             minimumHeight = std::max(minimumHeight, content.height + chromeHeight);
         }
-        ImGui::SetNextWindowSizeConstraints(ImVec2(minimumWidth, minimumHeight), ImVec2(FLT_MAX, FLT_MAX));
+        // As in Qt, only an explicit maximum limits the window. The layout's
+        // own maximum does not reach it under the default constraint, and a
+        // maximum below the minimum gives way to it.
+        const Size maximum = maximumSize();
+        ImGui::SetNextWindowSizeConstraints(
+            ImVec2(minimumWidth, minimumHeight),
+            ImVec2(std::max(minimumWidth, maximum.width), std::max(minimumHeight, maximum.height)));
         if (m_hasInitialSize) {
             ImGui::SetNextWindowSize(ImVec2(m_initialWidth, m_initialHeight), ImGuiCond_FirstUseEver);
         }

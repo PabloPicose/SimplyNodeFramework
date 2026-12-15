@@ -380,6 +380,58 @@ TEST_F(ScrollAreaFixture, resizableContentWithoutAMinimumKeepsItsPreferredSize)
     EXPECT_GE(content.lastHeight(), 1990.0f);
 }
 
+// Qt: QScrollArea resizes a resizable widget to the viewport size raised to its
+// minimum and bounded by its maximum (qscrollarea.cpp, updateScrollBars).
+TEST_F(ScrollAreaFixture, resizableContentNeverGetsMoreThanItsMaximum)
+{
+    test::ImGuiInteractionHarness harness;
+    TestScrollArea area;
+    RecordingContent content(100.0f, 100.0f);
+    content.setMaximumSize(Size{300.0f, 150.0f});
+
+    area.setWidgetResizable(true);
+    area.setWidget(&content);
+    renderScrollArea(harness, area, 600.0f, 600.0f);
+    renderScrollArea(harness, area, 600.0f, 600.0f);
+
+    EXPECT_FLOAT_EQ(content.lastWidth(), 300.0f);
+    EXPECT_FLOAT_EQ(content.lastHeight(), 150.0f);
+}
+
+// Qt: qSmartMaxSize gives a widget that cannot grow its size hint as maximum.
+TEST_F(ScrollAreaFixture, aFixedPolicyContentKeepsItsHintInsideTheViewport)
+{
+    test::ImGuiInteractionHarness harness;
+    TestScrollArea area;
+    RecordingContent content(200.0f, 100.0f);
+    content.setSizePolicy(SizePolicy::Fixed, SizePolicy::Fixed);
+
+    area.setWidgetResizable(true);
+    area.setWidget(&content);
+    renderScrollArea(harness, area, 600.0f, 600.0f);
+    renderScrollArea(harness, area, 600.0f, 600.0f);
+
+    EXPECT_FLOAT_EQ(content.lastWidth(), 200.0f);
+    EXPECT_FLOAT_EQ(content.lastHeight(), 100.0f);
+}
+
+// A maximum that is larger than the viewport changes nothing.
+TEST_F(ScrollAreaFixture, aMaximumLargerThanTheViewportChangesNothing)
+{
+    test::ImGuiInteractionHarness harness;
+    TestScrollArea area;
+    RecordingContent content(100.0f, 100.0f);
+    content.setMaximumSize(Size{900.0f, 900.0f});
+
+    area.setWidgetResizable(true);
+    area.setWidget(&content);
+    renderScrollArea(harness, area, 400.0f, 300.0f);
+    renderScrollArea(harness, area, 400.0f, 300.0f);
+
+    EXPECT_NEAR(content.lastWidth(), 400.0f, 1.0f);
+    EXPECT_NEAR(content.lastHeight(), 300.0f, 1.0f);
+}
+
 namespace {
 
 // Largest horizontal scroll range of the table's own inner window, which is a
