@@ -731,6 +731,7 @@ Result<void, SqlDatabase::Error> MySqlDatabase::open()
 
     MYSQL* database = mysql_init(nullptr);
     if (database == nullptr) {
+        errorOccurred.emit("Failed to initialize MySQL connection");
         return fail(DatabaseError::OpenFailed, "Failed to initialize MySQL connection");
     }
 
