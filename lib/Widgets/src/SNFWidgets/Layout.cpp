@@ -496,8 +496,31 @@ void HBoxLayout::renderImGui()
     const float budget = std::max(0.0f, availableWidth - spacerWidth - totalSpacing);
     const float layoutHeight = maxHintHeight > 0.0f ? maxHintHeight : ImGui::GetFrameHeight();
 
-    // Widgets that do not fit shrink in proportion; free space follows stretch.
-    const float shrink = widgetWidth > budget ? budget / widgetWidth : 1.0f;
+    // Widgets that do not fit shrink, but only down to their minimum width, and
+    // each by how much it can give up, as in Qt. If even the minimums do not
+    // fit, what is left is taken in proportion so that nothing spills out.
+    float deficit = std::max(0.0f, widgetWidth - budget);
+    if (deficit > 0.0f) {
+        std::vector<float> capacity(active.size(), 0.0f);
+        float totalCapacity = 0.0f;
+        for (std::size_t i = 0; i < active.size(); ++i) {
+            if (active[i].type != LayoutItemType::Widget || ! active[i].widget) {
+                continue;
+            }
+            const float min = std::min(widths[i], std::max(0.0f, active[i].widget->minimumSizeHint().width));
+            capacity[i] = widths[i] - min;
+            totalCapacity += capacity[i];
+        }
+        const float taken = std::min(deficit, totalCapacity);
+        for (std::size_t i = 0; i < active.size(); ++i) {
+            if (totalCapacity > 0.0f) {
+                widths[i] -= taken * capacity[i] / totalCapacity;
+            }
+        }
+        widgetWidth -= taken;
+        deficit -= taken;
+    }
+    const float shrink = deficit > 0.0f && widgetWidth > 0.0f ? (widgetWidth - deficit) / widgetWidth : 1.0f;
     const float remainingWidth = std::max(0.0f, budget - widgetWidth);
 
     float x = start.x;

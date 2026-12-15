@@ -563,11 +563,9 @@ TEST_F(LayoutCheckFixture, everyWidgetFitsAtItsMinimumSizeInEachLayout)
     }
 }
 
-// KNOWN GAP, found by this test: HBoxLayout shrinks every widget in proportion
-// when the row is too narrow, so at its minimum width a CheckBox or RadioButton
-// next to a TableView is squeezed below its own minimum (4 pairs fail). Qt
-// shrinks a widget only down to its minimum. Enable once HBoxLayout does that.
-TEST_F(LayoutCheckFixture, DISABLED_everyPairFitsAtItsMinimumSize)
+// Qt rule: two widgets side by side or stacked, given exactly their
+// minimum size, are both fully shown.
+TEST_F(LayoutCheckFixture, everyPairFitsAtItsMinimumSize)
 {
     for (const auto& first : factories()) {
         for (const auto& second : factories()) {
