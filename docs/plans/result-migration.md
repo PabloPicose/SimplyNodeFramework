@@ -123,6 +123,18 @@ Orden: `NetworkError` y `HostAddress::resolve` primero, el resto depende de ello
 - `TaskPool::start` con `NoWorkers` solo ocurre en el build WebAssembly de un hilo: sin test nativo.
 - `AsyncTaskSequence` sale en `v1.0`. Antes de la etiqueta hay que decidir cómo se expresa el fallo de una tarea (hoy solo existe `AsyncTask::exception()`) y propagar ahí el `PoolError` de `ThreadPool::start`. Mientras tanto, `scheduleTask` debería al menos registrar un aviso cuando el pool rechaza la tarea.
 
+## Cómo retomar (tras un `/clear`)
+
+Estado: rama `fix/pooled-node-bugs`, fases 0 a 4 hechas y commiteadas, árbol limpio, sin push. Quedan solo los pendientes de abajo.
+
+- Build normal: `cd build/debug && cmake --build . -j$(nproc)`, con `SNF_ENABLE_SSL=ON`. Tests: `timeout 58 ctest -j$(nproc)` (1476 en verde).
+- MySQL de pruebas: `docker start snf-mysql-test` (`127.0.0.1:3307`). Sin él fallan 27 tests de MySQL.
+- `AsyncTaskSequence` está en `lib/experimental`, solo se compila con `-DSNF_EXPERIMENTAL=ON`: `build/experimental` ya está configurado (`cmake --build build/experimental -j$(nproc)`, 1250 tests).
+- `SNF_ENABLE_SNMP` está apagado y `net-snmp` no está instalado: no se puede compilar `lib/Snmp`.
+- Para ver warnings de `[[nodiscard]]`: `touch` las fuentes y compilar filtrando `warning: ignoring returned`.
+- Método de trabajo: primero el test que falla, después el cambio; al terminar cada bloque, un revisor (`caveman:cavecrew-reviewer`) sobre el diff; commitear solo cuando el usuario lo pida; nunca `push`.
+- Decisiones ya tomadas: `Result` lleva `[[nodiscard]]`; nombres sin prefijo `try` (excepto `File::tryWrite`, `File::tryReadAll` y `JsonDocument::tryParse`); `listen`/`bind` fuera del hilo del dueño esperan al dueño (2 s); `moveToThread` fuera del hilo del dueño devuelve `Ok` al encolar.
+
 ## Pendiente antes de `v1.0`
 
 - [ ] `AsyncTaskSequence`: decidir el modelo de fallo de tarea y propagar el `PoolError` de `ThreadPool::start` (ver arriba).
