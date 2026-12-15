@@ -98,10 +98,10 @@ HttpClient::~HttpClient()
         slot.disconnect();
 }
 
-bool HttpClient::send(const HttpClientRequest& request)
+Result<void, HttpClientError> HttpClient::send(const HttpClientRequest& request)
 {
     if (_busy)
-        return false;
+        return Result<void, HttpClientError>::err(HttpClientError::Busy);
 
     _busy = true;
     _error = HttpClientError::None;
@@ -115,7 +115,7 @@ bool HttpClient::send(const HttpClientRequest& request)
     detail::postToNodeOwner(NodePtr<HttpClient>(this), [generation](HttpClient& self) {
         if (self._busy && self._generation == generation) self._start();
     });
-    return true;
+    return Result<void, HttpClientError>::ok();
 }
 
 void HttpClient::abort()
@@ -137,15 +137,14 @@ void HttpClient::_start()
         return;
     }
 
-    std::vector<sockaddr_storage> resolved;
-    std::string resolveError;
-    if (!HostAddress(_request.host)
-             .resolve(_request.port, HostResolveMode::Connect, resolved, resolveError))
+    auto resolvedResult = HostAddress(_request.host).resolve(_request.port, HostResolveMode::Connect);
+    if (resolvedResult.isErr())
     {
         _fail(HttpClientError::Resolve,
-              "Failed to resolve host '" + _request.host + "': " + resolveError);
+              "Failed to resolve host '" + _request.host + "': " + resolvedResult.error().message);
         return;
     }
+    const std::vector<sockaddr_storage>& resolved = resolvedResult.value();
 
     // A non-blocking TcpSocket only tries the first address of a name, so the
     // addresses are tried here one by one ("localhost" may give ::1 first).

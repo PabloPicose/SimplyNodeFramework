@@ -133,7 +133,7 @@ public:
                 peer->textMessageReceived.connect([&, peer](const std::string& m) {
                     result.serverTexts.push_back(m);
                     if (echo) {
-                        peer->sendTextMessage(m);
+                        EXPECT_TRUE(peer->sendTextMessage(m));
                     }
                 });
                 peer->binaryMessageReceived.connect([&](const Bytes& m) { result.serverBinaries.push_back(m); });

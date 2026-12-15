@@ -6,7 +6,9 @@
  * @ingroup SNFNetwork_Unix
  */
 
+#include "SNFCore/Result.h"
 #include "SNFNetwork/IOEvent.h"
+#include "SNFNetwork/NetworkError.h"
 #include "SNFNetwork/LocalSocket.h"
 
 #include <cstddef>
@@ -46,13 +48,18 @@ public:
     /**
      * @brief Starts listening on the Unix domain socket at @p path.
      *
-     * Creates the socket file. If a file already exists at @p path the call
-     * will fail; remove it manually beforehand if required.
+     * Creates the socket file. A file already at @p path is removed first, so
+     * the last server to listen wins.
      *
      * @param path Filesystem path for the Unix domain socket.
-     * @return `true` on success, `false` on failure.
+     * @return `Ok`, or a `NetworkError`: `PathTooLong`, or the system error of
+     *         `socket()`, `bind()` or `listen()`. A failure is also emitted
+     *         through `errorOccurred`. Called from a thread other than the
+     *         owner's, it runs on the owner's thread and waits for the result;
+     *         if the owner does not run it within 2 seconds nothing is done and
+     *         the result is `Unknown`.
      */
-    bool listen(const std::string& path);
+    Result<void, NetworkError> listen(const std::string& path);
 
     /**
      * @brief Stops listening and removes the socket file.
@@ -98,7 +105,7 @@ private:
     void acceptPendingConnections();
     void emitNewConnection();
     void emitErrorOccurred(std::string message);
-    void failWithErrno(const std::string& prefix, int errorCode);
+    NetworkError failWithErrno(const std::string& prefix, int errorCode);
     void unlinkPath();
 
 private:

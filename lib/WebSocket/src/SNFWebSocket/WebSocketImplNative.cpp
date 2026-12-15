@@ -87,9 +87,9 @@ public:
     }
 
     void connectToHost(const HostAddress& address, std::uint16_t port, const std::string& path) override;
-    bool sendTextMessage(const std::string& message) override;
-    bool sendBinaryMessage(const std::vector<std::uint8_t>& data) override;
-    bool ping(const std::vector<std::uint8_t>& payload) override;
+    Result<void, NetworkError> sendTextMessage(const std::string& message) override;
+    Result<void, NetworkError> sendBinaryMessage(const std::vector<std::uint8_t>& data) override;
+    Result<void, NetworkError> ping(const std::vector<std::uint8_t>& payload) override;
     void close() override;
     bool isOpen() const override;
     bool isValid() const override;
@@ -124,9 +124,9 @@ private:
     void processDataFrame(const websocket::detail::WebSocketFrame& frame);
     void processCloseFrame(const websocket::detail::WebSocketFrame& frame);
 
-    bool sendFrame(websocket::detail::OpCode opcode,
-                   const std::vector<std::uint8_t>& payload,
-                   bool requireOpen = true);
+    Result<void, NetworkError> sendFrame(websocket::detail::OpCode opcode,
+                                         const std::vector<std::uint8_t>& payload,
+                                         bool requireOpen = true);
 
     /** @brief Transport-level failure: report it and drop the TCP connection. */
     void fail(std::string errorMessage);
@@ -263,21 +263,22 @@ void WebSocketImplNative::startConnect(std::unique_ptr<TcpSocket> socket)
     setState(WebSocketState::Connecting);
 }
 
-bool WebSocketImplNative::sendTextMessage(const std::string& message)
+Result<void, NetworkError> WebSocketImplNative::sendTextMessage(const std::string& message)
 {
     return sendFrame(websocket::detail::OpCode::Text, toBytes(message));
 }
 
-bool WebSocketImplNative::sendBinaryMessage(const std::vector<std::uint8_t>& data)
+Result<void, NetworkError> WebSocketImplNative::sendBinaryMessage(const std::vector<std::uint8_t>& data)
 {
     return sendFrame(websocket::detail::OpCode::Binary, data);
 }
 
-bool WebSocketImplNative::ping(const std::vector<std::uint8_t>& payload)
+Result<void, NetworkError> WebSocketImplNative::ping(const std::vector<std::uint8_t>& payload)
 {
     if (payload.size() > 125) {
         // Caller error, not a connection failure: refuse the ping only.
-        return false;
+        return Result<void, NetworkError>::err(
+            {NetworkError::Code::MessageTooLarge, "A ping carries at most 125 bytes", 0});
     }
     return sendFrame(websocket::detail::OpCode::Ping, payload);
 }
@@ -285,7 +286,7 @@ bool WebSocketImplNative::ping(const std::vector<std::uint8_t>& payload)
 void WebSocketImplNative::close()
 {
     if (m_socket && m_state == WebSocketState::Open && !m_closeFrameSent) {
-        sendFrame(websocket::detail::OpCode::Close, closePayload(Normal), false);
+        (void)sendFrame(websocket::detail::OpCode::Close, closePayload(Normal), false);  // Best effort: closing anyway.
         m_closeFrameSent = true;
         setState(WebSocketState::Closing);
         // RFC 6455 §7.1.2: after initiating the close handshake the TCP
@@ -541,7 +542,7 @@ void WebSocketImplNative::processFrame(const websocket::detail::WebSocketFrame& 
         return;
 
     case OpCode::Ping:
-        sendFrame(OpCode::Pong, frame.payload);
+        (void)sendFrame(OpCode::Pong, frame.payload);  // Best effort: a lost pong is not an error.
         return;
 
     case OpCode::Pong:
@@ -641,26 +642,30 @@ void WebSocketImplNative::processCloseFrame(const websocket::detail::WebSocketFr
 
     m_closeFrameReceived = true;
     if (!m_closeFrameSent) {
-        sendFrame(OpCode::Close, reply, false);
+        (void)sendFrame(OpCode::Close, reply, false);  // Best effort: closing anyway.
         m_closeFrameSent = true;
     }
     setState(WebSocketState::Closing);
     closeTcpWhenFlushed();
 }
 
-bool WebSocketImplNative::sendFrame(websocket::detail::OpCode opcode,
-                                    const std::vector<std::uint8_t>& payload,
-                                    bool requireOpen)
+Result<void, NetworkError> WebSocketImplNative::sendFrame(websocket::detail::OpCode opcode,
+                                                          const std::vector<std::uint8_t>& payload,
+                                                          bool requireOpen)
 {
+    using Res = Result<void, NetworkError>;
     if (!m_socket) {
-        return false;
+        return Res::err({NetworkError::Code::NotConnected, "The WebSocket has no connection", 0});
     }
     if (requireOpen && m_state != WebSocketState::Open) {
-        return false;
+        return Res::err({NetworkError::Code::NotConnected, "The WebSocket is not open", 0});
     }
 
     const auto encoded = websocket::detail::encodeFrame(opcode, payload, shouldMaskOutgoingFrames());
-    return m_socket->write(encoded) == encoded.size();
+    if (m_socket->write(encoded) != encoded.size()) {
+        return Res::err({NetworkError::Code::SendFailed, "The frame could not be written to the connection", 0});
+    }
+    return Res::ok();
 }
 
 void WebSocketImplNative::fail(std::string errorMessage)
@@ -684,7 +689,7 @@ void WebSocketImplNative::failConnection(std::uint16_t code, std::string errorMe
 
     // RFC 6455 §7.1.7: send a Close frame with the reason, then drop TCP.
     if (m_socket && m_handshakeComplete && !m_closeFrameSent) {
-        sendFrame(websocket::detail::OpCode::Close, closePayload(code), false);
+        (void)sendFrame(websocket::detail::OpCode::Close, closePayload(code), false);  // Best effort: dropping the connection anyway.
         m_closeFrameSent = true;
     }
     m_frameParser->reset();

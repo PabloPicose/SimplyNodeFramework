@@ -124,14 +124,23 @@ public:
     static bool currentOriginIsSecure();
 #endif
 
-    /** @brief Sends a UTF-8 text message. Returns `false` if the socket is not open. */
-    bool sendTextMessage(const std::string& message);
+    /**
+     * @brief Sends a UTF-8 text message.
+     * @return `Ok`, or a `NetworkError`: `NotConnected` if the socket is not
+     *         open, `SendFailed` if the frame could not be queued.
+     */
+    Result<void, NetworkError> sendTextMessage(const std::string& message);
 
-    /** @brief Sends a binary message. Returns `false` if the socket is not open. */
-    bool sendBinaryMessage(const std::vector<std::uint8_t>& data);
+    /** @brief Sends a binary message. Returns the same errors as sendTextMessage(). */
+    Result<void, NetworkError> sendBinaryMessage(const std::vector<std::uint8_t>& data);
 
-    /** @brief Sends a ping control frame. */
-    bool ping(const std::vector<std::uint8_t>& payload = {});
+    /**
+     * @brief Sends a ping control frame.
+     * @return `Ok`, or a `NetworkError`: `MessageTooLarge` if @p payload has more
+     *         than 125 bytes, `NotConnected`, `SendFailed`, or `Unsupported` in
+     *         browser builds, where pings are not available.
+     */
+    Result<void, NetworkError> ping(const std::vector<std::uint8_t>& payload = {});
 
     /** @brief Starts a graceful WebSocket close. */
     void close();

@@ -52,12 +52,18 @@ public:
      * @brief Starts listening for connections on the given address and port.
      * @param address Local address to bind (e.g. `HostAddress::AnyIPv4`).
      * @param port    Port number; pass 0 to let the OS pick an ephemeral port.
-     * @return `true` on success, `false` on failure (check `errorOccurred`).
+     * @return `Ok`, or a `NetworkError`: `ResolveFailed` for a bad host,
+     *         `AddressInUse`, `AddressNotAvailable` or `PermissionDenied` from
+     *         `bind()`, `SocketFailed` for the other system calls. A failure is
+     *         also emitted through `errorOccurred`. Called from a thread other
+     *         than the owner's, it runs on the owner's thread and waits for the
+     *         result; if the owner does not run it within 2 seconds nothing is
+     *         done and the result is `Unknown`.
      */
-    bool listen(const HostAddress& address, std::uint16_t port);
+    Result<void, NetworkError> listen(const HostAddress& address, std::uint16_t port);
 
     /** @brief Overload accepting a raw host string. */
-    bool listen(const std::string& address, std::uint16_t port);
+    Result<void, NetworkError> listen(const std::string& address, std::uint16_t port);
 
     /**
      * @brief Stops listening and releases the socket.
@@ -137,7 +143,7 @@ private:
     void acceptPendingConnections();
     void emitNewConnection();
     void emitErrorOccurred(std::string message);
-    void failWithErrno(const std::string& prefix, int errorCode);
+    NetworkError failWithErrno(const std::string& prefix, int errorCode);
 
 private:
     mutable std::mutex m_mutex;

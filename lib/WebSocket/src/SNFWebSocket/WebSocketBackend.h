@@ -21,9 +21,9 @@ public:
     virtual ~WebSocketBackend() = default;
 
     virtual void connectToHost(const HostAddress& address, std::uint16_t port, const std::string& path) = 0;
-    virtual bool sendTextMessage(const std::string& message) = 0;
-    virtual bool sendBinaryMessage(const std::vector<std::uint8_t>& data) = 0;
-    virtual bool ping(const std::vector<std::uint8_t>& payload) = 0;
+    virtual Result<void, NetworkError> sendTextMessage(const std::string& message) = 0;
+    virtual Result<void, NetworkError> sendBinaryMessage(const std::vector<std::uint8_t>& data) = 0;
+    virtual Result<void, NetworkError> ping(const std::vector<std::uint8_t>& payload) = 0;
     virtual void close() = 0;
 
     virtual bool isOpen() const = 0;

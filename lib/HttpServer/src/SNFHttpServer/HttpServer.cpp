@@ -100,32 +100,34 @@ void HttpServer::upgrade(const std::string& path, const UpgradeHandler& handler)
     _upgradeRoutes[path] = handler;
 }
 
-bool HttpServer::listen(const HostAddress& host, std::uint16_t port)
+Result<void, NetworkError> HttpServer::listen(const HostAddress& host, std::uint16_t port)
 {
     if (!_tcpServer)
     {
-        on_error.emit("HttpServer internal error: TcpServer not initialized");
-        return false;
+        const std::string message = "HttpServer internal error: TcpServer not initialized";
+        on_error.emit(message);
+        return Result<void, NetworkError>::err({NetworkError::Code::Unknown, message, 0});
     }
 
-    // Connect signals
-    _tcpServer->newConnection.connect([this]() { _onNewConnection(); });
-    _tcpServer->errorOccurred.connect([this](const std::string& msg) {
-        on_error.emit(msg);
-    });
+    // Connect signals, once: a second listen() must not double every connection and error.
+    if (!_signalsConnected)
+    {
+        _signalsConnected = true;
+        _tcpServer->newConnection.connect([this]() { _onNewConnection(); });
+        _tcpServer->errorOccurred.connect([this](const std::string& msg) {
+            on_error.emit(msg);
+        });
+    }
 
     // Start listening
-    bool success = _tcpServer->listen(host, port);
-    if (success)
+    // On failure TcpServer has already emitted errorOccurred, which is forwarded to on_error.
+    auto result = _tcpServer->listen(host, port);
+    if (result.isOk())
     {
         on_started.emit(_tcpServer->serverPort());
     }
-    else
-    {
-        on_error.emit("Failed to bind to " + host.host() + ":" + std::to_string(port));
-    }
 
-    return success;
+    return result;
 }
 
 void HttpServer::close()

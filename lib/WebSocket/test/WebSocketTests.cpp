@@ -83,6 +83,33 @@ void pumpPendingWorkUntil(Application& app, const std::function<bool()>& done, s
 
 }  // namespace
 
+TEST_F(WebSocketClientFixture, SendingOnAClosedSocketReportsNotConnected)
+{
+    WebSocket socket;
+
+    const auto text = socket.sendTextMessage("hello");
+    const auto binary = socket.sendBinaryMessage({1, 2, 3});
+    const auto ping = socket.ping();
+
+    ASSERT_TRUE(text.isErr());
+    EXPECT_EQ(text.error().code, NetworkError::Code::NotConnected);
+    ASSERT_TRUE(binary.isErr());
+    EXPECT_EQ(binary.error().code, NetworkError::Code::NotConnected);
+    ASSERT_TRUE(ping.isErr());
+    EXPECT_EQ(ping.error().code, NetworkError::Code::NotConnected);
+}
+
+TEST_F(WebSocketClientFixture, PingWithMoreThan125BytesIsRefused)
+{
+    WebSocket socket;
+
+    // RFC 6455 §5.5: a control frame carries at most 125 bytes. This is a caller error.
+    const auto result = socket.ping(std::vector<std::uint8_t>(126, 0));
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, NetworkError::Code::MessageTooLarge);
+}
+
 TEST_F(WebSocketClientFixture, ConnectsToLocalEchoServer)
 {
     WebSocketServer server;
@@ -95,7 +122,7 @@ TEST_F(WebSocketClientFixture, ConnectsToLocalEchoServer)
         acceptedSockets.push_back(peer);
         serverPeerEndpointOk = peer->peerAddress().isValid() && peer->peerPort() > 0;
         peer->textMessageReceived.connect([peer](const std::string& message) {
-            peer->sendTextMessage(message);
+            EXPECT_TRUE(peer->sendTextMessage(message));
         });
     });
 
@@ -110,7 +137,7 @@ TEST_F(WebSocketClientFixture, ConnectsToLocalEchoServer)
         didConnect = true;
         EXPECT_EQ(socket.peerAddress().toString(), HostAddress::LocalHost.toString());
         EXPECT_EQ(socket.peerPort(), server.serverPort());
-        socket.sendTextMessage(payload);
+        EXPECT_TRUE(socket.sendTextMessage(payload));
     });
 
     socket.textMessageReceived.connect([&](const std::string& message) {
@@ -146,7 +173,7 @@ TEST_F(WebSocketClientFixture, ConnectsWhenDrivenByRunPendingWork)
         ASSERT_NE(peer, nullptr);
         acceptedSockets.push_back(peer);
         peer->textMessageReceived.connect([peer](const std::string& message) {
-            peer->sendTextMessage(message);
+            EXPECT_TRUE(peer->sendTextMessage(message));
         });
     });
 
@@ -158,7 +185,7 @@ TEST_F(WebSocketClientFixture, ConnectsWhenDrivenByRunPendingWork)
 
     socket.connected.connect([&]() {
         didConnect = true;
-        socket.sendTextMessage(payload);
+        EXPECT_TRUE(socket.sendTextMessage(payload));
     });
 
     socket.textMessageReceived.connect([&](const std::string& message) {

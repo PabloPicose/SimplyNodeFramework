@@ -155,10 +155,10 @@ public:
 
 TEST_F(WebSocketHttpUpgradeFixture, ExchangesTextBothWaysAndClosesCleanly)
 {
-    acceptAll([](WebSocket* peer, const std::string& m) { peer->sendTextMessage("echo:" + m); });
+    acceptAll([](WebSocket* peer, const std::string& m) { EXPECT_TRUE(peer->sendTextMessage("echo:" + m)); });
     ws->newConnection.connect([this]() {
         // newConnection handlers run in order: acceptAll already took it.
-        acceptedSockets.back()->sendTextMessage("welcome");
+        EXPECT_TRUE(acceptedSockets.back()->sendTextMessage("welcome"));
     });
 
     std::vector<std::string> clientReceived;
@@ -172,7 +172,7 @@ TEST_F(WebSocketHttpUpgradeFixture, ExchangesTextBothWaysAndClosesCleanly)
     client.textMessageReceived.connect([&](const std::string& m) {
         clientReceived.push_back(m);
         if (m == "welcome") {
-            client.sendTextMessage("hello");
+            EXPECT_TRUE(client.sendTextMessage("hello"));
         } else {
             for (WebSocket* peer : acceptedSockets) {
                 peer->disconnected.connect([&]() {
@@ -214,7 +214,7 @@ TEST_F(WebSocketHttpUpgradeFixture, ExchangesTextBothWaysAndClosesCleanly)
 
 TEST_F(WebSocketHttpUpgradeFixture, PlainGetOnSamePortWorksWhileWebSocketIsOpen)
 {
-    acceptAll([](WebSocket* peer, const std::string& m) { peer->sendTextMessage(m); });
+    acceptAll([](WebSocket* peer, const std::string& m) { EXPECT_TRUE(peer->sendTextMessage(m)); });
 
     std::string httpReply;
     bool httpClosed = false;
@@ -229,7 +229,7 @@ TEST_F(WebSocketHttpUpgradeFixture, PlainGetOnSamePortWorksWhileWebSocketIsOpen)
     httpClient.disconnected.connect([&]() {
         httpClosed = true;
         // The WebSocket is still usable after the HTTP request completed.
-        client.sendTextMessage("after-get");
+        EXPECT_TRUE(client.sendTextMessage("after-get"));
     });
 
     client.connected.connect([&]() { httpClient.connectToHost(HostAddress::LocalHost, port); });
@@ -310,7 +310,7 @@ TEST_F(WebSocketHttpUpgradeFixture, InvalidHandshakesGetHttpErrorAndClose)
 TEST_F(WebSocketHttpUpgradeFixture, ManySimultaneousWebSocketsOnSamePort)
 {
     constexpr int kClients = 5;
-    acceptAll([](WebSocket* peer, const std::string& m) { peer->sendTextMessage("echo:" + m); });
+    acceptAll([](WebSocket* peer, const std::string& m) { EXPECT_TRUE(peer->sendTextMessage("echo:" + m)); });
 
     std::vector<std::unique_ptr<WebSocket>> clients;
     std::vector<std::string> received(kClients);
@@ -324,7 +324,7 @@ TEST_F(WebSocketHttpUpgradeFixture, ManySimultaneousWebSocketsOnSamePort)
             // Send only once every client is open, so all are open at once.
             if (++connectedCount == kClients) {
                 for (int j = 0; j < kClients; ++j) {
-                    clients[j]->sendTextMessage("client-" + std::to_string(j));
+                    EXPECT_TRUE(clients[j]->sendTextMessage("client-" + std::to_string(j)));
                 }
             }
         });
@@ -355,7 +355,7 @@ TEST_F(WebSocketHttpUpgradeFixture, ManySimultaneousWebSocketsOnSamePort)
 
 TEST_F(WebSocketHttpUpgradeFixture, ClosingHttpServerKeepsHandedOverWebSockets)
 {
-    acceptAll([](WebSocket* peer, const std::string& m) { peer->sendTextMessage("echo:" + m); });
+    acceptAll([](WebSocket* peer, const std::string& m) { EXPECT_TRUE(peer->sendTextMessage("echo:" + m)); });
 
     std::string echo;
     bool clientDisconnected = false;
@@ -377,7 +377,7 @@ TEST_F(WebSocketHttpUpgradeFixture, ClosingHttpServerKeepsHandedOverWebSockets)
     http.reset();
 
     armShutdown(shutdown, 2s);
-    client.sendTextMessage("still-open");
+    EXPECT_TRUE(client.sendTextMessage("still-open"));
     app->run();
 
     EXPECT_EQ(echo, "echo:still-open");

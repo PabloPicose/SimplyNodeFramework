@@ -8,6 +8,7 @@
 
 #include "SNFCore/Connection.h"
 #include "SNFCore/Node.h"
+#include "SNFCore/Result.h"
 #include "SNFCore/Timer.h"
 #include "SNFHttpClient/HttpResponseParser.h"
 #include "SNFHttpServer/HttpResponse.h"
@@ -57,6 +58,7 @@ enum class HttpClientError
     Disconnected,   ///< The connection broke before the response was complete.
     Protocol,       ///< The server answered something that is not HTTP.
     Timeout,        ///< The request did not complete in time.
+    Busy,           ///< send() was called while another request was running.
 };
 
 /**
@@ -88,7 +90,9 @@ enum class HttpClientError
  * request.host = "localhost";
  * request.port = 8080;
  * request.path = "/api/status";
- * client.send(request);
+ * if (client.send(request).isErr()) {
+ *     // Busy: wait for finished or errorOccurred.
+ * }
  * @endcode
  */
 class HttpClient : public Node
@@ -109,9 +113,11 @@ public:
 
     /**
      * @brief Starts a request.
-     * @return `false`, with nothing done or emitted, if one is already running.
+     * @return `Ok`, or `HttpClientError::Busy`, with nothing done or emitted,
+     *         if one is already running. Every other failure arrives later
+     *         through `errorOccurred`.
      */
-    bool send(const HttpClientRequest& request);
+    Result<void, HttpClientError> send(const HttpClientRequest& request);
 
     /** @brief Drops the running request; no signal is emitted for it. */
     void abort();

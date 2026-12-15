@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <thread>
 #include <chrono>
 #include <cstddef>
 #include <csignal>
@@ -11,6 +12,7 @@
 #include <SNFCore/EventLoop.h>
 #include <SNFCore/Timer.h>
 #include <SNFNetwork/LocalServer.h>
+#include <SNFNetwork/NetworkError.h>
 #include <SNFNetwork/LocalSocket.h>
 
 #include <sys/stat.h>
@@ -159,7 +161,44 @@ TEST_F(LocalServerFixture, listenOnTooLongPathFails)
     bool gotError = false;
     server.errorOccurred.connect([&](const std::string&) { gotError = true; });
 
-    EXPECT_FALSE(server.listen(std::string(108, 'a')));
+    const auto result = server.listen(std::string(108, 'a'));
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, NetworkError::Code::PathTooLong);
+    EXPECT_TRUE(gotError);
+    EXPECT_FALSE(server.isListening());
+}
+
+TEST_F(LocalServerFixture, listenFromAnotherThreadWaitsForTheOwnerAndReportsItsResult)
+{
+    LocalServer server;
+
+    Result<void, NetworkError> missing = Result<void, NetworkError>::ok();
+    std::thread caller([&]() {
+        missing = server.listen("/no/such/directory/server.sock");
+        app->quit();
+    });
+    Timer timeout;
+    armShutdown(timeout, 5s);
+    app->run();
+    caller.join();
+
+    ASSERT_TRUE(missing.isErr());
+    EXPECT_EQ(missing.error().sysError, ENOENT);
+    EXPECT_FALSE(server.isListening());
+}
+
+TEST_F(LocalServerFixture, listenInAMissingDirectoryReportsTheSystemError)
+{
+    LocalServer server;
+    bool gotError = false;
+    server.errorOccurred.connect([&](const std::string&) { gotError = true; });
+
+    const auto result = server.listen("/no/such/directory/server.sock");
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().sysError, ENOENT);
+    EXPECT_NE(result.error().message.find("bind() failed"), std::string::npos);
     EXPECT_TRUE(gotError);
     EXPECT_FALSE(server.isListening());
 }
@@ -180,9 +219,9 @@ TEST_F(LocalServerFixture, listenOnOccupiedPathFails)
     // That is consistent with Qt's QLocalServer behavior: the last listener
     // wins. We verify the second listen() returns true and reports the new path.
     LocalServer serverB;
-    const bool result = serverB.listen(path);
+    const auto result = serverB.listen(path);
 
-    if (result) {
+    if (result.isOk()) {
         // "Last writer wins" semantics: second server took the path.
         EXPECT_TRUE(serverB.isListening());
         EXPECT_EQ(serverB.serverPath(), path);

@@ -5,6 +5,7 @@
 #include <SNFCore/Timer.h>
 #include <SNFNetwork/LocalServer.h>
 #include <SNFNetwork/LocalSocket.h>
+#include <SNFNetwork/NetworkError.h>
 #include <SNFNetwork/TcpServer.h>
 #include <SNFNetwork/TcpSocket.h>
 #include <SNFNetwork/UdpSocket.h>
@@ -570,19 +571,66 @@ TEST_F(TcpServerFixture, listenOnBusyPort)
     });
 
     // Try to bind second server to same port (should fail)
-    const bool listenResult = server2.listen(HostAddress::LocalHost, port);
+    const auto listenResult = server2.listen(HostAddress::LocalHost, port);
 
     // Even if listen() fails, give event loop a cycle to emit error signal
-    if (!listenResult && !server2ErrorEmitted) {
+    if (listenResult.isErr() && !server2ErrorEmitted) {
         Timer timeout;
         armShutdown(timeout, 500ms);
         app->run();
     }
 
-    EXPECT_FALSE(listenResult);
+    ASSERT_TRUE(listenResult.isErr());
+    EXPECT_EQ(listenResult.error().code, NetworkError::Code::AddressInUse);
+    EXPECT_EQ(listenResult.error().sysError, EADDRINUSE);
     EXPECT_FALSE(server2.isListening());
     EXPECT_TRUE(server2ErrorEmitted);
     EXPECT_FALSE(server2Error.empty());
+}
+
+TEST_F(TcpServerFixture, listenOnAPrivilegedPortIsDenied)
+{
+    if (::geteuid() == 0) {
+        GTEST_SKIP() << "root may bind privileged ports";
+    }
+
+    TcpServer server;
+
+    const auto result = server.listen(HostAddress::LocalHost, 80);
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, NetworkError::Code::PermissionDenied);
+    EXPECT_FALSE(server.isListening());
+}
+
+TEST_F(TcpServerFixture, listenFromAnotherThreadWaitsForTheOwnerAndReportsItsResult)
+{
+    TcpServer holder;
+    ASSERT_TRUE(holder.listen(HostAddress::LocalHost, 0));
+    const std::uint16_t busyPort = holder.serverPort();
+
+    TcpServer server;
+    std::string errorMessage;
+    server.errorOccurred.connect([&](const std::string& error) { errorMessage = error; });
+
+    Result<void, NetworkError> busy = Result<void, NetworkError>::ok();
+    Result<void, NetworkError> free = Result<void, NetworkError>::err({});
+    std::thread caller([&]() {
+        busy = server.listen(HostAddress::LocalHost, busyPort);
+        free = server.listen(HostAddress::LocalHost, 0);
+        app->quit();
+    });
+    Timer timeout;
+    armShutdown(timeout, 5000ms);
+    app->run();
+    caller.join();
+
+    // The call ran on the owner's thread and its real result came back.
+    ASSERT_TRUE(busy.isErr());
+    EXPECT_EQ(busy.error().code, NetworkError::Code::AddressInUse);
+    EXPECT_TRUE(free.isOk());
+    EXPECT_TRUE(server.isListening());
+    EXPECT_GT(server.serverPort(), 0);
 }
 
 TEST_F(TcpServerFixture, invalidIPv4Address)
@@ -599,23 +647,25 @@ TEST_F(TcpServerFixture, invalidIPv4Address)
         }
     });
 
-    const bool listenResult = server.listen("999.999.999.999", 12345);
+    const auto listenResult = server.listen("999.999.999.999", 12345);
 
     // Give event loop a chance to emit error
-    if (!listenResult && !errorEmitted) {
+    if (listenResult.isErr() && !errorEmitted) {
         Timer timeout;
         armShutdown(timeout, 500ms);
         app->run();
     }
 
-    EXPECT_FALSE(listenResult);
+    ASSERT_TRUE(listenResult.isErr());
+    EXPECT_EQ(listenResult.error().code, NetworkError::Code::ResolveFailed);
+    EXPECT_EQ(listenResult.error().message, errorMessage);
     EXPECT_FALSE(server.isListening());
     EXPECT_TRUE(errorEmitted);
     EXPECT_FALSE(errorMessage.empty());
 
     // Verify can retry with valid address
-    const bool retryResult = server.listen(HostAddress::LocalHost, 0);
-    EXPECT_TRUE(retryResult);
+    const auto retryResult = server.listen(HostAddress::LocalHost, 0);
+    EXPECT_TRUE(retryResult.isOk());
     EXPECT_TRUE(server.isListening());
 }
 

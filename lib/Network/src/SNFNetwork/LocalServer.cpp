@@ -3,6 +3,7 @@
 #include "SNFCore/EventLoop.h"
 #include "SNFCore/Executor.h"
 #include "SNFCore/NodePtr.h"
+#include "SNFNetwork/OwnerCall.h"
 
 #include <fcntl.h>
 #include <sys/epoll.h>
@@ -42,28 +43,32 @@ LocalServer::~LocalServer()
     }
 }
 
-bool LocalServer::listen(const std::string& path)
+Result<void, NetworkError> LocalServer::listen(const std::string& path)
 {
     if (Executor* owner = ownerExecutor(); owner && !owner->isCurrent()) {
-        owner->post([self = NodePtr<LocalServer>(this), path]() {
-            if (self) {
-                self->listen(path);
-            }
-        });
-        return true;
+        using Res = Result<void, NetworkError>;
+        return detail::invokeOnOwnerThreadAndWait<Res>(
+            owner,
+            [self = NodePtr<LocalServer>(this), path]() {
+                return self ? self->listen(path)
+                            : Res::err({NetworkError::Code::NotConnected, "The server no longer exists", 0});
+            },
+            Res::err({NetworkError::Code::Unknown, "The owner thread did not run listen() in time", 0}));
     }
 
     if (path.size() > kMaxUnixPathLength) {
-        emitErrorOccurred("UNIX socket path too long (max " + std::to_string(kMaxUnixPathLength) + " bytes): " + path);
-        return false;
+        NetworkError error{NetworkError::Code::PathTooLong,
+                           "UNIX socket path too long (max " + std::to_string(kMaxUnixPathLength) + " bytes): " + path,
+                           ENAMETOOLONG};
+        emitErrorOccurred(error.message);
+        return Result<void, NetworkError>::err(std::move(error));
     }
 
     close();
 
     const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0) {
-        failWithErrno("socket() failed", errno);
-        return false;
+        return Result<void, NetworkError>::err(failWithErrno("socket() failed", errno));
     }
 
     // Remove stale socket file if it exists.
@@ -76,16 +81,14 @@ bool LocalServer::listen(const std::string& path)
     if (::bind(fd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) < 0) {
         const int errorCode = errno;
         ::close(fd);
-        failWithErrno("bind() failed", errorCode);
-        return false;
+        return Result<void, NetworkError>::err(failWithErrno("bind() failed", errorCode));
     }
 
     if (::listen(fd, static_cast<int>(m_maxPendingConnections)) < 0) {
         const int errorCode = errno;
         ::unlink(path.c_str());
         ::close(fd);
-        failWithErrno("listen() failed", errorCode);
-        return false;
+        return Result<void, NetworkError>::err(failWithErrno("listen() failed", errorCode));
     }
 
     // Set non-blocking after binding so accept4 can use SOCK_NONBLOCK per-client.
@@ -103,7 +106,7 @@ bool LocalServer::listen(const std::string& path)
         m_serverPath = path;
     }
 
-    return true;
+    return Result<void, NetworkError>::ok();
 }
 
 void LocalServer::close()
@@ -255,9 +258,11 @@ void LocalServer::emitErrorOccurred(std::string message)
     errorOccurred.emit(std::move(message));
 }
 
-void LocalServer::failWithErrno(const std::string& prefix, int errorCode)
+NetworkError LocalServer::failWithErrno(const std::string& prefix, int errorCode)
 {
-    emitErrorOccurred(prefix + ": " + std::strerror(errorCode));
+    NetworkError error = NetworkError::fromErrno(errorCode, prefix);
+    emitErrorOccurred(error.message);
+    return error;
 }
 
 void LocalServer::unlinkPath()

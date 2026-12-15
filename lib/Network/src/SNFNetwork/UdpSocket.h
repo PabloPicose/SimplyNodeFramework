@@ -94,9 +94,14 @@ public:
      *                    to bind to all IPv4 interfaces on a specific port.
      * @param port        The local port number. If `port` is 0, the OS assigns
      *                    an ephemeral port; call `boundPort()` to retrieve it.
-     * @return `true` if binding succeeded, `false` if it failed.
+     * @return `Ok`, or a `NetworkError`: `ResolveFailed`, `AddressInUse`,
+     *         `AddressNotAvailable`, `PermissionDenied` or `SocketFailed`. A
+     *         failure is also emitted through `errorOccurred`. Called from
+     *         another thread, it runs on the owner's thread and waits for the
+     *         result; if the owner does not run it within 2 seconds nothing is
+     *         bound or emitted and the result is `Unknown`.
      */
-    bool bind(const HostAddress& hostAddress, std::uint16_t port);
+    Result<void, NetworkError> bind(const HostAddress& hostAddress, std::uint16_t port);
 
     /**
      * @brief Closes the socket, releasing its port and multicast memberships.
@@ -180,8 +185,8 @@ protected:
     /** @endcond */
 
 private:
-    bool sendDatagramToAddress(Span<const std::byte> data,
-                               const sockaddr_storage& destAddress);
+    Result<void, NetworkError> sendDatagramToAddress(Span<const std::byte> data,
+                                                     const sockaddr_storage& destAddress);
     void handleReadable();
     void handleWritable();
     void applyBoundState();

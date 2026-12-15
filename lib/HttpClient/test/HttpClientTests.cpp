@@ -330,7 +330,10 @@ TEST_F(HttpClientTest, NextRequestFromTheFinishedSlot)
     });
     Timer::singleShot(5000ms, [this]() { app->quit(); });
     ASSERT_TRUE(client.send(request));
-    EXPECT_FALSE(client.send(request)); // Busy.
+    const auto busy = client.send(request);
+    ASSERT_TRUE(busy.isErr());
+    EXPECT_EQ(busy.error(), HttpClientError::Busy);
+    EXPECT_EQ(client.error(), HttpClientError::None);  // The running request is not touched.
     app->run();
 
     EXPECT_EQ(count, 3);

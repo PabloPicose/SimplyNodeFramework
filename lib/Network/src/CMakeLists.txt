@@ -7,6 +7,8 @@ set(SNFNETWORK_SOURCES
 set(SNFNETWORK_HEADERS
     "${SNFNETWORK_DIR}/ByteArray.h"
     "${SNFNETWORK_DIR}/HostAddress.h"
+    "${SNFNETWORK_DIR}/NetworkError.h"
+    "${SNFNETWORK_DIR}/OwnerCall.h"
 )
 
 if(NOT SNF_WEB_ASSEMBLY)

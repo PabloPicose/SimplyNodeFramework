@@ -6,6 +6,9 @@
  * @ingroup SNFNetwork_Util
  */
 
+#include <SNFCore/Result.h>
+#include <SNFNetwork/NetworkError.h>
+
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -85,16 +88,15 @@ public:
      * are converted locally, while hostnames return a clear failure so browser
      * APIs such as WebSocket can resolve them through their URL layer.
      *
-     * @param port         Port number to embed in the resolved addresses.
-     * @param mode         `Connect` or `Bind`; affects `AI_PASSIVE` hint.
-     * @param addresses    Populated with all resolved addresses on success.
-     * @param errorMessage Set to a human-readable error message on failure.
-     * @return `true` on success, `false` if resolution failed.
+     * @param port Port number to embed in the resolved addresses.
+     * @param mode `Connect` or `Bind`; affects `AI_PASSIVE` hint.
+     * @return The resolved addresses (never empty), or a `NetworkError`:
+     *         `InvalidAddress` for an empty host in `Connect` mode,
+     *         `ResolveFailed` (with the `getaddrinfo()` code in `sysError`) when
+     *         resolution fails or returns nothing, and `Unsupported` for a
+     *         hostname in WebAssembly builds.
      */
-    bool resolve(std::uint16_t port,
-                 HostResolveMode mode,
-                 std::vector<sockaddr_storage>& addresses,
-                 std::string& errorMessage) const;
+    Result<std::vector<sockaddr_storage>, NetworkError> resolve(std::uint16_t port, HostResolveMode mode) const;
 
 private:
     std::string m_host;

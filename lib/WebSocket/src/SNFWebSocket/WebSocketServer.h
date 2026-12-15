@@ -57,7 +57,12 @@ public:
 
     void update() override {}
 
-    bool listen(const HostAddress& address, std::uint16_t port);
+    /**
+     * @brief Starts listening for clients.
+     * @return `Ok`, or the `NetworkError` of `TcpServer::listen()`. A failure is
+     *         also emitted through `errorOccurred`.
+     */
+    Result<void, NetworkError> listen(const HostAddress& address, std::uint16_t port);
     void close();
     bool isListening() const;
     std::uint16_t serverPort() const;

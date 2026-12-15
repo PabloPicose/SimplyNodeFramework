@@ -64,7 +64,7 @@ WebSocketServer::~WebSocketServer()
     close();
 }
 
-bool WebSocketServer::listen(const HostAddress& address, std::uint16_t port)
+Result<void, NetworkError> WebSocketServer::listen(const HostAddress& address, std::uint16_t port)
 {
     return m_tcpServer->listen(address, port);
 }
