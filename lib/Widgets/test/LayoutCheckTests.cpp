@@ -592,13 +592,8 @@ TEST_F(LayoutCheckFixture, DISABLED_everyPairFitsAtItsMinimumSize)
 }
 
 // Containers nested in each other, as a real screen would be.
-// KNOWN GAP, found by this test: Splitter(Tabs(... FormLayout), ScrollArea)
-// holding a TextEdit or a TableView is cut at the bottom. Two causes: a
-// resizable ScrollArea takes ItemSpacing off the content height even when the
-// content is at its minimum (2 to 4 px), and a FormLayout inside Tabs renders
-// its rows at their preferred height instead of the height it was given (up to
-// 321 px). Enable once both are fixed.
-TEST_F(LayoutCheckFixture, DISABLED_nestedContainersFitAtTheirMinimumSize)
+// Containers nested in each other, as a real screen would be.
+TEST_F(LayoutCheckFixture, nestedContainersFitAtTheirMinimumSize)
 {
     for (const auto& first : factories()) {
         auto* root = new VBoxLayout();
@@ -722,10 +717,7 @@ TEST_F(LayoutCheckFixture, DISABLED_everyPairFitsAtItsMinimumSizeInASplitter)
     }
 }
 
-// KNOWN GAP (docs/guides/layout-gaps.md, gap 3): a FormLayout in a Tabs page
-// inside a StackedWidget renders its rows at their preferred height, so a
-// TextEdit or a TableView is cut. Enable once gap 3 is closed.
-TEST_F(LayoutCheckFixture, DISABLED_stackedWidgetNestedInContainersFitsAtItsMinimumSize)
+TEST_F(LayoutCheckFixture, stackedWidgetNestedInContainersFitsAtItsMinimumSize)
 {
     for (const auto& first : factories()) {
         auto* root = new VBoxLayout();
@@ -759,6 +751,21 @@ TEST_F(LayoutCheckFixture, DISABLED_stackedWidgetNestedInContainersFitsAtItsMini
                                     failures);
             }
         }
+        delete root;
+    }
+}
+
+// Qt: a form row is given the height left to it and shrinks down to its
+// minimum; it does not keep its preferred height and spill out.
+TEST_F(LayoutCheckFixture, formRowsShrinkToTheHeightTheyAreGiven)
+{
+    for (const auto& widget : factories()) {
+        auto* root = new VBoxLayout();
+        auto* form = new FormLayout(root);
+        form->addRow("Row", widget.make("Name"));
+        root->addWidget(form, 1);
+
+        expectFitsAtMinimum(*root, std::string("Form in a VBox, row ") + widget.name, failures);
         delete root;
     }
 }

@@ -661,6 +661,31 @@ void FormLayout::renderImGui()
         ImGuiTableFlags_NoSavedSettings |
         ImGuiTableFlags_NoPadOuterX;
 
+    // Rows keep their preferred height while it fits. When the form is given
+    // less, each row shrinks toward its minimum in proportion to how much it
+    // can shrink, as in Qt, instead of spilling out of the form.
+    const float rowHeight = ImGui::GetFrameHeight();
+    const float rowPadding = ImGui::GetStyle().CellPadding.y * 2.0f;
+    std::vector<float> rowHeights;
+    std::vector<float> rowShrink;
+    float totalHeight = 0.0f;
+    float totalShrink = 0.0f;
+    for (const auto& row : m_rows) {
+        if (! row.widget || row.widget.isMarkedToDelete()) {
+            continue;
+        }
+        const float hint = std::max(rowHeight, row.widget->sizeHint().height);
+        const float min = std::min(hint, std::max(rowHeight, row.widget->minimumSizeHint().height));
+        rowHeights.push_back(hint);
+        rowShrink.push_back(hint - min);
+        totalHeight += hint + rowPadding;
+        totalShrink += hint - min;
+    }
+    const float available = ImGui::GetContentRegionAvail().y;
+    const float deficit = available > 0.0f ? std::max(0.0f, totalHeight - available) : 0.0f;
+    const float taken = std::min(deficit, totalShrink);
+    std::size_t visibleRow = 0;
+
     if (ImGui::BeginTable("FormLayout", 2, flags)) {
         ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed);
         ImGui::TableSetupColumn("Field", ImGuiTableColumnFlags_WidthStretch);
@@ -679,8 +704,10 @@ void FormLayout::renderImGui()
 
             ImGui::TableSetColumnIndex(1);
             const float width = row.stretch > 0 ? ImGui::GetContentRegionAvail().x : -1.0f;
-            const float hintHeight = row.widget->sizeHint().height;
-            renderWidget(row.widget.get(), width, hintHeight > 0.0f ? hintHeight : -1.0f);
+            const float shrink = totalShrink > 0.0f ? taken * rowShrink[visibleRow] / totalShrink : 0.0f;
+            const float height = rowHeights[visibleRow] - shrink;
+            ++visibleRow;
+            renderWidget(row.widget.get(), width, row.widget->sizeHint().height > 0.0f ? height : -1.0f);
         }
 
         ImGui::EndTable();
