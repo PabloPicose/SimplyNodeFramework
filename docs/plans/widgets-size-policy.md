@@ -1,6 +1,6 @@
 # Plan: política de tamaño en SNFWidgets (`QSizePolicy`)
 
-Estado: redactado, sin empezar. Sigue a [../guides/qt-parity.md](../guides/qt-parity.md): los tamaños mínimos ya están hechos y esto completa el resto del modelo de tamaño de Qt.
+Estado: fase 1 hecha. Sigue a [../guides/qt-parity.md](../guides/qt-parity.md): los tamaños mínimos ya están hechos y esto completa el resto del modelo de tamaño de Qt.
 
 ## Objetivo
 
@@ -99,7 +99,7 @@ Las de Qt salen de mi conocimiento del código, no de la documentación leída. 
 | `Tabs`, `StackedWidget`, `Splitter` | `Expanding` | `Expanding` |
 | `VBoxLayout`, `HBoxLayout`, `FormLayout` | según sus hijos | según sus hijos |
 
-## Decisiones a confirmar
+## Decisiones (confirmadas)
 
 1. **`Label` vertical.** En Qt es `Preferred` y el texto queda centrado en el hueco. En SNF el texto se pinta arriba, así que una etiqueta que crece se ve igual pero separa más las filas. Propongo `Fixed` vertical, que es una diferencia consciente con Qt.
 2. **Cambio de comportamiento visible.** Hoy el sobrante sin stretch queda vacío. Con las políticas de Qt, una pantalla sin stretch reparte el sobrante entre los widgets que pueden crecer. Propongo aceptarlo, y que la fase 5 revise las pantallas y los ejemplos.
@@ -111,8 +111,8 @@ Cada fase empieza con el test que falla. Los tests de reglas de Qt van en `QtPar
 
 ### 1. Tipos y estado en `Widget`
 
-- [ ] Tests: `setSizePolicy` y los getters; `setFixedSize` fija mínimo y máximo; `minimumSize()` usa el explícito y si no `minimumSizeHint()`; `maximumSize()` sin límite por defecto.
-- [ ] Código: `SizePolicy`, las funciones de banderas y el estado en `Widget`. Sin cambio de comportamiento: la política por defecto reproduce lo de hoy.
+- [x] Tests: `setSizePolicy` y los getters; `setFixedSize` fija mínimo y máximo; `minimumSize()` usa el explícito y si no `minimumSizeHint()`; `maximumSize()` sin límite por defecto.
+- [x] Código: `SizePolicy`, las funciones de banderas y el estado en `Widget`. Sin cambio de comportamiento: la política por defecto reproduce lo de hoy.
 
 ### 2. Motor de reparto
 

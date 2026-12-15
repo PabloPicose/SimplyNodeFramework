@@ -1,5 +1,7 @@
 #include "SNFWidgets/Widget.h"
 
+#include <algorithm>
+
 #include "../private/LayoutRecorder.h"
 #include "imgui.h"
 
@@ -80,6 +82,41 @@ Size Widget::sizeHint() const
 }
 
 Size Widget::minimumSizeHint() const { return {}; }
+
+void Widget::setSizePolicy(SizePolicy horizontal, SizePolicy vertical)
+{
+    m_horizontalPolicy = horizontal;
+    m_verticalPolicy = vertical;
+}
+
+SizePolicy Widget::horizontalPolicy() const { return m_horizontalPolicy; }
+
+SizePolicy Widget::verticalPolicy() const { return m_verticalPolicy; }
+
+void Widget::setMinimumSize(Size size)
+{
+    m_minimumSize = Size{std::max(0.0f, size.width), std::max(0.0f, size.height)};
+}
+
+void Widget::setMaximumSize(Size size)
+{
+    m_maximumSize = Size{std::max(0.0f, size.width), std::max(0.0f, size.height)};
+}
+
+void Widget::setFixedSize(Size size)
+{
+    setMinimumSize(size);
+    setMaximumSize(size);
+}
+
+Size Widget::minimumSize() const
+{
+    const Size hint = minimumSizeHint();
+    return Size{m_minimumSize.width > 0.0f ? m_minimumSize.width : hint.width,
+                m_minimumSize.height > 0.0f ? m_minimumSize.height : hint.height};
+}
+
+Size Widget::maximumSize() const { return m_maximumSize; }
 
 bool Widget::containsWidget(const Widget* /*widget*/) const
 {

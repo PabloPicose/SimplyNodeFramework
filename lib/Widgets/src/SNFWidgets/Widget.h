@@ -8,12 +8,55 @@
 
 #include <SNFCore/Node.h>
 
+#include <cfloat>
 #include <vector>
 
 namespace snf {
 namespace widgets {
 
 struct LayoutIssue;
+
+/** @brief Value of a maximum size on an axis that has no limit. */
+inline constexpr float kNoSizeLimit = FLT_MAX;
+
+/**
+ * @brief How a widget may grow or shrink along one axis, as in `QSizePolicy`.
+ *
+ * Each value is a combination of four flags, read with `canGrow()`,
+ * `canShrink()`, `wantsExpand()` and `ignoresHint()`.
+ */
+enum class SizePolicy {
+    Fixed,             ///< `sizeHint()` is the only valid size.
+    Minimum,           ///< `sizeHint()` is the minimum; the widget may grow.
+    Maximum,           ///< `sizeHint()` is the maximum; the widget may shrink.
+    Preferred,         ///< `sizeHint()` is best; the widget may grow or shrink.
+    Expanding,         ///< Like `Preferred`, and wants the free space.
+    MinimumExpanding,  ///< Like `Minimum`, and wants the free space.
+    Ignored            ///< `sizeHint()` is ignored; takes all it can get.
+};
+
+/** @brief Returns whether a widget with this policy may grow past its hint. */
+constexpr bool canGrow(SizePolicy policy)
+{
+    return policy == SizePolicy::Minimum || policy == SizePolicy::Preferred || policy == SizePolicy::Expanding ||
+           policy == SizePolicy::MinimumExpanding || policy == SizePolicy::Ignored;
+}
+
+/** @brief Returns whether a widget with this policy may shrink below its hint. */
+constexpr bool canShrink(SizePolicy policy)
+{
+    return policy == SizePolicy::Maximum || policy == SizePolicy::Preferred || policy == SizePolicy::Expanding ||
+           policy == SizePolicy::Ignored;
+}
+
+/** @brief Returns whether a widget with this policy wants the free space. */
+constexpr bool wantsExpand(SizePolicy policy)
+{
+    return policy == SizePolicy::Expanding || policy == SizePolicy::MinimumExpanding;
+}
+
+/** @brief Returns whether a widget with this policy ignores its size hint. */
+constexpr bool ignoresHint(SizePolicy policy) { return policy == SizePolicy::Ignored; }
 
 struct Size
 {
@@ -113,6 +156,45 @@ public:
      */
     virtual Size minimumSizeHint() const;
 
+    /** @brief Sets how the widget may grow or shrink on each axis. */
+    void setSizePolicy(SizePolicy horizontal, SizePolicy vertical);
+
+    /** @brief Returns the horizontal size policy. Preferred by default. */
+    SizePolicy horizontalPolicy() const;
+
+    /** @brief Returns the vertical size policy. Preferred by default. */
+    SizePolicy verticalPolicy() const;
+
+    /**
+     * @brief Sets an explicit minimum size.
+     *
+     * A zero on an axis means no explicit minimum there, so minimumSizeHint()
+     * is used. Negative values are clamped to zero.
+     */
+    void setMinimumSize(Size size);
+
+    /**
+     * @brief Sets an explicit maximum size.
+     *
+     * `kNoSizeLimit` on an axis means no maximum there. Negative values are
+     * clamped to zero.
+     */
+    void setMaximumSize(Size size);
+
+    /** @brief Sets the minimum and the maximum size to @p size. */
+    void setFixedSize(Size size);
+
+    /**
+     * @brief Returns the minimum size layouts use for this widget.
+     *
+     * On each axis it is the explicit minimum when one is set, and
+     * minimumSizeHint() otherwise.
+     */
+    Size minimumSize() const;
+
+    /** @brief Returns the maximum size, `kNoSizeLimit` on an axis without one. */
+    Size maximumSize() const;
+
     /**
      * @brief Returns whether this widget logically contains @p widget.
      *
@@ -171,6 +253,10 @@ private:
 
     bool m_enabled = true;
     bool m_visible = true;
+    SizePolicy m_horizontalPolicy = SizePolicy::Preferred;
+    SizePolicy m_verticalPolicy = SizePolicy::Preferred;
+    Size m_minimumSize{};
+    Size m_maximumSize{kNoSizeLimit, kNoSizeLimit};
 };
 
 }  // namespace widgets

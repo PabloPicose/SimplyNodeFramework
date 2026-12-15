@@ -95,6 +95,7 @@ public:
      * The default is `defaultMinimumWidth` x `defaultMinimumHeight`.
      */
     void setMinimumSize(float width, float height);
+    using Widget::setMinimumSize;
 
     /** @brief Returns the minimum width the window can be resized to. */
     float minimumWidth() const;
