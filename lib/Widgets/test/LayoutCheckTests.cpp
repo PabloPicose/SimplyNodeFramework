@@ -399,6 +399,7 @@ TEST(WidgetLayoutCoverage, everyHeaderIsCheckedOrExcludedWithAReason)
         {"ImGuiDemoWindow", "the Dear ImGui demo window"},
         {"DataWidgetMapper", "maps a model to widgets; not a widget"},
         {"LayoutCheck", "the checker itself"},
+        {"LayoutEngine", "pure functions, tested without widgets in LayoutEngineTests.cpp"},
     };
 
     std::set<std::string> checked;
