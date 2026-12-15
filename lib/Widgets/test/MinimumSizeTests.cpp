@@ -11,6 +11,7 @@
 #include "SNFWidgets/LayoutCheck.h"
 #include "SNFWidgets/LineEdit.h"
 #include "SNFWidgets/PushButton.h"
+#include "SNFWidgets/ScrollArea.h"
 #include "SNFWidgets/Splitter.h"
 #include "SNFWidgets/StackedWidget.h"
 #include "SNFWidgets/TableView.h"
@@ -289,4 +290,34 @@ TEST(MinimumSizeLayout, tabsPageWithUnevenStretchFitsAtTheMinimumSize)
         ADD_FAILURE() << issue.message << " at " << min.width << "x" << min.height;
     }
     delete root;
+}
+
+// The demo page inside a resizable ScrollArea: above its minimum it fills the
+// viewport like in Qt, below it the area scrolls. Neither may overlap or hide
+// a widget.
+TEST(MinimumSizeLayout, scrollAreaAroundAStretchPageAtSeveralViewports)
+{
+    snf::Application app(0, nullptr);
+    RowsModel model;
+
+    auto* area = new ScrollArea();
+    area->setWidgetResizable(true);
+    auto* page = new VBoxLayout(area);
+    page->addWidget(new Label("A", page));
+    auto* a = new TableView(page);
+    a->setModel(&model);
+    page->addWidget(a, 1);
+    page->addWidget(new Label("B", page));
+    auto* b = new TableView(page);
+    b->setModel(&model);
+    page->addWidget(b, 2);
+    page->addWidget(new PushButton("Apply", page));
+    area->setWidget(page);
+
+    for (const Size viewport : {Size{700.0f, 900.0f}, Size{400.0f, 500.0f}, Size{300.0f, 260.0f}}) {
+        for (const auto& issue : checkLayout(*area, viewport)) {
+            ADD_FAILURE() << issue.message << " at " << viewport.width << "x" << viewport.height;
+        }
+    }
+    delete area;
 }

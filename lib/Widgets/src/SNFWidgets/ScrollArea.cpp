@@ -114,15 +114,21 @@ ScrollArea::ContentMetrics ScrollArea::contentMetricsForViewport(float viewportW
     const bool horizontalScrollForced = m_horizontalPolicy == ScrollBarPolicy::AlwaysOn;
     const bool verticalScrollForced = m_verticalPolicy == ScrollBarPolicy::AlwaysOn;
 
-    auto desiredWidth = [this, &hint](float availableWidth) {
-        return m_widgetResizable
-            ? std::max(availableWidth, hint.width)
-            : (hint.width > 0.0f ? hint.width : availableWidth);
+    // As in Qt, a resizable widget gets max(viewport, minimum size), so one
+    // that can shrink fits the viewport instead of scrolling at its preferred
+    // size. A widget that reports no minimum on an axis keeps its preferred
+    // size there.
+    const Size minimum = content->minimumSizeHint();
+    const float resizableWidth = minimum.width > 0.0f ? minimum.width : hint.width;
+    const float resizableHeight = minimum.height > 0.0f ? minimum.height : hint.height;
+
+    auto desiredWidth = [this, &hint, resizableWidth](float availableWidth) {
+        return m_widgetResizable ? std::max(availableWidth, resizableWidth)
+                                 : (hint.width > 0.0f ? hint.width : availableWidth);
     };
-    auto desiredHeight = [this, &hint](float availableHeight) {
-        return m_widgetResizable
-            ? std::max(availableHeight, hint.height)
-            : (hint.height > 0.0f ? hint.height : availableHeight);
+    auto desiredHeight = [this, &hint, resizableHeight](float availableHeight) {
+        return m_widgetResizable ? std::max(availableHeight, resizableHeight)
+                                 : (hint.height > 0.0f ? hint.height : availableHeight);
     };
 
     float availableWidth = viewportWidth;

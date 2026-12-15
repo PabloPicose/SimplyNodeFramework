@@ -89,6 +89,13 @@ public:
         return Size{m_hintWidth, m_hintHeight};
     }
 
+    Size minimumSizeHint() const override { return Size{m_minWidth, m_minHeight}; }
+    void setMinimumHint(float width, float height)
+    {
+        m_minWidth = width;
+        m_minHeight = height;
+    }
+
     float lastWidth() const { return m_lastWidth; }
     float lastHeight() const { return m_lastHeight; }
     float lastScrollMaxX() const { return m_lastScrollMaxX; }
@@ -114,6 +121,8 @@ protected:
 private:
     float m_hintWidth = 0.0f;
     float m_hintHeight = 0.0f;
+    float m_minWidth = 0.0f;
+    float m_minHeight = 0.0f;
     float m_lastWidth = 0.0f;
     float m_lastHeight = 0.0f;
     float m_lastScrollMaxX = 0.0f;
@@ -282,7 +291,9 @@ TEST_F(ScrollAreaFixture, noScrollAppearsWhenResizableContentFitsViewport)
     EXPECT_FLOAT_EQ(content.lastScrollMaxY(), 0.0f);
 }
 
-TEST_F(ScrollAreaFixture, tableViewContentProducesHorizontalScroll)
+// As in Qt, a table in a resizable scroll area shrinks to the viewport and
+// scrolls inside itself; the area has nothing to scroll.
+TEST_F(ScrollAreaFixture, tableViewContentShrinksToTheViewportInsteadOfScrollingTheArea)
 {
     test::ImGuiInteractionHarness harness;
     TestScrollArea area;
@@ -295,7 +306,7 @@ TEST_F(ScrollAreaFixture, tableViewContentProducesHorizontalScroll)
     renderScrollArea(harness, area, 180.0f, 220.0f);
     renderScrollArea(harness, area, 180.0f, 220.0f);
 
-    EXPECT_GT(table.lastScrollMaxX(), 0.0f);
+    EXPECT_FLOAT_EQ(table.lastScrollMaxX(), 0.0f);
     EXPECT_FLOAT_EQ(table.lastScrollMaxY(), 0.0f);
 }
 
@@ -315,4 +326,57 @@ TEST_F(ScrollAreaFixture, twentyRowTableFitsWithoutVerticalScrollWhenViewportIsT
 
     EXPECT_FLOAT_EQ(table.lastScrollMaxX(), 0.0f);
     EXPECT_FLOAT_EQ(table.lastScrollMaxY(), 0.0f);
+}
+
+// Qt gives a resizable scroll area's widget max(viewport, minimum size), not
+// its preferred size: a widget that can shrink is shrunk to fit and does not
+// scroll.
+TEST_F(ScrollAreaFixture, resizableContentShrinksBelowItsPreferredSizeToFitTheViewport)
+{
+    test::ImGuiInteractionHarness harness;
+    TestScrollArea area;
+    RecordingContent content(500.0f, 2000.0f);
+    content.setMinimumHint(100.0f, 100.0f);
+
+    area.setWidgetResizable(true);
+    area.setWidget(&content);
+    renderScrollArea(harness, area, 300.0f, 300.0f);
+    renderScrollArea(harness, area, 300.0f, 300.0f);
+
+    EXPECT_LE(content.lastWidth(), 300.0f);
+    EXPECT_LE(content.lastHeight(), 300.0f);
+    EXPECT_FLOAT_EQ(content.lastScrollMaxX(), 0.0f);
+    EXPECT_FLOAT_EQ(content.lastScrollMaxY(), 0.0f);
+}
+
+TEST_F(ScrollAreaFixture, resizableContentNeverGetsLessThanItsMinimum)
+{
+    test::ImGuiInteractionHarness harness;
+    TestScrollArea area;
+    RecordingContent content(500.0f, 2000.0f);
+    content.setMinimumHint(400.0f, 500.0f);
+
+    area.setWidgetResizable(true);
+    area.setWidget(&content);
+    renderScrollArea(harness, area, 300.0f, 300.0f);
+    renderScrollArea(harness, area, 300.0f, 300.0f);
+
+    EXPECT_GE(content.lastWidth(), 400.0f);
+    EXPECT_GE(content.lastHeight(), 490.0f);
+    EXPECT_GT(content.lastScrollMaxX(), 0.0f);
+    EXPECT_GT(content.lastScrollMaxY(), 0.0f);
+}
+
+TEST_F(ScrollAreaFixture, resizableContentWithoutAMinimumKeepsItsPreferredSize)
+{
+    test::ImGuiInteractionHarness harness;
+    TestScrollArea area;
+    RecordingContent content(500.0f, 2000.0f);
+
+    area.setWidgetResizable(true);
+    area.setWidget(&content);
+    renderScrollArea(harness, area, 300.0f, 300.0f);
+
+    EXPECT_GE(content.lastWidth(), 500.0f);
+    EXPECT_GE(content.lastHeight(), 1990.0f);
 }

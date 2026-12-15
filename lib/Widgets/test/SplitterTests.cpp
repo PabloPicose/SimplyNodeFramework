@@ -288,7 +288,7 @@ TEST_F(SplitterFixture, impossibleMinimumSizesStillAvoidNegativeGeometry)
     EXPECT_NEAR(primary.lastWidth() + secondary.lastWidth(), 200.0f, 1.0f);
 }
 
-TEST_F(SplitterFixture, nestedScrollAreaStillShowsHorizontalScrollWhenPaneNarrows)
+TEST_F(SplitterFixture, nestedScrollAreaTableShrinksToTheNarrowPaneInsteadOfScrollingTheArea)
 {
     test::ImGuiInteractionHarness harness;
     TestSplitter splitter;
@@ -315,7 +315,7 @@ TEST_F(SplitterFixture, nestedScrollAreaStillShowsHorizontalScrollWhenPaneNarrow
     renderSplitter(harness, splitter, 420.0f, 220.0f);
     renderSplitter(harness, splitter, 420.0f, 220.0f);
 
-    EXPECT_GT(table.lastScrollMaxX(), 0.0f);
+    EXPECT_FLOAT_EQ(table.lastScrollMaxX(), 0.0f);
     EXPECT_FLOAT_EQ(table.lastScrollMaxY(), 0.0f);
 }
 
