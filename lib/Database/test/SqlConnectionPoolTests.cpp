@@ -255,22 +255,22 @@ TEST_F(SqlConnectionPoolTest, ReportsConnectionsThatCannotBeCreatedOrOpened)
 TEST_F(SqlConnectionPoolTest, RollsBackTransactionsLeftOpen)
 {
     SqlConnectionPool pool(factory(), {1, 0});
-    ASSERT_TRUE(run(pool, [](SqlDatabase& database) { database.execute("CREATE TABLE items (value INTEGER)"); }).isOk());
+    ASSERT_TRUE(run(pool, [](SqlDatabase& database) { EXPECT_TRUE(database.execute("CREATE TABLE items (value INTEGER)")); }).isOk());
 
-    run(pool, [](SqlDatabase& database) {
-        database.execute("BEGIN");
-        database.execute("INSERT INTO items VALUES (1)");
-    });
-    run(pool, [](SqlDatabase& database) {
-        database.execute("BEGIN");
-        database.execute("INSERT INTO items VALUES (2)");
+    EXPECT_TRUE(run(pool, [](SqlDatabase& database) {
+        EXPECT_TRUE(database.execute("BEGIN"));
+        EXPECT_TRUE(database.execute("INSERT INTO items VALUES (1)"));
+    }));
+    (void)run(pool, [](SqlDatabase& database) {  // throws on purpose: the job reports an error
+        EXPECT_TRUE(database.execute("BEGIN"));
+        EXPECT_TRUE(database.execute("INSERT INTO items VALUES (2)"));
         throw std::runtime_error("abandoned");
     });
-    run(pool, [](SqlDatabase& database) {
-        database.execute("BEGIN");
-        database.execute("INSERT INTO items VALUES (3)");
-        database.execute("COMMIT");
-    });
+    EXPECT_TRUE(run(pool, [](SqlDatabase& database) {
+        EXPECT_TRUE(database.execute("BEGIN"));
+        EXPECT_TRUE(database.execute("INSERT INTO items VALUES (3)"));
+        EXPECT_TRUE(database.execute("COMMIT"));
+    }));
 
     // Another connection sees only the committed row, and finds no lock.
     SqliteDatabase observer(path);
@@ -453,7 +453,7 @@ TEST_F(SqlConnectionPoolTest, ClosesAConnectionWhoseTransactionCannotBeRolledBac
     };
 
     SqlConnectionPool pool([this]() { return std::make_unique<FailingRollback>(path); }, {1, 0});
-    ASSERT_TRUE(run(pool, [](SqlDatabase& database) { database.execute("CREATE TEMP TABLE session (value)"); }).isOk());
+    ASSERT_TRUE(run(pool, [](SqlDatabase& database) { EXPECT_TRUE(database.execute("CREATE TEMP TABLE session (value)")); }).isOk());
 
     // A temporary table lives as long as the connection: gone means it was reopened.
     const auto count = run(pool, [](SqlDatabase& database) {

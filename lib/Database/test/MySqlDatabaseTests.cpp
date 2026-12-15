@@ -1150,7 +1150,7 @@ MySqlDatabase* openInStrand(PooledDatabaseHandle& worker, std::chrono::milliseco
         database = new MySqlDatabase(testOptions(), worker.get());
         database->setPingInterval(pingInterval);
         database->setFeatureFlags(features);
-        database->open();
+        EXPECT_TRUE(database->open());
     });
     return database;
 }
@@ -1174,7 +1174,7 @@ TEST_F(MySqlDatabaseTest, PooledNodesUseTheirOwnConnectionsConcurrently)
 
         jobs.push_back(workers.back()->post([worker, &database]() {
             database = new MySqlDatabase(testOptions(), worker);
-            database->open();
+            EXPECT_TRUE(database->open());
         }));
         for (int i = 0; i < kQueries; ++i) {
             jobs.push_back(workers.back()->post([&database, &correct, value = n * 1000 + i]() {
@@ -1432,8 +1432,8 @@ TEST_F(MySqlDatabaseTest, PoolRollsBackAnUnfinishedTransaction)
     WorkerNode receiver;
     SqlConnectionPool pool(mysqlFactory(), {1, 0});
     const auto abandoned = runInPool(*app, pool, &receiver, [](SqlDatabase& database) {
-        database.execute("START TRANSACTION");
-        database.execute("INSERT INTO pool_items VALUES (1)");
+        EXPECT_TRUE(database.execute("START TRANSACTION"));
+        EXPECT_TRUE(database.execute("INSERT INTO pool_items VALUES (1)"));
         throw std::runtime_error("abandoned");
     });
     EXPECT_EQ(abandoned.error(), "abandoned");

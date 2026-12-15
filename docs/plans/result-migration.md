@@ -122,3 +122,14 @@ Orden: `NetworkError` y `HostAddress::resolve` primero, el resto depende de ello
 - `Process::waitForFinished` desde otro hilo: la petición ya no bloquea al dueño si el llamador agotó el tiempo, y si el bucle del dueño se destruye con la petición en cola el llamador recibe `Gone` en vez de colgarse. `Gone` y `WaitFailed` no tienen test: hacen falta un bucle destruido a mano y un fallo real de `waitpid`.
 - `TaskPool::start` con `NoWorkers` solo ocurre en el build WebAssembly de un hilo: sin test nativo.
 - `AsyncTaskSequence` sale en `v1.0`. Antes de la etiqueta hay que decidir cómo se expresa el fallo de una tarea (hoy solo existe `AsyncTask::exception()`) y propagar ahí el `PoolError` de `ThreadPool::start`. Mientras tanto, `scheduleTask` debería al menos registrar un aviso cuando el pool rechaza la tarea.
+
+## Pendiente antes de `v1.0`
+
+- [ ] `AsyncTaskSequence`: decidir el modelo de fallo de tarea y propagar el `PoolError` de `ThreadPool::start` (ver arriba).
+- [ ] Pasada de Doxygen `@return` por los métodos migrados: códigos posibles y contrato fuera del hilo del dueño.
+- [x] Los 25 warnings `[[nodiscard]]` de `lib/Database`: resueltos (los tests comprueban el resultado; `MySqlDatabase::onPingTimeout` y `handleConnectionLost` ignoran con `(void)` porque el fallo sale por `errorOccurred`).
+- [ ] Mergear la rama a `main` y etiquetar `v1.0`.
+
+## Aplazado a `1.x`
+
+- `SnmpTrapReceiver::start` → `Result<void, SnmpError>` y arreglar los usuarios USM que quedan tras un fallo.

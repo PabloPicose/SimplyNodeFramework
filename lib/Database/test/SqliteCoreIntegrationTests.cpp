@@ -174,14 +174,14 @@ TEST_F(SqliteCoreTest, TimerOfAPooledNodeCanDrivePeriodicQueries)
     std::future<std::string> count = done->get_future();
     ASSERT_TRUE(worker.run([&]() {
         auto* database = new SqliteDatabase(path, worker.get());
-        database->open();
-        database->execute("CREATE TABLE ticks (value INTEGER)");
+        EXPECT_TRUE(database->open());
+        EXPECT_TRUE(database->execute("CREATE TABLE ticks (value INTEGER)"));
 
         auto* timer = new Timer(worker.get());
         timer->setInterval(5ms);
         auto ticks = std::make_shared<int>(0);
         timer->timeout.connect([database, timer, ticks, done]() {
-            database->execute("INSERT INTO ticks VALUES (1)");
+            EXPECT_TRUE(database->execute("INSERT INTO ticks VALUES (1)"));
             if (++*ticks == 3) {
                 timer->stop();
                 done->set_value(scalar(*database, "SELECT COUNT(*) FROM ticks"));
@@ -246,7 +246,7 @@ TEST_F(SqliteCoreTest, DatabaseErrorsFromAPooledNodeCanBeLoggedToAFile)
         ASSERT_TRUE(worker.get()->moveToTaskPool());
         ASSERT_TRUE(worker.run([&]() {
             auto* database = new SqliteDatabase(path, worker.get());
-            database->open();
+            EXPECT_TRUE(database->open());
             if (! database->execute("SELECT * FROM missing")) {
                 sError() << database->errorString();
             }

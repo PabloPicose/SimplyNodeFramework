@@ -429,10 +429,10 @@ TEST_F(SqliteDatabaseTest, PooledNodesCanOwnDatabasesCreatedInsideTheirSlots)
                 return;
             }
             SqlQuery query(*database);
-            query.prepare("INSERT INTO items VALUES (?)");
+            EXPECT_TRUE(query.prepare("INSERT INTO items VALUES (?)"));
             query.bindValue(0, n);
-            query.exec();
-            query.exec("SELECT value FROM items");
+            EXPECT_TRUE(query.exec());
+            EXPECT_TRUE(query.exec("SELECT value FROM items"));
             result = query.next() ? query.value(0) : query.errorString();
         }));
     }

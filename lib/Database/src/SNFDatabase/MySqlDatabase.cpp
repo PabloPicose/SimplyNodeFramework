@@ -863,7 +863,7 @@ void MySqlDatabase::onPingTimeout()
         return;
     }
 
-    ping();
+    (void)ping();  // a failure is reported through errorOccurred
 }
 
 void MySqlDatabase::handleConnectionLost(std::string errorString)
@@ -876,7 +876,7 @@ void MySqlDatabase::handleConnectionLost(std::string errorString)
     errorOccurred.emit(errorString);
 
     if (hasFeature(AutoReconnect)) {
-        open();
+        (void)open();  // a failure is reported through errorOccurred
     }
 }
 
