@@ -3,13 +3,13 @@
 /**
  * @file AsyncTaskSequence.h
  * @brief Dependency graph scheduler for AsyncTask instances.
- * @ingroup SNFExperimental
+ * @ingroup SNFCore
  */
 
 #include <SNFCore/Connection.h>
 #include <SNFCore/Result.h>
 #include <SNFCore/ThreadPool.h>
-#include <SNFExperimental/AsyncTask.h>
+#include <SNFCore/AsyncTask.h>
 
 #include <condition_variable>
 #include <cstddef>
@@ -22,7 +22,7 @@ namespace snf {
 
 /**
  * @enum SequenceError
- * @ingroup SNFExperimental
+ * @ingroup SNFCore
  * @brief Why AsyncTaskSequence::start() or addDependency() refused.
  */
 enum class SequenceError
@@ -36,7 +36,7 @@ enum class SequenceError
 
 /**
  * @struct DependencyFailedError
- * @ingroup SNFExperimental
+ * @ingroup SNFCore
  * @brief Why a task never ran: a task it depends on, directly or not, failed.
  *
  * It is the value held by AsyncTaskSequence::taskError() of a cancelled task.
@@ -48,7 +48,7 @@ struct DependencyFailedError
 
 /**
  * @class AsyncTaskSequence
- * @ingroup SNFExperimental
+ * @ingroup SNFCore
  * @brief Runs a directed acyclic graph of AsyncTask nodes on a ThreadPool.
  *
  * Dependencies are expressed as "dependency must finish before dependent".

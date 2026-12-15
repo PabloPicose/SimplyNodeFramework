@@ -3,7 +3,7 @@
 /**
  * @file AsyncTask.h
  * @brief Task node used by AsyncTaskSequence.
- * @ingroup SNFExperimental
+ * @ingroup SNFCore
  */
 
 #include <SNFCore/Connection.h>
@@ -21,7 +21,7 @@ namespace snf {
 
 /**
  * @class AsyncTaskContext
- * @ingroup SNFExperimental
+ * @ingroup SNFCore
  * @brief Typed key/value channel used to pass data between AsyncTask nodes.
  */
 class AsyncTaskContext
@@ -66,7 +66,7 @@ private:
 
 /**
  * @class AsyncTask
- * @ingroup SNFExperimental
+ * @ingroup SNFCore
  * @brief Task node managed by AsyncTaskSequence.
  */
 class AsyncTask

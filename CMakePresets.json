@@ -6,8 +6,7 @@
       "hidden": true,
       "generator": "Ninja",
       "cacheVariables": {
-        "CMAKE_EXPORT_COMPILE_COMMANDS": true,
-        "SNF_EXPERIMENTAL": false
+        "CMAKE_EXPORT_COMPILE_COMMANDS": true
       }
     },
     {
@@ -81,15 +80,6 @@
       }
     },
     {
-      "name": "native-debug-experimental",
-      "displayName": "Native Debug Experimental",
-      "inherits": "native-debug",
-      "binaryDir": "${sourceDir}/build/debug-experimental",
-      "cacheVariables": {
-        "SNF_EXPERIMENTAL": true
-      }
-    },
-    {
       "name": "web-debug",
       "displayName": "Web Debug - Emscripten",
       "inherits": "base",
@@ -136,10 +126,6 @@
     {
       "name": "tsan",
       "configurePreset": "tsan"
-    },
-    {
-      "name": "native-debug-experimental",
-      "configurePreset": "native-debug-experimental"
     },
     {
       "name": "web-debug",
@@ -198,17 +184,6 @@
       },
       "environment": {
         "TSAN_OPTIONS": "halt_on_error=1 second_deadlock_stack=1 suppressions=${sourceDir}/cmake/tsan.supp"
-      }
-    },
-    {
-      "name": "native-debug-experimental",
-      "configurePreset": "native-debug-experimental",
-      "output": {
-        "outputOnFailure": true
-      },
-      "execution": {
-        "jobs": 2,
-        "timeout": 60
       }
     }
   ]

@@ -13,6 +13,7 @@ add_executable(SNFCoreTests
     RunnableTests.cpp
     ThreadPoolTests.cpp
     TaskPoolTests.cpp
+    AsyncTaskSequenceTests.cpp
     PooledNodeTests.cpp
     FileTests.cpp
     TempFileTests.cpp

@@ -32,7 +32,7 @@ Se crean en la fase donde se usan por primera vez.
 | `Process::WaitError` | `SNFCore/Process.h` | `Timeout`, `OsError`, `NotRunning`, `Gone` |
 | `MoveError` | `SNFCore/Node.h` | `NoApplication`, `NoTargetLoop`, `TargetRetired`, `ParentOwnedElsewhere` |
 | `SnmpError` | `SNFSnmp` | `InvalidCredentials`, `TransportFailed`, `BindFailed` |
-| `SequenceError` | `SNFExperimental/AsyncTaskSequence.h` | `AlreadyRunning`, `NullPool`, `InvalidGraph`, `UnknownTask`, `SelfDependency` |
+| `SequenceError` | `SNFCore/AsyncTaskSequence.h` | `AlreadyRunning`, `NullPool`, `InvalidGraph`, `UnknownTask`, `SelfDependency` |
 
 `TempFile::open` reutiliza `File::Error`. `WebSocket::sendTextMessage`, `sendBinaryMessage` y `ping` reutilizan `NetworkError`.
 
@@ -104,7 +104,7 @@ Orden: `NetworkError` y `HostAddress::resolve` primero, el resto depende de ello
 ## Notas y pendientes encontrados durante la migración
 
 - **Warnings de `[[nodiscard]]` en `lib/Database`** (25): resueltos. Los tests comprueban el resultado; `MySqlDatabase::onPingTimeout` y `handleConnectionLost` ignoran con `(void)` porque el fallo sale por `errorOccurred`.
-- **Test intermitente:** `PooledSocketFixture.pooledServerMovedBackToMainKeepsServing` falló una vez en una ejecución completa con `ctest -j`. No se reprodujo en 20 repeticiones sueltas ni en 7 ejecuciones completas. Si reaparece, mirar primero si lo provoca la espera de `TcpServer::listen` al dueño. Reapareció 1 vez en 6 ejecuciones completas de `build/experimental` (2026-12-15), sin relación con `AsyncTaskSequence`.
+- **Test intermitente:** `PooledSocketFixture.pooledServerMovedBackToMainKeepsServing` falló una vez en una ejecución completa con `ctest -j`. No se reprodujo en 20 repeticiones sueltas ni en 7 ejecuciones completas. Si reaparece, mirar primero si lo provoca la espera de `TcpServer::listen` al dueño. Reapareció 1 vez en 6 ejecuciones completas (2026-12-15), sin relación con `AsyncTaskSequence`.
 - **Sin verificar por falta de build:** `WebSocketImplEmscripten.cpp` y `test/WebAssemblySmokeTests.cpp` (revisados solo leyendo) y `lib/WebSocket/conformance/` (desactivado en este build).
 - **Heredado de la fase 1, sin decidir:** los errores de `sendto` por datagrama (`EMSGSIZE`, `ENETUNREACH`) siguen llevando `UdpSocket` al estado `Error`; probablemente no deberían. `joinMulticastGroup` y `leaveMulticastGroup` siguen devolviendo `bool` aunque ya emiten su causa.
 - **Decisiones de la fase 2:**
@@ -116,7 +116,7 @@ Orden: `NetworkError` y `HostAddress::resolve` primero, el resto depende de ello
 ### Estado de la fase 3
 
 - `SnmpTrapReceiver::start` sigue pendiente: `net-snmp` no está instalado aquí y `SNF_ENABLE_SNMP` está apagado, así que no se puede compilar ni probar.
-- `AsyncTaskSequence` se compila con `-DSNF_EXPERIMENTAL=ON` en `build/experimental` (1249 tests en verde). Un fallo de `ThreadPool::start` dentro de `scheduleTask` ya se propaga como fallo de la tarea.
+- `AsyncTaskSequence` (ya en `SNFCore`, ver abajo). Un fallo de `ThreadPool::start` dentro de `scheduleTask` ya se propaga como fallo de la tarea.
 - `Node::moveToThread` fuera del hilo del dueño devuelve `Ok` al encolar; si el destino se retira antes o el nodo cambia de padre, la petición se descarta sin aviso.
 - Los constructores de `ProfilerNode` y `SysMonitor` ignoran el resultado de `moveToThreadPool()` a propósito: sin worker el nodo sigue en su hilo.
 - `Process::waitForFinished` desde otro hilo: la petición ya no bloquea al dueño si el llamador agotó el tiempo, y si el bucle del dueño se destruye con la petición en cola el llamador recibe `Gone` en vez de colgarse. `Gone` y `WaitFailed` no tienen test: hacen falta un bucle destruido a mano y un fallo real de `waitpid`.
@@ -129,7 +129,7 @@ Estado: rama `fix/pooled-node-bugs`, fases 0 a 3 hechas y fase 4 (docs) hecha sa
 
 - Build normal: `cd build/debug && cmake --build . -j$(nproc)`, con `SNF_ENABLE_SSL=ON`. Tests: `timeout 58 ctest -j$(nproc)` (1476 en verde).
 - MySQL de pruebas: `docker start snf-mysql-test` (`127.0.0.1:3307`). Sin él fallan 27 tests de MySQL.
-- `AsyncTaskSequence` está en `lib/experimental`, solo se compila con `-DSNF_EXPERIMENTAL=ON`: `build/experimental` ya está configurado (`cmake --build build/experimental -j$(nproc)`, 1250 tests).
+- `AsyncTask` y `AsyncTaskSequence` salieron de `lib/experimental` a `lib/Core` (`<SNFCore/AsyncTask.h>`, `<SNFCore/AsyncTaskSequence.h>`). La opción `SNF_EXPERIMENTAL` y el preset `native-debug-experimental` ya no existen. `build/debug` los compila y prueba (1509 tests).
 - `SNF_ENABLE_SNMP` está apagado y `net-snmp` no está instalado: no se puede compilar `lib/Snmp`.
 - Para ver warnings de `[[nodiscard]]`: `touch` las fuentes y compilar filtrando `warning: ignoring returned`.
 - Método de trabajo: primero el test que falla, después el cambio; al terminar cada bloque, un revisor (`caveman:cavecrew-reviewer`) sobre el diff; commitear solo cuando el usuario lo pida; nunca `push`.
@@ -137,7 +137,7 @@ Estado: rama `fix/pooled-node-bugs`, fases 0 a 3 hechas y fase 4 (docs) hecha sa
 
 ## Pendiente antes de `v1.0`
 
-- [x] `AsyncTaskSequence`: modelo de fallo de tarea y propagación del `PoolError` de `ThreadPool::start` (ver "Modelo de fallo de `AsyncTaskSequence`"). 1259 tests en verde en `build/experimental`.
+- [x] `AsyncTaskSequence`: modelo de fallo de tarea y propagación del `PoolError` de `ThreadPool::start` (ver "Modelo de fallo de `AsyncTaskSequence`"). 1509 tests en verde en `build/debug`.
 - [ ] Pasada de Doxygen `@return` por los métodos migrados: códigos posibles y contrato fuera del hilo del dueño.
 - [x] Los 25 warnings `[[nodiscard]]` de `lib/Database`: resueltos (los tests comprueban el resultado; `MySqlDatabase::onPingTimeout` y `handleConnectionLost` ignoran con `(void)` porque el fallo sale por `errorOccurred`).
 - [ ] Mergear la rama a `main` y etiquetar `v1.0`.
@@ -173,9 +173,16 @@ Corregidos también, cada uno con su test en `AsyncTaskSequenceHandlerTests`:
 
 - Un handler de `finished`, `taskFinished`, `taskFailed` o de `AsyncTask::finished` que lanza una excepción ya no cuelga `wait()` ni deja sin programar las tareas siguientes. La excepción se descarta y está documentado.
 - Un mismo `AsyncTask` añadido como varios nodos ya no pierde ni confunde errores: `AsyncTask::execute(input, error)` devuelve el error de esa ejecución en vez de leer `exception()`, que es compartido.
-- Sin carreras con ThreadSanitizer: `cmake --preset tsan -B build/tsan-experimental -DSNF_EXPERIMENTAL=ON -DSNF_ENABLE_SSL=ON`, `TSAN_OPTIONS="halt_on_error=1 suppressions=cmake/tsan.supp"`, 20 repeticiones de `AsyncTask*` sin avisos.
+- Sin carreras con ThreadSanitizer: `cmake --preset tsan -B build/tsan-experimental -DSNF_ENABLE_SSL=ON`, `TSAN_OPTIONS="halt_on_error=1 suppressions=cmake/tsan.supp"`, 20 repeticiones de `AsyncTask*` sin avisos.
 
-Verificación: la de siempre, en `build/experimental` (`-DSNF_EXPERIMENTAL=ON`, `SNF_ENABLE_SSL=ON`), sin warnings nuevos y `ctest` en menos de 1 minuto. No usa MySQL.
+Verificación: la de siempre, en `build/debug` (`SNF_ENABLE_SSL=ON`), sin warnings nuevos y `ctest` en menos de 1 minuto. No usa MySQL.
+
+## `AsyncTask` sale de experimental
+
+Hecho al cerrar el modelo de fallo. Se mueve a `SNFCore` (`lib/Core/src/SNFCore/AsyncTask*.{h,cpp}`, tests en `lib/Core/test/AsyncTaskSequenceTests.cpp`). Rompe el include `<SNFExperimental/...>`, que era experimental. Se elimina `lib/experimental`, la opción `SNF_EXPERIMENTAL` y el preset `native-debug-experimental`.
+
+- Sin verificar por falta de build: la compilación WebAssembly de `AsyncTaskSequence` dentro de `SNFCore`. Con un solo hilo, `ThreadPool::start` da `NoWorkers` y la secuencia falla sus tareas con ese error.
+- `build/experimental` y `build/tsan-experimental` son directorios de build antiguos; se pueden borrar.
 
 ## Aplazado a `1.x`
 

@@ -38,6 +38,7 @@ exact signatures. Everything is in `namespace snf` (widgets in `snf::widgets`).
 | Node served by any free thread | `PooledNode` | `<SNFCore/PooledNode.h>` |
 | Node pinned to a worker thread | `ThreadPool`, `Node::moveToThreadPool` | `<SNFCore/ThreadPool.h>` |
 | Job object with a `finished` signal | `Runnable` | `<SNFCore/Runnable.h>` |
+| Graph of dependent jobs on a pool; a failed job cancels its dependents | `AsyncTaskSequence`, `AsyncTask` | `<SNFCore/AsyncTaskSequence.h>`, `<SNFCore/AsyncTask.h>` |
 | Value that arrives later, chained with `then` | `AsyncResult<T>` | `<SNFCore/AsyncResult.h>` |
 | Recoverable error | `Result<T, E>` | `<SNFCore/Result.h>` |
 | Dynamically typed value | `Variant` | `<SNFCore/Variant.h>` |
@@ -185,7 +186,3 @@ Internal: `<SNFJson/JsonStorage.h>`.
 
 Internal: `<Profiler/TraceEvent.h>`, `<Profiler/TraceBuffer.h>`, `<Profiler/MemoryTracker.h>`,
 `<Profiler/ProfilerNode.h>`, `<Profiler/Serialization.h>`, `<Profiler/integration.h>`.
-
-## Experimental (`SNF_EXPERIMENTAL`, API may change)
-
-`<SNFExperimental/AsyncTask.h>`, `<SNFExperimental/AsyncTaskSequence.h>`.
