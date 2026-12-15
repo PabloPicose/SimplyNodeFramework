@@ -55,7 +55,10 @@ int main(int argc, char** argv)
     // 'get_future()' returns a std::future, and std::future::get() is a block op
     // that waits until the value is set by the promise.
     const auto other_thread_id = ready.get_future().get();
-    receiver->moveToThread(other_thread_id);
+    if (const auto moved = receiver->moveToThread(other_thread_id); moved.isErr()) {
+        std::cerr << "moveToThread failed\n";
+        return 1;
+    }
 
     NodePtr<Receiver> ptr(receiver);
     Signal<int> signal;

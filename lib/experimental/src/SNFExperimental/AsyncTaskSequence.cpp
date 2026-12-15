@@ -61,21 +61,29 @@ AsyncTaskSequence::TaskId AsyncTaskSequence::addTask(std::shared_ptr<AsyncTask> 
     return id;
 }
 
-bool AsyncTaskSequence::addDependency(TaskId dependency, TaskId dependent)
+Result<void, SequenceError> AsyncTaskSequence::addDependency(TaskId dependency, TaskId dependent)
 {
+    using Res = Result<void, SequenceError>;
+
     std::lock_guard<std::mutex> lock(m_mutex);
-    if (m_running || ! isValidTaskId(dependency) || ! isValidTaskId(dependent) || dependency == dependent) {
-        return false;
+    if (m_running) {
+        return Res::err(SequenceError::AlreadyRunning);
+    }
+    if (! isValidTaskId(dependency) || ! isValidTaskId(dependent)) {
+        return Res::err(SequenceError::UnknownTask);
+    }
+    if (dependency == dependent) {
+        return Res::err(SequenceError::SelfDependency);
     }
 
     auto& dependents = m_tasks[dependency].dependents;
     if (std::find(dependents.begin(), dependents.end(), dependent) != dependents.end()) {
-        return true;
+        return Res::ok();
     }
 
     dependents.push_back(dependent);
     m_tasks[dependent].dependencies.push_back(dependency);
-    return true;
+    return Res::ok();
 }
 
 bool AsyncTaskSequence::hasValidGraph() const
@@ -84,13 +92,21 @@ bool AsyncTaskSequence::hasValidGraph() const
     return hasValidGraphLocked();
 }
 
-bool AsyncTaskSequence::start(ThreadPool* pool)
+Result<void, SequenceError> AsyncTaskSequence::start(ThreadPool* pool)
 {
+    using Res = Result<void, SequenceError>;
+
     std::vector<TaskId> readyTasks;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (m_running || ! pool || ! hasValidGraphLocked()) {
-            return false;
+        if (m_running) {
+            return Res::err(SequenceError::AlreadyRunning);
+        }
+        if (! pool) {
+            return Res::err(SequenceError::NullPool);
+        }
+        if (! hasValidGraphLocked()) {
+            return Res::err(SequenceError::InvalidGraph);
         }
 
         m_pool = pool;
@@ -115,7 +131,7 @@ bool AsyncTaskSequence::start(ThreadPool* pool)
     for (const TaskId id : readyTasks) {
         scheduleTask(id);
     }
-    return true;
+    return Res::ok();
 }
 
 void AsyncTaskSequence::wait()

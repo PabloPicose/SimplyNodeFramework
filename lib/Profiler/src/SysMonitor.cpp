@@ -13,7 +13,8 @@ SysMonitor::SysMonitor(snf::Node* parent, std::chrono::milliseconds interval)
     auto* timer = new snf::Timer(this);
     timer->timeout.connect([this]() { onTimer(); });
     timer->start(interval);
-    moveToThreadPool();
+    // Placement only: if no worker is available the node keeps working on its current thread.
+    (void)moveToThreadPool();
 }
 
 std::vector<SysMonitor::CpuStat> SysMonitor::readCpuStats() {

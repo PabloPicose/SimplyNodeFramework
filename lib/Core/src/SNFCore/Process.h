@@ -57,6 +57,9 @@ enum class ProcessError {
     PipeFailed,
     ForkFailed,
     ExecFailed,  ///< The program does not exist or cannot be executed.
+    Timeout,     ///< waitForFinished() ran out of time. The process keeps running.
+    WaitFailed,  ///< waitForFinished() could not wait: `waitpid()` failed or the process has no valid pid.
+    Gone,        ///< The Process was destroyed before waitForFinished() could run.
 };
 
 /**
@@ -80,7 +83,7 @@ public:
     /** @brief `true`: it watches the child's pipes through the owner EventLoop, so it cannot live in a TaskPool. */
     bool requiresEventLoop() const override { return true; }
 
-    /** @brief Cause of a failed start(). The message is also emitted through `errorOccurred`. */
+    /** @brief Cause of a failed start() or waitForFinished(). A start failure is also emitted through `errorOccurred`. */
     struct Error {
         ProcessError code = ProcessError::ExecFailed;
         std::string message;
@@ -93,7 +96,14 @@ public:
      * is Ok if it was accepted: a failure is then reported only through `errorOccurred`.
      */
     Result<void, Error> start(const std::string& program, const std::vector<std::string>& arguments = {});
-    bool waitForFinished(int timeoutMs = 30000);
+    /**
+     * @brief Waits until the process has exited, processing its last output.
+     * @param timeoutMs Time limit in milliseconds; a negative value waits forever.
+     * @return `Ok` if the process has exited, or was not running. Otherwise an `Error`: `Timeout`,
+     *         `WaitFailed` (also emitted through `errorOccurred`) or `Gone`. From a thread other than the
+     *         owner's, the wait runs on the owner, whose loop must be running.
+     */
+    Result<void, Error> waitForFinished(int timeoutMs = 30000);
     void terminate();
     void kill();
 

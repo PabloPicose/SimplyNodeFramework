@@ -137,7 +137,7 @@ TEST_F(HandoffFixture, noOverlapMovingFromThePoolToMain)
     auto* node = new Probe();
     ASSERT_TRUE(node->moveToTaskPool());
 
-    EXPECT_FALSE(overlapsAfter(node, [main](Probe& self) { return self.moveToThread(main); }));
+    EXPECT_FALSE(overlapsAfter(node, [main](Probe& self) { return self.moveToThread(main).isOk(); }));
 }
 
 TEST_F(HandoffFixture, noOverlapMovingToAnotherThread)
@@ -145,7 +145,7 @@ TEST_F(HandoffFixture, noOverlapMovingToAnotherThread)
     ThreadPool pool(1);
     const std::thread::id worker = pool.workerThreadIds().at(0);
 
-    EXPECT_FALSE(overlapsAfter(new Probe(), [worker](Probe& self) { return self.moveToThread(worker); }));
+    EXPECT_FALSE(overlapsAfter(new Probe(), [worker](Probe& self) { return self.moveToThread(worker).isOk(); }));
 }
 
 TEST_F(HandoffFixture, deleteLaterWaitsForTheSlotThatIsMovingTheNode)
@@ -182,7 +182,7 @@ TEST_F(HandoffFixture, queuedOrderSurvivesMovingToAnotherThread)
     ThreadPool pool(1);
     const std::thread::id worker = pool.workerThreadIds().at(0);
 
-    EXPECT_EQ(orderAcross([worker](Probe& node) { return node.moveToThread(worker); }), "ABC");
+    EXPECT_EQ(orderAcross([worker](Probe& node) { return node.moveToThread(worker).isOk(); }), "ABC");
 }
 
 // The slot runs on the caller, outside any task of the node's owner.

@@ -232,13 +232,57 @@ TEST_F(ProcessFixture, waitForFinishedReturnsTrueOnNaturalExit)
     EXPECT_EQ(process.state(), ProcessState::NotRunning);
 }
 
-TEST_F(ProcessFixture, waitForFinishedReturnsFalseOnTimeout)
+TEST_F(ProcessFixture, waitForFinishedReportsATimeout)
 {
     Process process;
 
     ASSERT_TRUE(process.start("/bin/sh", {"-c", "sleep 1"}));
-    EXPECT_FALSE(process.waitForFinished(20));
+    const auto timedOut = process.waitForFinished(20);
+    ASSERT_TRUE(timedOut.isErr());
+    EXPECT_EQ(timedOut.error().code, ProcessError::Timeout);
 
+    process.kill();
+    EXPECT_TRUE(process.waitForFinished(2000));
+}
+
+TEST_F(ProcessFixture, waitForFinishedFromForeignThreadReportsATimeout)
+{
+    Process process;
+    ASSERT_TRUE(process.start("/bin/sh", {"-c", "sleep 1"}));
+
+    ProcessError code = ProcessError::EmptyProgram;
+    std::thread worker([&]() {
+        const auto result = process.waitForFinished(50);
+        if (result.isErr()) {
+            code = result.error().code;
+        }
+    });
+    worker.join();  // The owner loop does not run: the request is never picked up.
+
+    EXPECT_EQ(code, ProcessError::Timeout);
+    process.kill();
+    EXPECT_TRUE(process.waitForFinished(2000));
+}
+
+TEST_F(ProcessFixture, aTimedOutForeignWaitDoesNotBlockTheOwnerLaterOn)
+{
+    Process process;
+    ASSERT_TRUE(process.start("/bin/sh", {"-c", "sleep 2"}));
+
+    std::thread worker([&]() { EXPECT_TRUE(process.waitForFinished(300).isErr()); });
+    worker.join();  // Timed out: the request is still queued on the owner loop.
+
+    Timer::singleShot(50ms, [&]() {
+        if (EventLoop* loop = process.ownerEventLoop()) {
+            loop->stop();
+        }
+    }, &process);
+
+    const auto before = std::chrono::steady_clock::now();
+    app->run();
+    const auto elapsed = std::chrono::steady_clock::now() - before;
+
+    EXPECT_LT(elapsed, 200ms);  // the stale request must not wait 300 ms more
     process.kill();
     EXPECT_TRUE(process.waitForFinished(2000));
 }
@@ -250,7 +294,7 @@ TEST_F(ProcessFixture, waitForFinishedCanBeCalledFromForeignThread)
     ASSERT_TRUE(process.start("/bin/sh", {"-c", "sleep 0.05"}));
 
     bool result = false;
-    std::thread worker([&]() { result = process.waitForFinished(2000); });
+    std::thread worker([&]() { result = process.waitForFinished(2000).isOk(); });
 
     // The owner loop must run to process the marshaled wait request.
     Timer::singleShot(300ms, [&]() {

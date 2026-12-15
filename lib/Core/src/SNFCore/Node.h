@@ -7,6 +7,7 @@
  */
 
 #include <SNFCore/NodeLifetimeBlock.h>
+#include <SNFCore/Result.h>
 
 #include <cstdint>
 #include <functional>
@@ -21,6 +22,21 @@ namespace snf {
 class EventLoop;
 class Executor;
 class ThreadPool;
+
+/**
+ * @enum MoveError
+ * @ingroup SNFCore
+ * @brief Why `Node::moveToThread()` or `Node::moveToThreadPool()` refused to migrate a node.
+ */
+enum class MoveError
+{
+    NoApplication,        ///< There is no Application, so no EventLoop to move to.
+    NoTargetLoop,         ///< The target thread has no EventLoop registered.
+    TargetRetired,        ///< The target loop will never run again (its ThreadPool shut down).
+    NoOwner,              ///< The node has no current owner to migrate from.
+    ParentOwnedElsewhere, ///< The parent lives on another thread: a child cannot leave it alone.
+    NoWorker,             ///< `moveToThreadPool()` found no worker loop (for example after shutdown).
+};
 
 /**
  * @class Node
@@ -181,10 +197,12 @@ public:
      *   request whose target is retired before it applies is dropped.
      *
      * @param targetThreadId Thread ID to migrate to.
-     * @return `true` if the migration was applied or successfully enqueued;
-     *         `false` if the preconditions were not met.
+     * @return `Ok` if the migration was applied or successfully enqueued, or a
+     *         `MoveError` for the precondition that failed. Off the owner thread `Ok`
+     *         only means "enqueued": the request is dropped later, without any
+     *         signal, if the target is retired or the node is re-parented first.
      */
-    bool moveToThread(std::thread::id targetThreadId);
+    Result<void, MoveError> moveToThread(std::thread::id targetThreadId);
 
     /**
      * @brief Migrates this node and its descendants to one worker of @p pool.
@@ -195,7 +213,7 @@ public:
      * `moveToThread()` to that worker, with the same preconditions.
      *
      * If the node already lives on one of the pool's workers it is left
-     * where it is and `true` is returned.
+     * where it is and `Ok` is returned.
      *
      * Called off the owner thread, the migration is applied later on the
      * owner thread, so the chosen worker's node count does not grow until
@@ -204,10 +222,10 @@ public:
      *
      * If @p pool is null, the Application-owned global ThreadPool is used.
      * Throws if the Application-owned global ThreadPool does not exist.
-     * Returns false when no worker EventLoop is available (e.g. after the
-     * pool has shut down) or the preconditions of `moveToThread()` fail.
+     * Returns `NoWorker` when no worker EventLoop is available (e.g. after the
+     * pool has shut down), or the `MoveError` of `moveToThread()`.
      */
-    bool moveToThreadPool(ThreadPool* pool = nullptr);
+    Result<void, MoveError> moveToThreadPool(ThreadPool* pool = nullptr);
 
     /**
      * @brief Returns `true` if this node only works on an EventLoop.

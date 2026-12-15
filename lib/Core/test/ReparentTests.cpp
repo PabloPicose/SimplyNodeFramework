@@ -326,7 +326,7 @@ TEST_F(ReparentFixture, childFollowsItsNewParentIfThatMovesFirst)
     std::shared_future<void> released = release.get_future().share();
     worker->post([parent, released, mainId]() {
         released.wait();
-        parent->moveToThread(mainId);
+        EXPECT_TRUE(parent->moveToThread(mainId));
     });
     auto* child = new TreeNode();
     child->setParent(parent);

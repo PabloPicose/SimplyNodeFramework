@@ -6,6 +6,8 @@
  * @ingroup SNFCore
  */
 
+#include <SNFCore/PoolError.h>
+#include <SNFCore/Result.h>
 #include <SNFCore/Runnable.h>
 
 #include <condition_variable>
@@ -75,18 +77,19 @@ public:
 
     /**
      * @brief Queues @p runnable; it runs via `Runnable::execute()`.
-     * @return `false` if @p runnable is null, the pool has no workers (web)
-     *         or shutdown() has been called.
+     * @return `Ok`, or a `PoolError`: `NullTask`, `Stopped` once shutdown() has
+     *         been called, `NoWorkers` in a single-threaded web build.
      */
-    bool start(std::shared_ptr<Runnable> runnable);
+    Result<void, PoolError> start(std::shared_ptr<Runnable> runnable);
 
     /**
      * @brief Queues @p task. An exception thrown by it is logged and dropped;
      *        the worker keeps running.
-     * @return `false` if @p task is empty, the pool has no workers (web) or
-     *         shutdown() has been called (also from a task still draining).
+     * @return `Ok`, or a `PoolError`: `NullTask` for an empty task, `Stopped` once
+     *         shutdown() has been called (also from a task still draining),
+     *         `NoWorkers` in a single-threaded web build.
      */
-    bool start(Task task);
+    Result<void, PoolError> start(Task task);
 
     /**
      * @brief Blocks until no task is queued or running.

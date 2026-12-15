@@ -1139,7 +1139,9 @@ TEST_F(CoreFixture, moveToThreadToUnknownThreadReturnsFalse)
     }
 
     TestNode* node = new TestNode();
-    EXPECT_FALSE(node->moveToThread(unknownId));
+    const auto unknownTarget = node->moveToThread(unknownId);
+    ASSERT_TRUE(unknownTarget.isErr());
+    EXPECT_EQ(unknownTarget.error(), MoveError::NoTargetLoop);
 
     node->deleteLater();
     Application::instance()->loopOnce();
@@ -1382,7 +1384,9 @@ TEST_F(CoreFixture, moveToThreadRejectsNodeWhoseParentIsOnDifferentThread)
     TestNode* child  = new TestNode(parent);
 
     // Trying to migrate only the child while the parent stays on main must fail.
-    EXPECT_FALSE(child->moveToThread(workerThreadId));
+    const auto split = child->moveToThread(workerThreadId);
+    ASSERT_TRUE(split.isErr());
+    EXPECT_EQ(split.error(), MoveError::ParentOwnedElsewhere);
 
     parent->deleteLater();
     Application::instance()->loopOnce();
@@ -2095,7 +2099,9 @@ TEST_F(CoreFixture, moveToThreadPoolReturnsFalseAfterPoolShutdown)
     auto* node = new TestNode();
     const std::thread::id before = node->ownerThreadId();
 
-    EXPECT_FALSE(node->moveToThreadPool(&pool));
+    const auto refused = node->moveToThreadPool(&pool);
+    ASSERT_TRUE(refused.isErr());
+    EXPECT_EQ(refused.error(), MoveError::NoWorker);
     EXPECT_EQ(node->ownerThreadId(), before);
 
     delete node;
@@ -2193,7 +2199,7 @@ TEST_F(CoreFixture, nodeMigratedAfterForeignDeleteLaterIsDestroyedOnItsOwnerThre
 
     // The node is migrated (or the migration is refused) before main
     // processes that posted delete.
-    node->moveToThread(workerId);
+    (void)node->moveToThread(workerId);  // either outcome is fine here
     mainLoop->runPendingWork();
 
     std::unique_lock<std::mutex> lock(record->mutex);
@@ -2554,7 +2560,9 @@ TEST_F(CoreFixture, moveToThreadPoolRejectsChildWhoseParentStaysOnAnotherThread)
     auto* child = new TestNode(parent);
     const std::thread::id mainId = std::this_thread::get_id();
 
-    EXPECT_FALSE(child->moveToThreadPool(&pool));
+    const auto split = child->moveToThreadPool(&pool);
+    ASSERT_TRUE(split.isErr());
+    EXPECT_EQ(split.error(), MoveError::ParentOwnedElsewhere);
     EXPECT_EQ(child->ownerThreadId(), mainId);
     EXPECT_EQ(parent->ownerThreadId(), mainId);
 
@@ -2572,7 +2580,9 @@ TEST_F(CoreFixture, moveToThreadRejectsWorkerOfAShutDownPool)
     auto* node = new TestNode();
     const std::thread::id before = node->ownerThreadId();
 
-    EXPECT_FALSE(node->moveToThread(workerId));
+    const auto stranded = node->moveToThread(workerId);
+    ASSERT_TRUE(stranded.isErr());
+    EXPECT_EQ(stranded.error(), MoveError::TargetRetired);
     EXPECT_EQ(node->ownerThreadId(), before);
 
     delete node;

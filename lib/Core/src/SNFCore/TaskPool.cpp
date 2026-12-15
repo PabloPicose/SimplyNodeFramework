@@ -57,28 +57,32 @@ bool TaskPool::isWorkerThread() { return t_currentPool != nullptr; }
 
 bool TaskPool::isOwnWorkerThread() const { return t_currentPool == this; }
 
-bool TaskPool::start(std::shared_ptr<Runnable> runnable)
+Result<void, PoolError> TaskPool::start(std::shared_ptr<Runnable> runnable)
 {
     if (! runnable) {
-        return false;
+        return Result<void, PoolError>::err(PoolError::NullTask);
     }
     return start(Task([runnable = std::move(runnable)]() { runnable->execute(); }));
 }
 
-bool TaskPool::start(Task task)
+Result<void, PoolError> TaskPool::start(Task task)
 {
+    using Res = Result<void, PoolError>;
     if (! task) {
-        return false;
+        return Res::err(PoolError::NullTask);
     }
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (m_stopping || m_workers.empty()) {
-            return false;
+        if (m_stopping) {
+            return Res::err(PoolError::Stopped);
+        }
+        if (m_workers.empty()) {
+            return Res::err(PoolError::NoWorkers);
         }
         m_queue.push_back(std::move(task));
     }
     m_workAvailable.notify_one();
-    return true;
+    return Res::ok();
 }
 
 void TaskPool::waitForDone()

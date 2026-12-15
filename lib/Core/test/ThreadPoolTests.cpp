@@ -189,6 +189,20 @@ TEST(WorkerSelectionPolicyTests, defaultPolicyBreaksNodeTiesWithPendingDeletesTh
     EXPECT_EQ(policy.selectWorkerIndex({a, b}), 1u);
 }
 
+TEST(ThreadPoolTests, startReportsWhyATaskIsRefused)
+{
+    snf::ThreadPool pool(1);
+
+    const auto nullTask = pool.start(std::shared_ptr<snf::Runnable>());
+    ASSERT_TRUE(nullTask.isErr());
+    EXPECT_EQ(nullTask.error(), snf::PoolError::NullTask);
+
+    pool.shutdown();
+    const auto stopped = pool.start(std::make_shared<LambdaRunnable>([]() {}));
+    ASSERT_TRUE(stopped.isErr());
+    EXPECT_EQ(stopped.error(), snf::PoolError::Stopped);
+}
+
 TEST(WorkerSelectionPolicyTests, defaultPolicyReturnsNoSelectionForNoWorkers)
 {
     const snf::DefaultWorkerSelectionPolicy policy;

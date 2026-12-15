@@ -1384,7 +1384,7 @@ TEST_F(PooledFixture, timeoutInFlightWhenThePooledNodeMigratesFiresOnlyOnceOnThe
         self.timer->setSingleShot(true);
         self.timer->start(1ms);
         std::this_thread::sleep_for(30ms);  // the deadline passes: timeout posted behind us
-        self.moveToThread(mainId);          // inside the owner: applied now
+        EXPECT_TRUE(self.moveToThread(mainId));  // inside the owner: applied now
     });
     input.emit(0);
     pool.waitForDone();
@@ -2000,7 +2000,7 @@ TEST_F(PooledFixture, deleteLaterThenMoveToMainInsideASlotIsDestroyedByMain)
     const std::thread::id mainId = std::this_thread::get_id();
     worker->onValueHook = [mainId](Worker& self, int) {
         self.deleteLater();
-        self.moveToThread(mainId);
+        EXPECT_TRUE(self.moveToThread(mainId));
     };
     Signal<int> input;
     input.connect(NodePtr<Worker>(worker), &Worker::onValue);
@@ -2255,7 +2255,7 @@ TEST_F(PooledFixture, moveToThreadPoolFromAWorkerWhileTheApplicationShutsDownDoe
         running.set_value();
         std::this_thread::sleep_for(50ms);  // ~Application() has started meanwhile
         try {
-            other->moveToThreadPool();
+            (void)other->moveToThreadPool();  // may be refused: the Application is shutting down
         } catch (const std::runtime_error&) {
             threw.store(true);
         }

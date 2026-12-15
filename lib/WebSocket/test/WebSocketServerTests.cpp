@@ -936,7 +936,7 @@ TEST_F(WebSocketServerFixture, anOpenWebSocketLeftOnAStoppedWorkerIsDestroyedCle
     bool moved = false;
     server->newConnection.connect([&]() {
         WebSocket* peer = server->nextPendingConnection();
-        moved = peer->moveToThread(pool.workerThreadIds().at(0));
+        moved = peer->moveToThread(pool.workerThreadIds().at(0)).isOk();
     });
     ASSERT_TRUE(server->listen(HostAddress::LocalHost, 0));
     auto* client = new WebSocket();  // destroyed by the Application, like the rest

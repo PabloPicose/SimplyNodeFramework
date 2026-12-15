@@ -6,6 +6,8 @@
  * @ingroup SNFCore
  */
 
+#include <SNFCore/PoolError.h>
+#include <SNFCore/Result.h>
 #include <SNFCore/Runnable.h>
 #include <SNFCore/WorkerSelectionPolicy.h>
 
@@ -61,8 +63,10 @@ public:
      * @deprecated Use `TaskPool::start()`: here a long task delays the tasks
      *             queued behind it on the same worker and blocks the nodes
      *             that worker hosts.
+     * @return `Ok`, or a `PoolError`: `NullTask`, `Stopped` once shutdown() has
+     *         been called, `NoWorkers` in a single-threaded web build.
      */
-    bool start(std::shared_ptr<Runnable> runnable);
+    Result<void, PoolError> start(std::shared_ptr<Runnable> runnable);
 
     /** @brief Blocks until all currently queued/running tasks are complete. */
     void waitForDone();

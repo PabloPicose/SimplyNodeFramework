@@ -7,6 +7,7 @@
  */
 
 #include <SNFCore/Connection.h>
+#include <SNFCore/Result.h>
 #include <SNFCore/ThreadPool.h>
 #include <SNFExperimental/AsyncTask.h>
 
@@ -17,6 +18,20 @@
 #include <vector>
 
 namespace snf {
+
+/**
+ * @enum SequenceError
+ * @ingroup SNFExperimental
+ * @brief Why AsyncTaskSequence::start() or addDependency() refused.
+ */
+enum class SequenceError
+{
+    AlreadyRunning,  ///< The sequence is running: neither the graph nor start() can change.
+    NullPool,        ///< start() got no pool.
+    InvalidGraph,    ///< The graph is empty or has a cycle.
+    UnknownTask,     ///< A task id that addTask() never returned.
+    SelfDependency,  ///< A task cannot depend on itself.
+};
 
 /**
  * @class AsyncTaskSequence
@@ -40,12 +55,21 @@ public:
     AsyncTaskSequence& operator=(const AsyncTaskSequence&) = delete;
 
     TaskId addTask(std::shared_ptr<AsyncTask> task);
-    bool addDependency(TaskId dependency, TaskId dependent);
+    /**
+     * @brief Makes @p dependent wait for @p dependency. A repeated edge is accepted and ignored.
+     * @return `Ok`, or `AlreadyRunning`, `UnknownTask` or `SelfDependency`. A cycle is not found here but by start().
+     */
+    Result<void, SequenceError> addDependency(TaskId dependency, TaskId dependent);
 
     /** @brief Returns whether the graph is non-empty and acyclic. */
     bool hasValidGraph() const;
 
-    bool start(ThreadPool* pool = ThreadPool::globalInstance());
+    /**
+     * @brief Starts every task whose dependencies are done, on @p pool.
+     * @return `Ok`, or `AlreadyRunning`, `NullPool` or `InvalidGraph`. A task that the pool refuses later
+     *         finishes with an empty output.
+     */
+    Result<void, SequenceError> start(ThreadPool* pool = ThreadPool::globalInstance());
     void wait();
 
     bool isRunning() const;

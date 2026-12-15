@@ -119,8 +119,13 @@ TEST(TaskPoolTests, waitForDoneReturnsImmediatelyWhenIdle)
 TEST(TaskPoolTests, rejectsNullRunnableAndEmptyTask)
 {
     snf::TaskPool pool(1);
-    EXPECT_FALSE(pool.start(std::shared_ptr<snf::Runnable>()));
-    EXPECT_FALSE(pool.start(std::function<void()>()));
+    const auto nullRunnable = pool.start(std::shared_ptr<snf::Runnable>());
+    const auto emptyTask = pool.start(std::function<void()>());
+
+    ASSERT_TRUE(nullRunnable.isErr());
+    EXPECT_EQ(nullRunnable.error(), snf::PoolError::NullTask);
+    ASSERT_TRUE(emptyTask.isErr());
+    EXPECT_EQ(emptyTask.error(), snf::PoolError::NullTask);
 }
 
 TEST(TaskPoolTests, defaultThreadCountIsAtLeastOne)
@@ -295,7 +300,9 @@ TEST(TaskPoolTests, shutdownRunsQueuedTasksThenRejectsNewOnes)
     releaser.join();
 
     EXPECT_EQ(ran.load(), 5);
-    EXPECT_FALSE(pool.start([]() {}));
+    const auto afterShutdown = pool.start([]() {});
+    ASSERT_TRUE(afterShutdown.isErr());
+    EXPECT_EQ(afterShutdown.error(), snf::PoolError::Stopped);
     EXPECT_EQ(pool.maxThreadCount(), 0u);
     pool.shutdown();  // idempotent
 }

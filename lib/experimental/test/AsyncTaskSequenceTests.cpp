@@ -162,6 +162,73 @@ TEST(AsyncTaskSequenceTests, outputContextCanPassDataThroughDependencies)
     EXPECT_EQ(sequence.output(consumer).valueOr<int>("answer", 0), 42);
 }
 
+TEST(AsyncTaskSequenceTests, startAndAddDependencyReportWhyTheyFail)
+{
+    using Error = snf::SequenceError;
+    const auto noop = [](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {};
+    snf::ThreadPool pool(1);
+
+    snf::AsyncTaskSequence empty;
+    const auto emptyStart = empty.start(&pool);
+    ASSERT_TRUE(emptyStart.isErr());
+    EXPECT_EQ(emptyStart.error(), Error::InvalidGraph);
+
+    snf::AsyncTaskSequence sequence;
+    const auto a = sequence.addTask(std::make_shared<LambdaAsyncTask>(noop));
+    const auto b = sequence.addTask(std::make_shared<LambdaAsyncTask>(noop));
+
+    const auto self = sequence.addDependency(a, a);
+    ASSERT_TRUE(self.isErr());
+    EXPECT_EQ(self.error(), Error::SelfDependency);
+
+    const auto unknown = sequence.addDependency(a, 99);
+    ASSERT_TRUE(unknown.isErr());
+    EXPECT_EQ(unknown.error(), Error::UnknownTask);
+
+    ASSERT_TRUE(sequence.addDependency(a, b));
+    ASSERT_TRUE(sequence.addDependency(b, a));  // Accepted: a cycle is only found by start().
+    const auto cyclic = sequence.start(&pool);
+    ASSERT_TRUE(cyclic.isErr());
+    EXPECT_EQ(cyclic.error(), Error::InvalidGraph);
+
+    snf::AsyncTaskSequence valid;
+    valid.addTask(std::make_shared<LambdaAsyncTask>(noop));
+    const auto nullPool = valid.start(nullptr);
+    ASSERT_TRUE(nullPool.isErr());
+    EXPECT_EQ(nullPool.error(), Error::NullPool);
+}
+
+TEST(AsyncTaskSequenceTests, aRunningSequenceRejectsStartAndNewDependencies)
+{
+    std::atomic<bool> release{false};
+    snf::AsyncTaskSequence sequence;
+    const auto first = sequence.addTask(std::make_shared<LambdaAsyncTask>(
+        [&](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {
+            while (!release.load()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }));
+    const auto second = sequence.addTask(std::make_shared<LambdaAsyncTask>(
+        [](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {}));
+
+    snf::ThreadPool pool(1);
+    ASSERT_TRUE(sequence.start(&pool));
+    struct Release {
+        std::atomic<bool>& flag;
+        ~Release() { flag = true; }
+    } releaseOnExit{release};
+
+    const auto again = sequence.start(&pool);
+    ASSERT_TRUE(again.isErr());
+    EXPECT_EQ(again.error(), snf::SequenceError::AlreadyRunning);
+    const auto late = sequence.addDependency(first, second);
+    ASSERT_TRUE(late.isErr());
+    EXPECT_EQ(late.error(), snf::SequenceError::AlreadyRunning);
+
+    release = true;
+    sequence.wait();
+}
+
 TEST(AsyncTaskSequenceTests, multipleTerminalTasksAreValidButCyclesAreRejected)
 {
     snf::AsyncTaskSequence multipleTerminals;

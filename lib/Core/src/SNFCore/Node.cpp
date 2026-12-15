@@ -463,38 +463,40 @@ std::shared_ptr<NodeLifetimeBlock> Node::lifetimeBlock() const
 
 // ── Thread migration ────────────────────────────────────────────────────────
 
-bool Node::moveToThread(std::thread::id targetThreadId)
+Result<void, MoveError> Node::moveToThread(std::thread::id targetThreadId)
 {
+    using Res = Result<void, MoveError>;
+
     const auto app = Application::instance();
     if (! app) {
-        return false;
+        return Res::err(MoveError::NoApplication);
     }
 
     EventLoop* targetLoop = app->getEventLoopByThreadId(targetThreadId);
     if (! targetLoop) {
         // Target thread has no EventLoop registered yet.
-        return false;
+        return Res::err(MoveError::NoTargetLoop);
     }
     if (targetLoop->isRetired()) {
         // The target loop will never run again (its ThreadPool shut down).
-        return false;
+        return Res::err(MoveError::TargetRetired);
     }
 
     Executor* currentOwner = ownerExecutor();
     if (! currentOwner) {
-        return false;
+        return Res::err(MoveError::NoOwner);
     }
 
     // If the parent belongs to a different thread than the target we would
     // break the parent/child affinity invariant.
     if (m_parent && m_parent->ownerThreadId() != targetThreadId) {
-        return false;
+        return Res::err(MoveError::ParentOwnedElsewhere);
     }
 
     if (currentOwner->isCurrent() && ! m_lifetimeBlock->departing.load(std::memory_order_acquire)) {
         // Synchronous path: execute migration immediately.
         applyMoveTo(targetLoop);
-        return true;
+        return Res::ok();
     }
 
     // Asynchronous path: post to the current owner (forwarded if the node
@@ -510,11 +512,13 @@ bool Node::moveToThread(std::thread::id targetThreadId)
         }
         node->applyMoveTo(targetLoop);
     });
-    return true;
+    return Res::ok();
 }
 
-bool Node::moveToThreadPool(ThreadPool* pool)
+Result<void, MoveError> Node::moveToThreadPool(ThreadPool* pool)
 {
+    using Res = Result<void, MoveError>;
+
     if (! pool) {
         pool = ThreadPool::globalInstance();
     }
@@ -527,18 +531,15 @@ bool Node::moveToThreadPool(ThreadPool* pool)
     // and hop it to another one for no reason.
     const std::vector<std::thread::id> workerIds = pool->workerThreadIds();
     if (std::find(workerIds.begin(), workerIds.end(), ownerThreadId()) != workerIds.end()) {
-        return true;
+        return Res::ok();
     }
 
     const std::thread::id workerThreadId = pool->preferredWorkerThreadId();
     if (workerThreadId == std::thread::id()) {
-        return false;
+        return Res::err(MoveError::NoWorker);
     }
 
-    if (moveToThread(workerThreadId)) {
-        return true;
-    }
-    return false;
+    return moveToThread(workerThreadId);
 }
 
 void Node::applyMoveTo(Executor* target)

@@ -207,11 +207,11 @@ TEST_F(EventLoopProfilingFixture, WorkerThreadsEmitSpansWithDistinctThreadIds)
     ASSERT_NE(pool, nullptr);
 
     for (int i = 0; i < kTasks; ++i) {
-        pool->start(std::make_shared<LambdaRunnable>([&completedTasks]() {
+        ASSERT_TRUE(pool->start(std::make_shared<LambdaRunnable>([&completedTasks]() {
             // Do a tiny bit of work so the processing phase is non-trivial.
             std::this_thread::sleep_for(1ms);
             completedTasks.fetch_add(1);
-        }));
+        })));
     }
     pool->waitForDone();
 

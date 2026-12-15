@@ -81,6 +81,7 @@ target_sources(SNFCore
             "${SNFCORE_DIR}/Variant.h"
             "${SNFCORE_DIR}/Span.h"
             "${SNFCORE_DIR}/Result.h"
+            "${SNFCORE_DIR}/PoolError.h"
             "${SNFCORE_DIR}/ByteArray.h"
             "${SNFCORE_DIR}/IODevice.h"
             "${SNFCORE_DIR}/File.h"

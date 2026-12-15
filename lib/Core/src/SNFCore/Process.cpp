@@ -7,9 +7,11 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <future>
+#include <memory>
 #include <thread>
 #include <utility>
 
@@ -134,22 +136,50 @@ Result<void, Process::Error> Process::start(const std::string& program, const st
     return startImpl(program, arguments);
 }
 
-bool Process::waitForFinished(int timeoutMs)
+Result<void, Process::Error> Process::waitForFinished(int timeoutMs)
 {
+    using Res = Result<void, Error>;
+
     if (state() == ProcessState::NotRunning) {
-        return true;
+        return Res::ok();
     }
 
     if (EventLoop* loop = ownerEventLoop(); loop && ! loop->isInThisThread()) {
-        auto promise = std::make_shared<std::promise<bool>>();
-        std::future<bool> result = promise->get_future();
+        // The posted request may be dropped (owner loop destroyed) or arrive after the caller gave up:
+        // `state` is shared with the caller, `guard` only lives inside the request, so its destructor
+        // answers `Gone` if the request is destroyed without having run.
+        struct State {
+            std::promise<Res> promise;
+            std::atomic<bool> cancelled{false};
+            std::atomic<bool> answered{false};
+            void answer(Res value)
+            {
+                if (! answered.exchange(true)) {
+                    promise.set_value(std::move(value));
+                }
+            }
+        };
+        struct Guard {
+            explicit Guard(std::shared_ptr<State> s) : state(std::move(s)) {}
+            Guard(const Guard&) = delete;
+            Guard& operator=(const Guard&) = delete;
+            std::shared_ptr<State> state;
+            ~Guard() { state->answer(Res::err({ProcessError::Gone, "The wait request was dropped before it could run"})); }
+        };
 
-        loop->post([self = NodePtr<Process>(this), promise, timeoutMs]() {
+        auto state = std::make_shared<State>();
+        std::future<Res> result = state->promise.get_future();
+        auto guard = std::make_shared<Guard>(state);
+
+        loop->post([self = NodePtr<Process>(this), state, guard = std::move(guard), timeoutMs]() {
+            if (state->cancelled.load()) {
+                return;  // The caller timed out: do not block the owner loop for nobody.
+            }
             if (! self) {
-                promise->set_value(false);
+                state->answer(Res::err({ProcessError::Gone, "The process was destroyed before the wait could run"}));
                 return;
             }
-            promise->set_value(self->waitForFinished(timeoutMs));
+            state->answer(self->waitForFinished(timeoutMs));
         });
 
         if (timeoutMs < 0) {
@@ -161,7 +191,8 @@ bool Process::waitForFinished(int timeoutMs)
             return result.get();
         }
 
-        return false;
+        state->cancelled = true;
+        return Res::err({ProcessError::Timeout, "Timed out waiting for the process to finish"});
     }
 
     const bool waitForever = timeoutMs < 0;
@@ -169,24 +200,27 @@ bool Process::waitForFinished(int timeoutMs)
 
     while (true) {
         if (state() == ProcessState::NotRunning) {
-            return true;
+            return Res::ok();
         }
 
         if (m_exitStatus) {
             finishExit();
-            return true;
+            return Res::ok();
         }
 
         const int pid = processId();
         if (pid <= 0) {
-            return state() == ProcessState::NotRunning;
+            if (state() == ProcessState::NotRunning) {
+                return Res::ok();
+            }
+            return Res::err({ProcessError::WaitFailed, "The process has no valid pid"});
         }
 
         int waitStatus = 0;
         const pid_t result = ::waitpid(pid, &waitStatus, WNOHANG);
         if (result > 0) {
             handleChildExit(waitStatus);
-            return true;
+            return Res::ok();
         }
 
         if (result < 0) {
@@ -197,18 +231,19 @@ bool Process::waitForFinished(int timeoutMs)
                 setState(ProcessState::NotRunning);
                 m_pid = -1;
                 cleanupProcessResources();
-                return true;
+                return Res::ok();
             }
 
-            emitErrorOccurred(std::string("waitpid() failed: ") + std::strerror(errno));
-            return false;
+            std::string message = std::string("waitpid() failed: ") + std::strerror(errno);
+            emitErrorOccurred(message);
+            return Res::err({ProcessError::WaitFailed, std::move(message)});
         }
 
         if (! waitForever) {
             const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - startedAt);
             if (elapsed >= std::chrono::milliseconds(timeoutMs)) {
-                return false;
+                return Res::err({ProcessError::Timeout, "Timed out waiting for the process to finish"});
             }
         }
 
