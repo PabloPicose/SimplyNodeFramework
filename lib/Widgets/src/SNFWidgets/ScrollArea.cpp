@@ -172,10 +172,6 @@ void ScrollArea::renderContent(float contentWidth, float contentHeight)
     contentWidth = std::max(0.0f, contentWidth);
     contentHeight = std::max(0.0f, contentHeight);
 
-    if (m_widgetResizable && contentHeight > 0.0f) {
-        contentHeight = std::max(0.0f, contentHeight - ImGui::GetStyle().ItemSpacing.y);
-    }
-
     content->renderWidgetConstrained(contentWidth, contentHeight);
 
 }

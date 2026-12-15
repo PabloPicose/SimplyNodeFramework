@@ -429,3 +429,19 @@ TEST_F(ScrollAreaFixture, tableThatFitsTheAreaDoesNotScrollSideways)
 
     EXPECT_FLOAT_EQ(tableInnerScrollMaxX(), 0.0f);
 }
+
+// Qt: a viewport exactly as tall as the widget's minimum shows all of it.
+TEST_F(ScrollAreaFixture, contentAtItsMinimumGetsTheWholeViewportHeight)
+{
+    test::ImGuiInteractionHarness harness;
+    TestScrollArea area;
+    RecordingContent content(300.0f, 300.0f);
+    content.setMinimumHint(100.0f, 150.0f);
+
+    area.setWidgetResizable(true);
+    area.setWidget(&content);
+    renderScrollArea(harness, area, 200.0f, 150.0f);
+    renderScrollArea(harness, area, 200.0f, 150.0f);
+
+    EXPECT_GE(content.lastHeight(), 150.0f);
+}
