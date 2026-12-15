@@ -21,6 +21,10 @@ exact signatures. Everything is in `namespace snf` (widgets in `snf::widgets`).
   `File::Error`, `PoolError`, `MoveError`... Failures that happen later, on an event loop, arrive through the
   `errorOccurred` signal. A plain `bool` is only for yes/no answers and for operations with one failure cause
   (`remove`, `Logger::flush`).
+  Names have no `try` prefix, except `File::tryWrite`, `File::tryReadAll` and `JsonDocument::tryParse`
+  (`parse` throws). `SnmpTrapReceiver::start` still returns `bool`.
+- A job that fails on a pool is not a `Result`: with `AsyncTaskSequence`, read `taskError(id)` or connect
+  `taskFailed`. A failed job cancels the jobs that depend on it.
 - `moveToThreadPool()` pins a node to one thread. To spread work, derive from `PooledNode` and call
   `moveToTaskPool()`. `Process` cannot live in a `PooledNode`.
 
