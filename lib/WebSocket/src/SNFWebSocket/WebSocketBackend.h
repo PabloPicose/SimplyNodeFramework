@@ -21,8 +21,11 @@ public:
     virtual ~WebSocketBackend() = default;
 
     virtual void connectToHost(const HostAddress& address, std::uint16_t port, const std::string& path) = 0;
+    /** @return `Ok`, or `NotConnected` or `SendFailed` (a partial write counts as `SendFailed`). */
     virtual Result<void, NetworkError> sendTextMessage(const std::string& message) = 0;
+    /** @return The same as sendTextMessage(). */
     virtual Result<void, NetworkError> sendBinaryMessage(const std::vector<std::uint8_t>& data) = 0;
+    /** @return As sendTextMessage(), plus `MessageTooLarge` (payload over 125 bytes) and `Unsupported` (browser). */
     virtual Result<void, NetworkError> ping(const std::vector<std::uint8_t>& payload) = 0;
     virtual void close() = 0;
 

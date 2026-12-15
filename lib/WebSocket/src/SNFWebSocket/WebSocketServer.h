@@ -59,8 +59,10 @@ public:
 
     /**
      * @brief Starts listening for clients.
-     * @return `Ok`, or the `NetworkError` of `TcpServer::listen()`. A failure is
-     *         also emitted through `errorOccurred`.
+     * @return `Ok`, or the `NetworkError` of `TcpServer::listen()`: `ResolveFailed`, `AddressInUse`,
+     *         `AddressNotAvailable`, `PermissionDenied`, `SocketFailed` or, if the owner thread does not run it
+     *         within 2 seconds when called from another thread, `Unknown`. A failure is also emitted through
+     *         `errorOccurred`.
      */
     Result<void, NetworkError> listen(const HostAddress& address, std::uint16_t port);
     void close();

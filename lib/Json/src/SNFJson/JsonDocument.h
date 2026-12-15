@@ -42,6 +42,8 @@ public:
      *
      * Errors without a position, such as a number out of range, have byte(),
      * line() and column() equal to 0.
+     *
+     * @return The document, or a `JsonParseError` with code `ParseFailed`.
      */
     static Result<JsonDocument, JsonParseError> tryParse(std::string_view content);
 
@@ -52,10 +54,18 @@ public:
      */
     Result<void, JsonParseError> loadFromString(std::string_view content);
 
-    /** @brief Like loadFromString(), reading the text from @p filePath. `OpenFailed` and `ReadFailed` have no position. */
+    /**
+     * @brief Like loadFromString(), reading the text from @p filePath.
+     * @return `Ok`, or a `JsonParseError`: `OpenFailed`, `ReadFailed` (neither has a position) or `ParseFailed`.
+     *         On failure the root is kept.
+     */
     Result<void, JsonParseError> load(const std::string& filePath);
 
-    /** @brief Writes the document to @p filePath. Fails with `OpenFailed` or `WriteFailed`. */
+    /**
+     * @brief Writes the document to @p filePath.
+     * @param indent Spaces per level.
+     * @return `Ok`, or a `JsonParseError`: `OpenFailed` or `WriteFailed` (neither has a position).
+     */
     Result<void, JsonParseError> save(const std::string& filePath, int indent = 4) const;
 
     const JsonValue& root() const noexcept;

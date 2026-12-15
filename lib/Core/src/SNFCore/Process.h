@@ -94,6 +94,9 @@ public:
      *
      * Called from a thread other than the owner's, the start is posted to the owner and the result
      * is Ok if it was accepted: a failure is then reported only through `errorOccurred`.
+     *
+     * @return `Ok`, or an `Error`: `AlreadyRunning`, `EmptyProgram`, `PipeFailed`, `ForkFailed` or `ExecFailed`.
+     *         A failure is also emitted through `errorOccurred`.
      */
     Result<void, Error> start(const std::string& program, const std::vector<std::string>& arguments = {});
     /**

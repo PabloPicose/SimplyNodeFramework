@@ -65,13 +65,20 @@ public:
     void setFilePath(std::string filePath);
     const std::string& filePath() const noexcept;
 
-    /** @brief Opens the file, closing it first if it was open. */
+    /**
+     * @brief Opens the file, closing it first if it was open.
+     * @return `Ok`, or an `Error`: `InvalidFilePath` (empty path) or `OpenFailed` (invalid mode, or the system
+     *         refused). A failure is also emitted through `errorOccurred`.
+     */
     Result<void, Error> open(OpenMode mode);
     void close() override;
     bool isOpen() const noexcept override;
 
     bool exists() const;
-    /** @brief The size of the file on disk, which does not need to be open. */
+    /**
+     * @brief The size of the file on disk, which does not need to be open.
+     * @return The size, or an `Error`: `InvalidFilePath` (empty path) or `SizeFailed`.
+     */
     Result<std::uintmax_t, Error> size() const;
 
     /**
@@ -79,6 +86,11 @@ public:
      * @return The bytes written, or 0 on failure (see errorString()). Emits `bytesWritten`, or `errorOccurred`.
      */
     std::size_t write(ByteArray data) override;
+    /**
+     * @brief Writes @p data at the current position, and says why it failed.
+     * @return The bytes written, or an `Error`: `NotOpen`, or `WriteFailed` (not open for writing, or the
+     *         system refused). A failure is also emitted through `errorOccurred`.
+     */
     Result<std::size_t, Error> tryWrite(const ByteArray& data);
 
     /**
@@ -87,21 +99,36 @@ public:
      * Empty on failure as well as for an empty file: use tryReadAll() to tell them apart.
      */
     ByteArray readAll() override;
+    /**
+     * @brief Reads the whole file from its start, and says why it failed.
+     * @return The content, or an `Error`: `NotOpen`, or `ReadFailed` (not open for reading, or the system
+     *         refused). A failure is also emitted through `errorOccurred`.
+     */
     Result<ByteArray, Error> tryReadAll();
 
     /** @brief The size of the file when it is open for reading; 0 for files that report none (/proc). */
     std::size_t bytesAvailable() const override;
 
-    /** @brief Fails with `NotOpen` on a closed file. Writes are not buffered, so there is nothing else to do. */
+    /**
+     * @brief Does nothing on an open file, because writes are not buffered.
+     * @return `Ok`, or `NotOpen` on a closed file. A failure is also emitted through `errorOccurred`.
+     */
     Result<void, Error> flush();
-    /** @brief Closes the file if it is open and deletes it from disk. */
+    /**
+     * @brief Closes the file if it is open and deletes it from disk.
+     * @return `Ok`, or an `Error`: `InvalidFilePath` (empty path) or `RemoveFailed`. A failure is also emitted
+     *         through `errorOccurred`.
+     */
     Result<void, Error> remove();
 
     FileError lastError() const noexcept;
     std::string errorString() const override;
 
     static bool exists(const std::string& filePath);
-    /** @brief Reads the whole file at @p filePath, or returns why it could not be read. */
+    /**
+     * @brief Reads the whole file at @p filePath.
+     * @return The content, or an `Error`: `InvalidFilePath` (empty path), `OpenFailed` or `ReadFailed`.
+     */
     static Result<ByteArray, Error> tryReadAll(const std::string& filePath);
     /**
      * @brief Replaces the content of @p filePath.
@@ -115,7 +142,10 @@ public:
      *         created) or `WriteFailed` (writing, syncing or renaming failed).
      */
     static Result<void, Error> writeAll(const std::string& filePath, const ByteArray& data);
-    /** @brief Deletes @p filePath. Fails with `InvalidFilePath` for an empty path, `RemoveFailed` otherwise. */
+    /**
+     * @brief Deletes @p filePath.
+     * @return `Ok`, or an `Error`: `InvalidFilePath` (empty path) or `RemoveFailed`.
+     */
     static Result<void, Error> remove(const std::string& filePath);
 
 protected:

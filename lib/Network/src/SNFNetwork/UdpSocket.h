@@ -159,7 +159,8 @@ public:
      * @param groupAddress    The multicast group address (e.g., "239.0.0.1").
      * @param interfaceAddress The local interface to use. Use `HostAddress::AnyIPv4`
      *                         to let the OS choose.
-     * @return `true` if the join succeeded, `false` otherwise.
+     * @return `true` if the join succeeded, `false` otherwise: the cause is
+     *         emitted through `errorOccurred`. It stays a `bool`, not a `Result`.
      */
     bool joinMulticastGroup(const HostAddress& groupAddress, const HostAddress& interfaceAddress);
 
@@ -168,7 +169,8 @@ public:
      *
      * @param groupAddress    The multicast group address.
      * @param interfaceAddress The local interface used when joining.
-     * @return `true` if the leave succeeded, `false` otherwise.
+     * @return `true` if the leave succeeded, `false` otherwise: the cause is
+     *         emitted through `errorOccurred`. It stays a `bool`, not a `Result`.
      */
     bool leaveMulticastGroup(const HostAddress& groupAddress, const HostAddress& interfaceAddress);
 

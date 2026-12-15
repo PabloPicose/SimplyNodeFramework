@@ -1,6 +1,6 @@
 # Plan: migrar el resto de APIs síncronas a `Result`
 
-Estado: fases 0 a 3 hechas y documentación de la fase 4 hecha. Quedan la pasada de Doxygen, el modelo de fallo de `AsyncTaskSequence` y el merge (ver "Pendiente antes de `v1.0`"). Rama `fix/pooled-node-bugs`. Objetivo: cerrarlo antes de etiquetar `v1.0`.
+Estado: fases 0 a 4 hechas, con el modelo de fallo de `AsyncTaskSequence` y la pasada de Doxygen. Queda mergear a `main` y etiquetar `v1.0` (ver "Pendiente antes de `v1.0`"). Rama `fix/pooled-node-bugs`. Objetivo: cerrarlo antes de etiquetar `v1.0`.
 
 ## Objetivo
 
@@ -90,8 +90,8 @@ Orden: `NetworkError` y `HostAddress::resolve` primero, el resto depende de ello
 
 - [x] `docs/AI.md`: regla de errores (cuándo `Result`, cuándo `bool`, cuándo señal). Tabla de clases y convenciones (cuándo `Result`, cuándo `bool`, cuándo señal).
 - [x] `README.md` (`:44`, `:124`, `:274` ignoran `listen`; `:336`; `:426`), `docs/guides/thread-affinity.md` y `docs/guides/logging.md`.
-- [ ] Doxygen de cada método cambiado: `@return` con los códigos posibles y el contrato fuera del hilo del dueño.
-- [ ] Marcar este plan como hecho.
+- [x] Doxygen de cada método cambiado: `@return` con los códigos posibles y el contrato fuera del hilo del dueño.
+- [ ] Marcar este plan como hecho (al mergear).
 
 ## Verificación de cada fase
 
@@ -125,7 +125,7 @@ Orden: `NetworkError` y `HostAddress::resolve` primero, el resto depende de ello
 
 ## Cómo retomar (tras un `/clear`)
 
-Estado: rama `fix/pooled-node-bugs`, fases 0 a 3 hechas y fase 4 (docs) hecha salvo Doxygen; todo commiteado, árbol limpio, sin push. Quedan solo los pendientes de abajo.
+Estado: rama `fix/pooled-node-bugs`, fases 0 a 4 hechas, incluida la pasada de Doxygen; todo commiteado, árbol limpio, sin push. Quedan solo los pendientes de abajo.
 
 - Build normal: `cd build/debug && cmake --build . -j$(nproc)`, con `SNF_ENABLE_SSL=ON`. Tests: `timeout 58 ctest -j$(nproc)` (1476 en verde).
 - MySQL de pruebas: `docker start snf-mysql-test` (`127.0.0.1:3307`). Sin él fallan 27 tests de MySQL.
@@ -138,7 +138,7 @@ Estado: rama `fix/pooled-node-bugs`, fases 0 a 3 hechas y fase 4 (docs) hecha sa
 ## Pendiente antes de `v1.0`
 
 - [x] `AsyncTaskSequence`: modelo de fallo de tarea y propagación del `PoolError` de `ThreadPool::start` (ver "Modelo de fallo de `AsyncTaskSequence`"). 1509 tests en verde en `build/debug`.
-- [ ] Pasada de Doxygen `@return` por los métodos migrados: códigos posibles y contrato fuera del hilo del dueño.
+- [x] Pasada de Doxygen `@return` por los métodos migrados: códigos posibles y contrato fuera del hilo del dueño. Hecha en 16 cabeceras (`File`, `IniParser`, `Node`, `Process`, `SqlDatabase`, `SqlQuery`, `SqliteDatabase`, `MySqlDatabase`, `JsonDocument`, `TcpServer`, `HttpServer`, `WebSocket`, `WebSocketServer`, `WebSocketBackend`, `UdpSocket`). No se pudo ejecutar `doxygen`: no está instalado, así que no se comprobó que genere sin avisos.
 - [x] Los 25 warnings `[[nodiscard]]` de `lib/Database`: resueltos (los tests comprueban el resultado; `MySqlDatabase::onPingTimeout` y `handleConnectionLost` ignoran con `(void)` porque el fallo sale por `errorOccurred`).
 - [ ] Mergear la rama a `main` y etiquetar `v1.0`.
 

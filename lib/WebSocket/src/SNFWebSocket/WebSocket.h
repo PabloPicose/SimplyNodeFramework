@@ -131,7 +131,10 @@ public:
      */
     Result<void, NetworkError> sendTextMessage(const std::string& message);
 
-    /** @brief Sends a binary message. Returns the same errors as sendTextMessage(). */
+    /**
+     * @brief Sends a binary message.
+     * @return `Ok`, or a `NetworkError`: `NotConnected` or `SendFailed`, as sendTextMessage().
+     */
     Result<void, NetworkError> sendBinaryMessage(const std::vector<std::uint8_t>& data);
 
     /**

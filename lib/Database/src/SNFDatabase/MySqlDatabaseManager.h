@@ -45,7 +45,7 @@ public:
      */
     const MySqlDatabase& database() const override;
 
-    /** @brief Opens the current thread's connection. */
+    /** @brief Opens the current thread's connection. Returns what MySqlDatabase::open() returns. */
     Result<void, SqlDatabase::Error> open();
 
     /** @brief Closes the current thread's connection if it exists. */

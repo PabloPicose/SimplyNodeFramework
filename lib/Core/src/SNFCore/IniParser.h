@@ -55,12 +55,21 @@ public:
      */
     Result<void, IniError> load(const std::string& filePath);
 
-    /** @brief Replaces the data with the parsed @p content. A `ParseFailed` keeps the previous data. */
+    /**
+     * @brief Replaces the data with the parsed @p content.
+     * @return `Ok`, or `ParseFailed` with the `line` at fault. The previous data is kept.
+     */
     Result<void, IniError> loadFromString(const std::string& content);
 
-    /** @brief Writes to the path of the last load() or save(). Fails with `NoPath` if there is none. */
+    /**
+     * @brief Writes to the path of the last load() or save().
+     * @return `Ok`, or an `IniError`: `NoPath` (there is none), `OpenFailed` or `WriteFailed`.
+     */
     Result<void, IniError> save();
-    /** @brief Writes to @p filePath, which becomes the path of save(). Fails with `OpenFailed` or `WriteFailed`. */
+    /**
+     * @brief Writes to @p filePath, which becomes the path of save().
+     * @return `Ok`, or an `IniError`: `OpenFailed` or `WriteFailed`.
+     */
     Result<void, IniError> save(const std::string& filePath);
 
     std::string toString() const;

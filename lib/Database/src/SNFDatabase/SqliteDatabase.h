@@ -31,6 +31,7 @@ public:
     void setDatabaseName(std::string databaseName);
     const std::string& databaseName() const noexcept;
 
+    /** @brief Opens the file named by databaseName(). See SqlDatabase::open(): `OpenFailed` if the name is empty or SQLite refuses. */
     Result<void, Error> open() override;
     void close() override;
     bool isOpen() const noexcept override;

@@ -219,7 +219,9 @@ public:
      * Attempts to establish a connection to the database using the current connection options.
      * If the connection is already open, it will verify the connection status.
      *
-     * @return Ok if the connection is open, or why it could not be opened (`nativeCode` is `mysql_errno()`).
+     * @return `Ok` if the connection is open, or an `Error` with code `OpenFailed` (empty database name, the client
+     *         could not be initialised, or the server refused; `nativeCode` is `mysql_errno()`). A failure is
+     *         also emitted through `errorOccurred`.
      */
     Result<void, Error> open() override;
 
@@ -243,7 +245,8 @@ public:
      *
      * This method checks the connection status by sending a ping to the database server.
      *
-     * @return Ok if the server answered, or why it did not.
+     * @return `Ok` if the server answered, or an `Error`: `InvalidOperation` if the database is not open,
+     *         `OpenFailed` if the connection was lost and could not be restored (`nativeCode` is `mysql_errno()`).
      */
     Result<void, Error> ping();
 

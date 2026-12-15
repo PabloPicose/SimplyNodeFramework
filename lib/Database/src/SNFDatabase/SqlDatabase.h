@@ -55,7 +55,8 @@ public:
      *
      * This method attempts to establish a connection to the database.
      *
-     * @return Ok if the connection is open, or why it could not be opened.
+     * @return `Ok` if the connection is open, or an `Error` with code `OpenFailed` (empty name, or the
+     *         engine refused; `nativeCode` is the engine's code).
      */
     virtual Result<void, Error> open() = 0;
 
@@ -79,7 +80,8 @@ public:
      * Executes the provided SQL query string on the database.
      *
      * @param sql The SQL query string to execute.
-     * @return Ok if the query was executed, or why it failed.
+     * @return `Ok`, or an `Error`: `InvalidOperation` if the database is not open, `QueryFailed` if the engine
+     *         rejected the statement (`nativeCode` is the engine's code).
      */
     Result<void, Error> execute(const std::string& sql);
 

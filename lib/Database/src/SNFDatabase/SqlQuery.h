@@ -57,7 +57,11 @@ public:
     SqlQuery(SqlQuery&&) noexcept;
     SqlQuery& operator=(SqlQuery&&) noexcept;
 
-    /** @brief Executes @p sql. Returns Ok, or why it failed. */
+    /**
+     * @brief Executes @p sql.
+     * @return `Ok`, or an `Error`: `InvalidOperation` (no driver, or the database is not open) or `QueryFailed`
+     *         (`nativeCode` is the engine's code).
+     */
     Result<void, SqlDatabase::Error> exec(const std::string& sql);
 
     /**
@@ -66,6 +70,9 @@ public:
      * Discards any previous result, statement and bound values.
      * The statement belongs to the current connection: after the database is
      * closed or reconnected it has to be prepared again.
+     *
+     * @return `Ok`, or an `Error`: `InvalidOperation` (no driver, or the database is not open) or `QueryFailed`
+     *         (empty statement, or the engine refused it).
      */
     Result<void, SqlDatabase::Error> prepare(const std::string& sql);
 
@@ -80,7 +87,8 @@ public:
     /**
      * @brief Executes the prepared statement.
      *
-     * Fails if there is no prepared statement or a placeholder has no value.
+     * @return `Ok`, or an `Error`: `InvalidOperation` (no prepared statement, or a placeholder has no value)
+     *         or `QueryFailed` (`nativeCode` is the engine's code).
      */
     Result<void, SqlDatabase::Error> exec();
 

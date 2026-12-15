@@ -174,7 +174,9 @@ public:
      * @brief Starts listening for incoming connections.
      * @param host Local address to bind to (e.g., HostAddress::LocalHost or HostAddress::AnyIPv4).
      * @param port Port number (0 to let the OS choose).
-     * @return `Ok`, or the `NetworkError` of `TcpServer::listen()`.
+     * @return `Ok`, or the `NetworkError` of `TcpServer::listen()`: `ResolveFailed`, `AddressInUse`,
+     *         `AddressNotAvailable`, `PermissionDenied`, `SocketFailed` or, if the owner thread does not run it
+     *         within 2 seconds when called from another thread, `Unknown`.
      *
      * On success, `on_started` is emitted with the actual listening port.
      * On failure, `on_error` is emitted once with the message of the error and

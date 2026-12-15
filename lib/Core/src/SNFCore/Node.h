@@ -198,7 +198,8 @@ public:
      *
      * @param targetThreadId Thread ID to migrate to.
      * @return `Ok` if the migration was applied or successfully enqueued, or a
-     *         `MoveError` for the precondition that failed. Off the owner thread `Ok`
+     *         `MoveError`: `NoApplication`, `NoTargetLoop`, `TargetRetired`, `NoOwner` or
+     *         `ParentOwnedElsewhere`. Off the owner thread `Ok`
      *         only means "enqueued": the request is dropped later, without any
      *         signal, if the target is retired or the node is re-parented first.
      */
@@ -222,8 +223,10 @@ public:
      *
      * If @p pool is null, the Application-owned global ThreadPool is used.
      * Throws if the Application-owned global ThreadPool does not exist.
-     * Returns `NoWorker` when no worker EventLoop is available (e.g. after the
-     * pool has shut down), or the `MoveError` of `moveToThread()`.
+     *
+     * @return `Ok`, or a `MoveError`: `NoWorker` when no worker EventLoop is available (e.g. after the
+     *         pool has shut down), or any error of `moveToThread()`. Off the owner thread `Ok` only
+     *         means "enqueued", as in `moveToThread()`.
      */
     Result<void, MoveError> moveToThreadPool(ThreadPool* pool = nullptr);
 

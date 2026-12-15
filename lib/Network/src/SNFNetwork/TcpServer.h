@@ -62,7 +62,7 @@ public:
      */
     Result<void, NetworkError> listen(const HostAddress& address, std::uint16_t port);
 
-    /** @brief Overload accepting a raw host string. */
+    /** @brief Overload accepting a raw host string. @return The same as the overload with a HostAddress. */
     Result<void, NetworkError> listen(const std::string& address, std::uint16_t port);
 
     /**
