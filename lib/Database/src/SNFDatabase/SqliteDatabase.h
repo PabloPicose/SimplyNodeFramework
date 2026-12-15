@@ -31,7 +31,7 @@ public:
     void setDatabaseName(std::string databaseName);
     const std::string& databaseName() const noexcept;
 
-    bool open() override;
+    Result<void, Error> open() override;
     void close() override;
     bool isOpen() const noexcept override;
     bool rollbackIfInTransaction() override;

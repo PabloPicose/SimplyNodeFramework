@@ -35,6 +35,9 @@ public:
 
     virtual SqlDatabase::DatabaseError lastError() const noexcept = 0;
     virtual const std::string& errorString() const noexcept = 0;
+
+    /** @brief The code of the engine for the last error, or 0. */
+    virtual int nativeError() const noexcept { return 0; }
 };
 
 /**
@@ -54,7 +57,8 @@ public:
     SqlQuery(SqlQuery&&) noexcept;
     SqlQuery& operator=(SqlQuery&&) noexcept;
 
-    bool exec(const std::string& sql);
+    /** @brief Executes @p sql. Returns Ok, or why it failed. */
+    Result<void, SqlDatabase::Error> exec(const std::string& sql);
 
     /**
      * @brief Prepares a statement with positional `?` placeholders.
@@ -63,7 +67,7 @@ public:
      * The statement belongs to the current connection: after the database is
      * closed or reconnected it has to be prepared again.
      */
-    bool prepare(const std::string& sql);
+    Result<void, SqlDatabase::Error> prepare(const std::string& sql);
 
     /**
      * @brief Binds @p value to the placeholder at @p index (first one is 0).
@@ -78,7 +82,7 @@ public:
      *
      * Fails if there is no prepared statement or a placeholder has no value.
      */
-    bool exec();
+    Result<void, SqlDatabase::Error> exec();
 
     bool next();
 
@@ -94,15 +98,21 @@ public:
     SqlDatabase::DatabaseError lastError() const noexcept;
     const std::string& errorString() const noexcept;
 
+    /** @brief The code of the engine for the last error, or 0. */
+    int nativeError() const noexcept;
+
 private:
     void clearError();
-    void setError(SqlDatabase::DatabaseError error, std::string errorString);
+    void setError(SqlDatabase::DatabaseError error, std::string errorString, int nativeCode = 0);
+    Result<void, SqlDatabase::Error> fail(SqlDatabase::DatabaseError error, std::string message, int nativeCode = 0);
+    Result<void, SqlDatabase::Error> failFromDriver();
 
 private:
     SqlDatabase* m_database = nullptr;
     std::unique_ptr<SqlQueryDriver> m_driver;
     SqlDatabase::DatabaseError m_lastError = SqlDatabase::DatabaseError::NoError;
     std::string m_errorString;
+    int m_nativeError = 0;
 };
 
 }  // namespace snf

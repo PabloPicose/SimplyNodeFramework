@@ -13,16 +13,18 @@ SqlDatabase::SqlDatabase(Node* parent)
 
 SqlDatabase::~SqlDatabase() = default;
 
-bool SqlDatabase::execute(const std::string& sql)
+Result<void, SqlDatabase::Error> SqlDatabase::execute(const std::string& sql)
 {
     SqlQuery query(*this);
-    if (! query.exec(sql)) {
-        setError(query.lastError(), query.errorString());
-        return false;
+    auto result = query.exec(sql);
+    if (result.isErr()) {
+        const Error& error = result.error();
+        setError(error.code, error.message, error.nativeCode);
+        return result;
     }
 
     clearError();
-    return true;
+    return result;
 }
 
 bool SqlDatabase::rollbackIfInTransaction()
@@ -40,6 +42,11 @@ const std::string& SqlDatabase::errorString() const noexcept
     return m_errorString;
 }
 
+int SqlDatabase::nativeError() const noexcept
+{
+    return m_nativeError;
+}
+
 void SqlDatabase::update()
 {
 }
@@ -48,12 +55,20 @@ void SqlDatabase::clearError() const
 {
     m_lastError = DatabaseError::NoError;
     m_errorString.clear();
+    m_nativeError = 0;
 }
 
-void SqlDatabase::setError(DatabaseError error, std::string errorString) const
+void SqlDatabase::setError(DatabaseError error, std::string errorString, int nativeCode) const
 {
     m_lastError = error;
     m_errorString = std::move(errorString);
+    m_nativeError = nativeCode;
+}
+
+Result<void, SqlDatabase::Error> SqlDatabase::fail(DatabaseError error, std::string message, int nativeCode) const
+{
+    setError(error, message, nativeCode);
+    return Result<void, Error>::err(Error{error, nativeCode, std::move(message)});
 }
 
 }  // namespace snf

@@ -48,7 +48,7 @@ public:
 
         file.close();
         database.setDatabaseName(file.filePath());
-        return database.open();
+        return database.open().isOk();
     }
 
     TempFile file;
@@ -485,10 +485,108 @@ TEST_F(SqliteDatabaseTest, DatabaseCanBeUsedOnAThreadPoolWorker)
     auto done = std::make_shared<std::promise<bool>>();
     std::future<bool> result = done->get_future();
     database->ownerEventLoop()->post([database, done]() {
-        const bool ok = database->execute("CREATE TABLE items (value INTEGER)");
+        const bool ok = database->execute("CREATE TABLE items (value INTEGER)").isOk();
         delete database;
         done->set_value(ok);
     });
     ASSERT_EQ(result.wait_for(std::chrono::seconds(10)), std::future_status::ready);
     EXPECT_TRUE(result.get());
+}
+
+TEST_F(SqliteDatabaseTest, ExecuteReturnsOkOnSuccess)
+{
+    TemporarySqliteDatabase fixture;
+    ASSERT_TRUE(fixture.open());
+
+    const auto result = fixture.database.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY)");
+
+    EXPECT_TRUE(result.isOk());
+    EXPECT_EQ(fixture.database.nativeError(), 0);
+}
+
+TEST_F(SqliteDatabaseTest, ExecuteReturnsTheEngineErrorOfInvalidSql)
+{
+    TemporarySqliteDatabase fixture;
+    ASSERT_TRUE(fixture.open());
+
+    const auto result = fixture.database.execute("SELCT broken");
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, SqlDatabase::DatabaseError::QueryFailed);
+    EXPECT_EQ(result.error().nativeCode, 1);  // SQLITE_ERROR
+    EXPECT_FALSE(result.error().message.empty());
+    EXPECT_EQ(fixture.database.errorString(), result.error().message);
+    EXPECT_EQ(fixture.database.nativeError(), 1);
+}
+
+TEST_F(SqliteDatabaseTest, ConstraintViolationHasItsOwnNativeCode)
+{
+    TemporarySqliteDatabase fixture;
+    ASSERT_TRUE(fixture.open());
+    ASSERT_TRUE(fixture.database.execute("CREATE TABLE users (email TEXT UNIQUE)").isOk());
+    ASSERT_TRUE(fixture.database.execute("INSERT INTO users VALUES ('a@b')").isOk());
+
+    const auto result = fixture.database.execute("INSERT INTO users VALUES ('a@b')");
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().nativeCode, 2067);  // SQLITE_CONSTRAINT_UNIQUE
+}
+
+TEST_F(SqliteDatabaseTest, ExecuteOnAClosedDatabaseIsAnInvalidOperation)
+{
+    SqliteDatabase database;
+
+    const auto result = database.execute("SELECT 1");
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, SqlDatabase::DatabaseError::InvalidOperation);
+    EXPECT_EQ(result.error().nativeCode, 0);
+}
+
+TEST_F(SqliteDatabaseTest, OpenReturnsWhyItFailed)
+{
+    SqliteDatabase database;
+    database.setDatabaseName("/nonexistent-snf-directory/db.sqlite");
+
+    const auto result = database.open();
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, SqlDatabase::DatabaseError::OpenFailed);
+    EXPECT_EQ(result.error().nativeCode, 14);  // SQLITE_CANTOPEN
+    EXPECT_FALSE(database.isOpen());
+}
+
+TEST_F(SqliteDatabaseTest, OpenWithoutADatabaseNameFails)
+{
+    SqliteDatabase database;
+
+    const auto result = database.open();
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, SqlDatabase::DatabaseError::OpenFailed);
+}
+
+TEST_F(SqliteDatabaseTest, QueryExecAndPrepareReturnResults)
+{
+    TemporarySqliteDatabase fixture;
+    ASSERT_TRUE(fixture.open());
+    ASSERT_TRUE(fixture.database.execute("CREATE TABLE items (name TEXT)").isOk());
+    SqlQuery query(fixture.database);
+
+    EXPECT_EQ(query.exec().error().code, SqlDatabase::DatabaseError::InvalidOperation);  // Nothing prepared.
+
+    const auto prepared = query.prepare("INSERT INTO items (name) VALUES (?)");
+    ASSERT_TRUE(prepared.isOk());
+    ASSERT_TRUE(query.bindValue(0, Variant(std::string("pear"))));
+    EXPECT_TRUE(query.exec().isOk());
+
+    const auto badPrepare = query.prepare("INSERT INTO missing (x) VALUES (?)");
+    ASSERT_TRUE(badPrepare.isErr());
+    EXPECT_EQ(badPrepare.error().code, SqlDatabase::DatabaseError::QueryFailed);
+    EXPECT_EQ(badPrepare.error().nativeCode, 1);
+
+    const auto bad = query.exec("SELCT broken");
+    ASSERT_TRUE(bad.isErr());
+    EXPECT_EQ(bad.error().nativeCode, 1);
+    EXPECT_EQ(query.nativeError(), 1);
 }

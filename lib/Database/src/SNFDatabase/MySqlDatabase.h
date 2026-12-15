@@ -219,9 +219,9 @@ public:
      * Attempts to establish a connection to the database using the current connection options.
      * If the connection is already open, it will verify the connection status.
      *
-     * @return True if the connection is successfully opened, false otherwise.
+     * @return Ok if the connection is open, or why it could not be opened (`nativeCode` is `mysql_errno()`).
      */
-    bool open() override;
+    Result<void, Error> open() override;
 
     /**
      * @brief Closes the database connection.
@@ -243,9 +243,9 @@ public:
      *
      * This method checks the connection status by sending a ping to the database server.
      *
-     * @return True if the ping is successful, false otherwise.
+     * @return Ok if the server answered, or why it did not.
      */
-    bool ping();
+    Result<void, Error> ping();
 
     Signal<bool> connectionChanged;
     Signal<std::string> errorOccurred;

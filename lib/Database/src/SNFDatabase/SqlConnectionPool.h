@@ -33,28 +33,15 @@ namespace snf {
 class EventLoop;
 
 /**
- * @struct SqlPoolResult
- * @ingroup SNFDatabase
  * @brief Outcome of a job run by SqlConnectionPool.
+ * @ingroup SNFDatabase
  *
- * `error` is set when the connection could not be opened or the job threw; in
- * that case `value` is empty. Errors of the queries made by the job are the
- * job's to report, through its return value or by throwing.
+ * An error is set when the connection could not be opened, the pool rejected or dropped the job, or the job
+ * threw; its text is the message. Errors of the queries made by the job are the job's to report, through its
+ * return value or by throwing.
  */
 template <typename T>
-struct SqlPoolResult {
-    std::optional<T> value;
-    std::string error;
-
-    bool ok() const noexcept { return error.empty(); }
-};
-
-template <>
-struct SqlPoolResult<void> {
-    std::string error;
-
-    bool ok() const noexcept { return error.empty(); }
-};
+using SqlPoolResult = Result<T, std::string>;
 
 /**
  * @class SqlConnectionPool
@@ -192,9 +179,7 @@ public:
                         promise.resolve(std::move(*result));
                     }));
         if (! accepted) {
-            Result rejected;
-            rejected.error = "The database pool rejected the job";
-            promise.resolve(std::move(rejected));
+            promise.resolve(Result::err("The database pool rejected the job"));
         }
         return promise.result();
     }
@@ -243,27 +228,34 @@ private:
 
         return [work = std::move(work), deliver = std::move(deliver)](SqlDatabase* database,
                                                                       const std::string& openError) mutable {
-            auto result = std::make_shared<Result>();
-            if (database == nullptr) {
-                result->error = openError;
-            } else {
-                try {
-                    if constexpr (std::is_void_v<T>) {
-                        work(*database);
-                    } else {
-                        result->value.emplace(work(*database));
-                    }
-                } catch (const std::exception& exception) {
-                    result->error = exception.what();
-                    if (result->error.empty()) {
-                        result->error = "Database job failed";
-                    }
-                } catch (...) {
-                    result->error = "Database job failed";
-                }
-            }
+            auto result = std::make_shared<Result>(runWork(work, database, openError));
             return Delivery([deliver, result]() { deliver(result); });
         };
+    }
+
+    // Runs @p work on @p database, or fails with @p openError if there is none.
+    template <typename Work>
+    static auto runWork(Work& work, SqlDatabase* database, const std::string& openError)
+    {
+        using T = std::decay_t<std::invoke_result_t<Work&, SqlDatabase&>>;
+        using Result = SqlPoolResult<T>;
+
+        if (database == nullptr) {
+            return Result::err(openError);
+        }
+
+        try {
+            if constexpr (std::is_void_v<T>) {
+                work(*database);
+                return Result::ok();
+            } else {
+                return Result::ok(work(*database));
+            }
+        } catch (const std::exception& exception) {
+            return Result::err(*exception.what() != '\0' ? std::string(exception.what()) : "Database job failed");
+        } catch (...) {
+            return Result::err("Database job failed");
+        }
     }
 
     bool enqueue(std::string key, Job job);

@@ -73,7 +73,7 @@ public:
         sqlite3_stmt* statement = nullptr;
         const int prepareResult = sqlite3_prepare_v2(database, sql.c_str(), -1, &statement, nullptr);
         if (prepareResult != SQLITE_OK) {
-            setError(SqlDatabase::DatabaseError::QueryFailed, sqlite3_errmsg(database));
+            setError(SqlDatabase::DatabaseError::QueryFailed, sqlite3_errmsg(database), sqlite3_extended_errcode(database));
             return false;
         }
 
@@ -98,7 +98,7 @@ public:
 
         sqlite3_stmt* statement = nullptr;
         if (sqlite3_prepare_v2(database, sql.c_str(), -1, &statement, nullptr) != SQLITE_OK) {
-            setError(SqlDatabase::DatabaseError::QueryFailed, sqlite3_errmsg(database));
+            setError(SqlDatabase::DatabaseError::QueryFailed, sqlite3_errmsg(database), sqlite3_extended_errcode(database));
             return false;
         }
 
@@ -159,7 +159,7 @@ public:
             }
 
             if (bindParameter(m_statement, static_cast<int>(i) + 1, *m_bindings[i]) != SQLITE_OK) {
-                setError(SqlDatabase::DatabaseError::QueryFailed, sqlite3_errmsg(database));
+                setError(SqlDatabase::DatabaseError::QueryFailed, sqlite3_errmsg(database), sqlite3_extended_errcode(database));
                 return false;
             }
         }
@@ -185,7 +185,7 @@ public:
             return false;
         }
 
-        setError(SqlDatabase::DatabaseError::QueryFailed, sqlite3_errmsg(sqlite3_db_handle(m_statement)));
+        setError(SqlDatabase::DatabaseError::QueryFailed, sqlite3_errmsg(sqlite3_db_handle(m_statement)), sqlite3_extended_errcode(sqlite3_db_handle(m_statement)));
         finish();
         return false;
     }
@@ -270,6 +270,11 @@ public:
         return m_errorString;
     }
 
+    int nativeError() const noexcept override
+    {
+        return m_nativeError;
+    }
+
 private:
     sqlite3_stmt* activeStatement() const
     {
@@ -289,7 +294,7 @@ private:
         }
 
         if (stepResult != SQLITE_DONE) {
-            setError(SqlDatabase::DatabaseError::QueryFailed, sqlite3_errmsg(database));
+            setError(SqlDatabase::DatabaseError::QueryFailed, sqlite3_errmsg(database), sqlite3_extended_errcode(database));
             finish();
             return false;
         }
@@ -313,12 +318,14 @@ private:
     {
         m_lastError = SqlDatabase::DatabaseError::NoError;
         m_errorString.clear();
+        m_nativeError = 0;
     }
 
-    void setError(SqlDatabase::DatabaseError error, std::string errorString)
+    void setError(SqlDatabase::DatabaseError error, std::string errorString, int nativeCode = 0)
     {
         m_lastError = error;
         m_errorString = std::move(errorString);
+        m_nativeError = nativeCode;
     }
 
 private:
@@ -329,6 +336,7 @@ private:
     std::vector<std::optional<Variant>> m_bindings;
     SqlDatabase::DatabaseError m_lastError = SqlDatabase::DatabaseError::NoError;
     std::string m_errorString;
+    int m_nativeError = 0;
 };
 
 SqliteDatabase::SqliteDatabase(Node* parent)
@@ -362,15 +370,14 @@ const std::string& SqliteDatabase::databaseName() const noexcept
     return m_databaseName;
 }
 
-bool SqliteDatabase::open()
+Result<void, SqlDatabase::Error> SqliteDatabase::open()
 {
     if (isOpen()) {
-        return true;
+        return Result<void, Error>::ok();
     }
 
     if (m_databaseName.empty()) {
-        setError(DatabaseError::OpenFailed, "SQLite database name is empty");
-        return false;
+        return fail(DatabaseError::OpenFailed, "SQLite database name is empty");
     }
 
     sqlite3* database = nullptr;
@@ -378,16 +385,16 @@ bool SqliteDatabase::open()
     if (openResult != SQLITE_OK) {
         const std::string message =
             database != nullptr ? sqlite3_errmsg(database) : "Failed to open SQLite database";
+        const int nativeCode = database != nullptr ? sqlite3_extended_errcode(database) : openResult;
         if (database != nullptr) {
             sqlite3_close(database);
         }
-        setError(DatabaseError::OpenFailed, message);
-        return false;
+        return fail(DatabaseError::OpenFailed, message, nativeCode);
     }
 
     m_handle = database;
     clearError();
-    return true;
+    return Result<void, Error>::ok();
 }
 
 void SqliteDatabase::close()
@@ -409,7 +416,7 @@ bool SqliteDatabase::rollbackIfInTransaction()
         return true;
     }
 
-    return execute("ROLLBACK");
+    return execute("ROLLBACK").isOk();
 }
 
 std::unique_ptr<SqlQueryDriver> SqliteDatabase::createQueryDriver()
