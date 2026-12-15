@@ -1535,3 +1535,66 @@ TEST_F(MySqlDatabaseTest, PingReturnsAResult)
 
     EXPECT_TRUE(database.ping().isOk());
 }
+
+namespace {
+
+// Opens @p database and kills its server-side connection from another client. False if the server is not
+// there or the user may not kill.
+bool openAndKill(MySqlDatabase& database, std::string& skipReason)
+{
+    if (! database.open()) {
+        skipReason = "MySQL test database is not available: " + database.errorString();
+        return false;
+    }
+
+    SqlQuery idQuery(database);
+    if (! idQuery.exec("SELECT CONNECTION_ID()") || ! idQuery.next()) {
+        skipReason = idQuery.errorString();
+        return false;
+    }
+    const std::string connectionId = idQuery.value(0);
+    idQuery.finish();
+
+    MySqlDatabase killer(testOptions());
+    if (! killer.open() || ! killer.execute("KILL CONNECTION " + connectionId)) {
+        skipReason = "Current MySQL user cannot kill its own test connection";
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+TEST_F(MySqlDatabaseTest, PingOnAKilledConnectionReturnsTheClientErrorCode)
+{
+    MySqlDatabase database(testOptions());
+    std::string skipReason;
+    if (! openAndKill(database, skipReason)) {
+        GTEST_SKIP() << skipReason;
+    }
+
+    const auto result = database.ping();
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, SqlDatabase::DatabaseError::OpenFailed);
+    // CR_SERVER_GONE_ERROR (2006) or CR_SERVER_LOST (2013), depending on when the client notices.
+    EXPECT_TRUE(result.error().nativeCode == 2006 || result.error().nativeCode == 2013) << result.error().nativeCode;
+    EXPECT_EQ(database.nativeError(), result.error().nativeCode);
+    EXPECT_FALSE(result.error().message.empty());
+}
+
+TEST_F(MySqlDatabaseTest, OpenOnAKilledConnectionReconnects)
+{
+    MySqlDatabase database(testOptions());
+    std::string skipReason;
+    if (! openAndKill(database, skipReason)) {
+        GTEST_SKIP() << skipReason;
+    }
+
+    const auto result = database.open();
+
+    EXPECT_TRUE(result.isOk()) << (result.isErr() ? result.error().message : std::string());
+    EXPECT_TRUE(database.isOpen());
+    EXPECT_EQ(database.nativeError(), 0);
+    EXPECT_TRUE(database.execute("SELECT 1").isOk());
+}
