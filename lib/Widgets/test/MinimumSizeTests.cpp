@@ -6,16 +6,24 @@
 
 #include "ImGuiInteractionHarness.h"
 #include "SNFWidgets/CheckBox.h"
+#include "SNFWidgets/ComboBox.h"
+#include "SNFWidgets/FileOpenButton.h"
+#include "SNFWidgets/FileSaveButton.h"
 #include "SNFWidgets/Label.h"
 #include "SNFWidgets/Layout.h"
 #include "SNFWidgets/LayoutCheck.h"
 #include "SNFWidgets/LineEdit.h"
+#include "SNFWidgets/ProgressBar.h"
 #include "SNFWidgets/PushButton.h"
+#include "SNFWidgets/RadioButton.h"
 #include "SNFWidgets/ScrollArea.h"
+#include "SNFWidgets/Slider.h"
+#include "SNFWidgets/SpinBox.h"
 #include "SNFWidgets/Splitter.h"
 #include "SNFWidgets/StackedWidget.h"
 #include "SNFWidgets/TableView.h"
 #include "SNFWidgets/Tabs.h"
+#include "SNFWidgets/TextEdit.h"
 #include "imgui.h"
 
 using namespace snf::widgets;
@@ -320,4 +328,67 @@ TEST(MinimumSizeLayout, scrollAreaAroundAStretchPageAtSeveralViewports)
         }
     }
     delete area;
+}
+
+// One test per widget, so a missing override is named in the failure.
+TEST_F(MinimumSizeFixture, radioButtonAndFileButtonsNeverShrinkBelowTheirText)
+{
+    RadioButton radio("A radio button");
+    FileOpenButton open("Open a file");
+    FileSaveButton save("Save a file");
+
+    EXPECT_FLOAT_EQ(radio.minimumSizeHint().width, radio.sizeHint().width);
+    EXPECT_FLOAT_EQ(open.minimumSizeHint().width, open.sizeHint().width);
+    EXPECT_FLOAT_EQ(save.minimumSizeHint().width, save.sizeHint().width);
+    EXPECT_GT(radio.minimumSizeHint().height, 0.0f);
+}
+
+TEST_F(MinimumSizeFixture, comboBoxCanBeNarrowerThanItsLongestItem)
+{
+    ComboBox combo("Mode");
+    combo.addItems({"Fast", "An extremely long option that would widen the box"});
+
+    const Size min = combo.minimumSizeHint();
+    EXPECT_GT(min.width, ImGui::GetFrameHeight());
+    EXPECT_LT(min.width, combo.sizeHint().width);
+    EXPECT_FLOAT_EQ(min.height, ImGui::GetFrameHeight());
+}
+
+TEST_F(MinimumSizeFixture, spinBoxMinimumIgnoresThePreferredInputWidth)
+{
+    SpinBox spin("Age", 0, 100);
+
+    EXPECT_GT(spin.minimumSizeHint().width, 0.0f);
+    EXPECT_LE(spin.minimumSizeHint().width, spin.sizeHint().width);
+    EXPECT_FLOAT_EQ(spin.minimumSizeHint().height, ImGui::GetFrameHeight());
+}
+
+TEST_F(MinimumSizeFixture, slidersAndProgressBarsHaveAWidthEvenThoughTheyTakeAny)
+{
+    Slider slider("Volume");
+    ProgressBar bar;
+
+    // Their hint width is zero (any width); the minimum is still a usable bar.
+    EXPECT_FLOAT_EQ(slider.sizeHint().width, 0.0f);
+    EXPECT_FLOAT_EQ(slider.minimumSizeHint().width, ImGui::GetFrameHeight() * 3.0f);
+    EXPECT_FLOAT_EQ(bar.minimumSizeHint().width, ImGui::GetFrameHeight() * 3.0f);
+    EXPECT_FLOAT_EQ(slider.minimumSizeHint().height, ImGui::GetFrameHeight());
+    EXPECT_FLOAT_EQ(bar.minimumSizeHint().height, ImGui::GetFrameHeight());
+}
+
+TEST_F(MinimumSizeFixture, textEditMinimumIsShorterThanItsSixLineHint)
+{
+    TextEdit edit("Notes");
+
+    EXPECT_GT(edit.minimumSizeHint().height, 0.0f);
+    EXPECT_LT(edit.minimumSizeHint().height, edit.sizeHint().height);
+    EXPECT_GT(edit.minimumSizeHint().width, 0.0f);
+}
+
+TEST_F(MinimumSizeFixture, scrollAreaHasASmallMinimumOfItsOwn)
+{
+    ScrollArea area;
+
+    EXPECT_FLOAT_EQ(area.minimumSizeHint().width, ImGui::GetFrameHeight() * 3.0f);
+    EXPECT_FLOAT_EQ(area.minimumSizeHint().height, ImGui::GetFrameHeight() * 3.0f);
 }

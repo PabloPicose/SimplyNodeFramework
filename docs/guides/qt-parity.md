@@ -34,6 +34,8 @@ in `lib/Widgets/test/QtParityTests.cpp` and run headless, with no window.
 
 ## What is not matched yet
 
+The open gaps, with a checkbox each, are in `docs/guides/layout-gaps.md`. In short:
+
 - The minimum of inputs, tables and sliders is a multiple of the frame height,
   not measured from the content.
 - `HBoxLayout` still squeezes a widget below its minimum when it is given less

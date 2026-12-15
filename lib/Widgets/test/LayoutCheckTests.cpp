@@ -665,3 +665,100 @@ TEST_F(LayoutCheckFixture, everyWidgetMinimumIsPositiveAndNotAboveItsHint)
     ImGui::Dummy(ImVec2(1.0f, 1.0f));
     harness.endFrame();
 }
+
+namespace {
+
+// Gives `layoutOrContainer` exactly its minimum size and reports what checkLayout() finds.
+void expectFitsAtMinimum(Widget& screen, const std::string& name, int& failures)
+{
+    const Size min = minimumOf(screen);
+    const auto issues = checkLayout(screen, {min.width, min.height});
+    if (! issues.empty() && ++failures <= 15) {
+        std::string report;
+        for (const auto& issue : issues) {
+            report += "\n  " + issue.message;
+        }
+        ADD_FAILURE() << name << " at " << min.width << "x" << min.height << ":" << report;
+    }
+}
+
+}  // namespace
+
+TEST_F(LayoutCheckFixture, everyPairFitsAtItsMinimumSizeInAForm)
+{
+    for (const auto& first : factories()) {
+        for (const auto& second : factories()) {
+            FormLayout form;
+            form.addRow("First", first.make("Name"));
+            form.addRow("Second row", second.make("Other"));
+            expectFitsAtMinimum(form, std::string("Form ") + first.name + " + " + second.name, failures);
+        }
+    }
+}
+
+// KNOWN GAP (docs/guides/layout-gaps.md, gap 4): a Splitter given exactly its
+// minimum size cuts its panes at the bottom by 3 px, in every one of the 338
+// pairs. It passes from about 20 px wider than the minimum, so a narrow pane is
+// the trigger. The cause is not found yet.
+TEST_F(LayoutCheckFixture, DISABLED_everyPairFitsAtItsMinimumSizeInASplitter)
+{
+    for (const auto orientation : {Splitter::Orientation::Horizontal, Splitter::Orientation::Vertical}) {
+        for (const auto& first : factories()) {
+            for (const auto& second : factories()) {
+                Splitter split(orientation);
+                auto* primary = new VBoxLayout(&split);
+                primary->addWidget(first.make("Name"), 1);
+                auto* secondary = new VBoxLayout(&split);
+                secondary->addWidget(second.make("Other"), 1);
+                split.setPrimaryWidget(primary);
+                split.setSecondaryWidget(secondary);
+                expectFitsAtMinimum(
+                    split,
+                    std::string(orientation == Splitter::Orientation::Horizontal ? "Horizontal " : "Vertical ") +
+                        "Splitter " + first.name + " | " + second.name,
+                    failures);
+            }
+        }
+    }
+}
+
+// KNOWN GAP (docs/guides/layout-gaps.md, gap 3): a FormLayout in a Tabs page
+// inside a StackedWidget renders its rows at their preferred height, so a
+// TextEdit or a TableView is cut. Enable once gap 3 is closed.
+TEST_F(LayoutCheckFixture, DISABLED_stackedWidgetNestedInContainersFitsAtItsMinimumSize)
+{
+    for (const auto& first : factories()) {
+        auto* root = new VBoxLayout();
+        auto* stack = new StackedWidget(root);
+        root->addWidget(stack, 1);
+
+        auto* pageOne = new VBoxLayout(stack);
+        pageOne->addWidget(first.make("Name"), 1);
+        pageOne->addWidget(new PushButton("Apply", pageOne));
+        stack->addWidget(pageOne);
+
+        auto* tabs = new Tabs(stack);
+        auto* tabPage = new FormLayout(tabs);
+        tabPage->addRow("Field", first.make("Name"));
+        tabs->addTab("Form", tabPage);
+        auto* area = new ScrollArea(tabs);
+        area->setWidgetResizable(true);
+        auto* areaPage = new VBoxLayout(area);
+        areaPage->addWidget(first.make("Name"), 1);
+        area->setWidget(areaPage);
+        tabs->addTab("Scroll", area);
+        stack->addWidget(tabs);
+
+        for (int page = 0; page < stack->count(); ++page) {
+            stack->setCurrentIndex(page);
+            for (int tab = 0; tab < tabs->count(); ++tab) {
+                tabs->setCurrentIndex(tab);
+                expectFitsAtMinimum(*root,
+                                    std::string("StackedWidget page ") + std::to_string(page) + " tab " +
+                                        std::to_string(tab) + " of " + first.name,
+                                    failures);
+            }
+        }
+        delete root;
+    }
+}
