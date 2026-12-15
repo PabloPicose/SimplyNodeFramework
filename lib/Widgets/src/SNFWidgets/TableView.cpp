@@ -732,6 +732,17 @@ Size TableView::sizeHint() const
     return Size{width, height};
 }
 
+Size TableView::minimumSizeHint() const
+{
+    if (ImGui::GetCurrentContext() == nullptr) {
+        return {};
+    }
+    // Enough for the header and two rows; the rest scrolls.
+    const float rowHeight = ImGui::GetTextLineHeight() + ImGui::GetStyle().CellPadding.y * 2.0f;
+    const float rows = 2.0f + (m_showHorizontalHeader ? 1.0f : 0.0f);
+    return Size{ImGui::GetFrameHeight() * 4.0f, rowHeight * rows + (m_showGrid ? rows + 1.0f : 0.0f)};
+}
+
 std::vector<float> TableView::naturalColumnWidths() const
 {
     std::vector<float> widths;

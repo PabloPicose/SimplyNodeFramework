@@ -180,6 +180,13 @@ Size LineEdit::sizeHint() const
     return Size{width, ImGui::GetFrameHeight()};
 }
 
+Size LineEdit::minimumSizeHint() const
+{
+    Size size = sizeHint();
+    size.width -= std::max(m_preferredInputWidth, effectiveMinimumInputWidth()) - effectiveMinimumInputWidth();
+    return size;
+}
+
 void LineEdit::syncBuffer()
 {
     // Ensure capacity = text size + max(spare, k_initialCapacity).

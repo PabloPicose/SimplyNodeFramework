@@ -103,11 +103,31 @@ To add a widget:
 2. Run `SNFWidgetsTests`. Every combination above runs on it.
 3. Add a row to the matrix in this file.
 
+## Minimum sizes
+
+Every widget has a `minimumSizeHint()`: the size below which it is no longer
+usable, such as a table cut down to its header and two rows. Layouts, `Tabs`,
+`StackedWidget` and `Splitter` add up the minimums of their children, and a
+`Window` cannot be resized below the minimum of its layout plus its own padding
+and title bar, as in Qt. The tests in `MinimumSizeTests.cpp` and
+`WindowTests.cpp` check three things:
+
+- each widget reports a minimum, and the containers combine them correctly;
+- `aScreenFitsAtItsMinimumSize` gives a screen exactly its minimum size and
+  expects `checkLayout()` to find nothing;
+- `windowCannotBeShrunkBelowItsLayoutMinimum` drags the resize grip of a real
+  `Window` to the corner and expects it to stop at the layout minimum.
+
+A widget that is added to the matrix should override `minimumSizeHint()` when
+it can shrink below its `sizeHint()`.
+
 ## Limits
 
 - The checker runs in one ImGui context per call, so it cannot drag or click.
   Interaction goes through `ImGuiInteractionHarness`.
 - It checks geometry, not looks: colours, fonts and alignment are not covered.
-- The layouts have no per-widget minimum size, so a very narrow pane squeezes
-  an `HBoxLayout` row instead of stopping. The Splitter tests set minimum
-  sizes for that reason.
+- `HBoxLayout` still shrinks a widget that does not fit, down to one pixel,
+  when it is given less than its minimum. In a `Window` or a `Splitter` that
+  cannot happen, because they never give a layout less than its minimum.
+- The minimums are fixed multiples of the frame height for inputs, tables and
+  sliders, not measured from the content.

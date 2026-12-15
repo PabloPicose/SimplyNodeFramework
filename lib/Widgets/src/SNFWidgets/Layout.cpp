@@ -272,6 +272,31 @@ Size VBoxLayout::sizeHint() const
     return Size{width, height};
 }
 
+Size VBoxLayout::minimumSizeHint() const
+{
+    const auto active = activeItems();
+    if (active.empty()) {
+        return {};
+    }
+
+    const float effectiveSpacing = spacing() >= 0.0f ? spacing() : defaultVerticalSpacing();
+    float width = 0.0f;
+    float height = 0.0f;
+
+    for (const auto& item : active) {
+        if (item.type == LayoutItemType::Widget) {
+            const Size min = item.widget ? item.widget->minimumSizeHint() : Size{};
+            width = std::max(width, min.width);
+            height += std::max(0.0f, min.height);
+        } else if (item.type == LayoutItemType::FixedSpacer) {
+            height += item.fixedSize;
+        }
+    }
+
+    height += effectiveSpacing * static_cast<float>(active.size() > 1 ? active.size() - 1 : 0);
+    return Size{width, height};
+}
+
 void VBoxLayout::renderImGui()
 {
     const auto active = activeItems();
@@ -325,7 +350,8 @@ void VBoxLayout::renderImGui()
         const Size hint = widget ? widget->sizeHint() : Size{};
         if (totalStretch > 0 && item.stretch > 0) {
             const float share = stretchHeight * static_cast<float>(item.stretch) / static_cast<float>(totalStretch);
-            renderWidget(widget, -1.0f, std::max(1.0f, share));
+            const float minHeight = widget ? widget->minimumSizeHint().height : 0.0f;
+            renderWidget(widget, -1.0f, std::max({1.0f, minHeight, share}));
             continue;
         }
         renderWidget(widget, -1.0f, hint.height > 0.0f ? hint.height : -1.0f);
@@ -356,6 +382,31 @@ Size HBoxLayout::sizeHint() const
             const Size hint = item.widget ? item.widget->sizeHint() : Size{};
             width += std::max(0.0f, hint.width);
             height = std::max(height, hint.height);
+        } else if (item.type == LayoutItemType::FixedSpacer) {
+            width += item.fixedSize;
+        }
+    }
+
+    width += effectiveSpacing * static_cast<float>(active.size() > 1 ? active.size() - 1 : 0);
+    return Size{width, height};
+}
+
+Size HBoxLayout::minimumSizeHint() const
+{
+    const auto active = activeItems();
+    if (active.empty()) {
+        return {};
+    }
+
+    const float effectiveSpacing = spacing() >= 0.0f ? spacing() : defaultHorizontalSpacing();
+    float width = 0.0f;
+    float height = 0.0f;
+
+    for (const auto& item : active) {
+        if (item.type == LayoutItemType::Widget) {
+            const Size min = item.widget ? item.widget->minimumSizeHint() : Size{};
+            width += std::max(0.0f, min.width);
+            height = std::max(height, min.height);
         } else if (item.type == LayoutItemType::FixedSpacer) {
             width += item.fixedSize;
         }
@@ -507,6 +558,33 @@ Size FormLayout::sizeHint() const
         const Size hint = row.widget ? row.widget->sizeHint() : Size{};
         fieldWidth = std::max(fieldWidth, hint.width);
         height += std::max(rowHeight, hint.height) + rowPadding;
+    }
+
+    return Size{labelWidth + columnSpacing + fieldWidth, height};
+}
+
+Size FormLayout::minimumSizeHint() const
+{
+    if (m_rows.empty()) {
+        return {};
+    }
+
+    float labelWidth = 0.0f;
+    float fieldWidth = 0.0f;
+    float height = 0.0f;
+
+    const float columnSpacing = defaultHorizontalSpacing();
+    const float rowHeight = ImGui::GetCurrentContext() ? ImGui::GetFrameHeight() : 0.0f;
+    const float rowPadding = ImGui::GetCurrentContext() ? ImGui::GetStyle().CellPadding.y * 2.0f : 0.0f;
+
+    for (const auto& row : m_rows) {
+        if (ImGui::GetCurrentContext() && ! row.label.empty()) {
+            labelWidth = std::max(labelWidth, ImGui::CalcTextSize(row.label.c_str()).x);
+        }
+
+        const Size min = row.widget ? row.widget->minimumSizeHint() : Size{};
+        fieldWidth = std::max(fieldWidth, min.width);
+        height += std::max(rowHeight, min.height) + rowPadding;
     }
 
     return Size{labelWidth + columnSpacing + fieldWidth, height};

@@ -79,6 +79,8 @@ Size Widget::sizeHint() const
     return {};
 }
 
+Size Widget::minimumSizeHint() const { return {}; }
+
 bool Widget::containsWidget(const Widget* /*widget*/) const
 {
     return false;

@@ -70,6 +70,8 @@ Size CheckBox::sizeHint() const
     return Size{width, frameHeight};
 }
 
+Size CheckBox::minimumSizeHint() const { return sizeHint(); }
+
 void CheckBox::renderImGui() { render(-1.0f); }
 
 void CheckBox::renderImGuiConstrained(float width, float height)

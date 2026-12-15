@@ -75,6 +75,7 @@ public:
     bool isChecked() const;
 
     Size sizeHint() const override;
+    Size minimumSizeHint() const override;
 
     /**
      * @brief Emitted when the user toggles the checkbox.

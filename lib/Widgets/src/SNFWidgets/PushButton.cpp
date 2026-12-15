@@ -35,6 +35,8 @@ Size PushButton::sizeHint() const
         textSize.y + style.FramePadding.y * 2.0f};
 }
 
+Size PushButton::minimumSizeHint() const { return sizeHint(); }
+
 void PushButton::renderImGui()
 {
     if (ImGui::Button(m_label.c_str())) {

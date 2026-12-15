@@ -72,6 +72,7 @@ public:
     void setAcceptFilter(const std::string& filter);
 
     Size sizeHint() const override;
+    Size minimumSizeHint() const override;
 
     /** @brief Emitted when the button is pressed (before the file picker opens). */
     Signal<> clicked;

@@ -353,8 +353,22 @@ void Window::renderImGui()
         }
     } else {
         // Without a floor, ImGui lets the user shrink the window to a few
-        // pixels, which hides its content and the grip to resize it back.
-        ImGui::SetNextWindowSizeConstraints(ImVec2(m_minimumWidth, m_minimumHeight), ImVec2(FLT_MAX, FLT_MAX));
+        // pixels, which hides its content and the grip to resize it back. The
+        // floor is the larger of the explicit minimum and what the layout
+        // needs, plus the window's own padding and title bar, as in Qt.
+        float minimumWidth = m_minimumWidth;
+        float minimumHeight = m_minimumHeight;
+        if (m_layout) {
+            const Size content = m_layout->minimumSizeHint();
+            const ImGuiStyle& style = ImGui::GetStyle();
+            const bool titleBar = (effectiveFlags & flagValue(Flag::NoTitleBar)) == 0;
+            const bool menuBar = (effectiveFlags & flagValue(Flag::MenuBar)) != 0;
+            const float chromeHeight = style.WindowPadding.y * 2.0f + (titleBar ? ImGui::GetFrameHeight() : 0.0f) +
+                                       (menuBar ? ImGui::GetFrameHeight() : 0.0f);
+            minimumWidth = std::max(minimumWidth, content.width + style.WindowPadding.x * 2.0f);
+            minimumHeight = std::max(minimumHeight, content.height + chromeHeight);
+        }
+        ImGui::SetNextWindowSizeConstraints(ImVec2(minimumWidth, minimumHeight), ImVec2(FLT_MAX, FLT_MAX));
         if (m_hasInitialSize) {
             ImGui::SetNextWindowSize(ImVec2(m_initialWidth, m_initialHeight), ImGuiCond_FirstUseEver);
         }

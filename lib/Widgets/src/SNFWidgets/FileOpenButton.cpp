@@ -127,6 +127,8 @@ Size FileOpenButton::sizeHint() const
     return Size{ts.x + s.FramePadding.x * 2.0f, ts.y + s.FramePadding.y * 2.0f};
 }
 
+Size FileOpenButton::minimumSizeHint() const { return sizeHint(); }
+
 void FileOpenButton::triggerOpen()
 {
     clicked.emit();

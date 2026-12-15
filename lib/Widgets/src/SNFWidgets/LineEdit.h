@@ -240,6 +240,7 @@ public:
     Signal<std::string> editingFinished;
 
     Size sizeHint() const override;
+    Size minimumSizeHint() const override;
 
 protected:
     void renderImGui() override;

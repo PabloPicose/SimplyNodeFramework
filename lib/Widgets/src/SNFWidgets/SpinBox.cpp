@@ -184,6 +184,13 @@ Size SpinBox::sizeHint() const
     return Size{width, ImGui::GetFrameHeight()};
 }
 
+Size SpinBox::minimumSizeHint() const
+{
+    Size size = sizeHint();
+    size.width -= std::max(m_preferredInputWidth, effectiveMinimumInputWidth()) - effectiveMinimumInputWidth();
+    return size;
+}
+
 void SpinBox::syncBuffer()
 {
     const std::string text = std::to_string(m_value);

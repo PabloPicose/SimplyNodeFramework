@@ -45,6 +45,24 @@ Size ComboBox::sizeHint() const
     return Size{comboWidth + labelWidth, ImGui::GetFrameHeight()};
 }
 
+Size ComboBox::minimumSizeHint() const
+{
+    Size size = sizeHint();
+    if (ImGui::GetCurrentContext() == nullptr) {
+        return size;
+    }
+    // The longest item may be cut off; the arrow and a few characters stay.
+    float labelWidth = 0.0f;
+    if (m_textPlacement != TextPlacement::Hidden) {
+        const std::string labelText = visibleLabel(m_label);
+        if (! labelText.empty()) {
+            labelWidth = ImGui::CalcTextSize(labelText.c_str()).x + ImGui::GetStyle().ItemInnerSpacing.x;
+        }
+    }
+    size.width = std::min(size.width, ImGui::GetFrameHeight() * 4.0f + labelWidth);
+    return size;
+}
+
 ComboBox::ComboBox(snf::Node* parent)
     : Widget(parent)
 {

@@ -226,6 +226,7 @@ public:
     Signal<snf::AbstractTableModel*> modelChanged;
 
     Size sizeHint() const override;
+    Size minimumSizeHint() const override;
 
 protected:
     void renderImGui() override;

@@ -82,6 +82,7 @@ public:
     bool hasData() const;
 
     Size sizeHint() const override;
+    Size minimumSizeHint() const override;
 
     /** @brief Emitted each time the button is clicked (after the download is triggered). */
     Signal<> clicked;

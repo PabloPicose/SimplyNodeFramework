@@ -103,6 +103,7 @@ public:
     Widget* currentWidget() const;
 
     Size sizeHint() const override;
+    Size minimumSizeHint() const override;
     bool containsWidget(const Widget* widget) const override;
 
     /** @brief Emitted whenever the current page index changes. */

@@ -1,7 +1,14 @@
+#include <SNFCore/AbstractTableModel.h>
 #include <SNFCore/Application.h>
 #include <gtest/gtest.h>
 
+#include <functional>
+
 #include "ImGuiInteractionHarness.h"
+#include "SNFWidgets/Label.h"
+#include "SNFWidgets/Layout.h"
+#include "SNFWidgets/PushButton.h"
+#include "SNFWidgets/TableView.h"
 #include "SNFWidgets/Window.h"
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -181,7 +188,7 @@ public:
 // frames, as a user would, and returns the final ImGui window size. The
 // harness only provides the ImGui context: its own frame window steals focus
 // every frame, which would cancel the drag.
-ImVec2 dragCornerTo(TestWindow& window, const char* title, ImVec2 target)
+ImVec2 dragCornerTo(TestWindow& window, const char* title, ImVec2 target, const std::function<void()>& inspect = {})
 {
     snf::widgets::test::ImGuiInteractionHarness harness;
     auto frame = [&](ImVec2 mouse, bool down) {
@@ -206,6 +213,9 @@ ImVec2 dragCornerTo(TestWindow& window, const char* title, ImVec2 target)
         frame(ImVec2(grip.x + (target.x - grip.x) * t, grip.y + (target.y - grip.y) * t), true);
     }
     frame(target, false);
+    if (inspect) {
+        inspect();
+    }
     return win->Size;
 }
 
@@ -264,4 +274,41 @@ TEST_F(WindowFixture, largerWindowsStillResizeFreely)
 
     EXPECT_GT(size.x, 400.0f);
     EXPECT_GT(size.y, 300.0f);
+}
+
+TEST_F(WindowFixture, windowCannotBeShrunkBelowItsLayoutMinimum)
+{
+    class Model final : public snf::AbstractTableModel
+    {
+    public:
+        int rowCount() const override { return 40; }
+        int columnCount() const override { return 2; }
+        std::string data(int r, int c) const override { return std::to_string(r + c); }
+    } model;
+
+    TestWindow window("LayoutMinWindow");
+    window.setInitialSize(500.0f, 400.0f);
+    window.setInitialPosition(50.0f, 50.0f);
+    window.setResizable(true);
+    auto* layout = new VBoxLayout(&window);
+    window.setLayout(layout);
+    layout->addWidget(new Label("Header", &window));
+    auto* table = new TableView(&window);
+    table->setModel(&model);
+    layout->addWidget(table, 1);
+    layout->addWidget(new PushButton("Apply a long button label", &window));
+
+    Size layoutMin{};
+    float chromeWidth = 0.0f;
+    float chromeHeight = 0.0f;
+    const ImVec2 size = dragCornerTo(window, "LayoutMinWindow", ImVec2(51.0f, 51.0f), [&] {
+        layoutMin = layout->minimumSizeHint();
+        const ImGuiStyle& style = ImGui::GetStyle();
+        chromeWidth = style.WindowPadding.x * 2.0f;
+        chromeHeight = style.WindowPadding.y * 2.0f + ImGui::GetFrameHeight();
+    });
+
+    ASSERT_GT(layoutMin.height, 0.0f);
+    EXPECT_FLOAT_EQ(size.x, layoutMin.width + chromeWidth);
+    EXPECT_FLOAT_EQ(size.y, layoutMin.height + chromeHeight);
 }

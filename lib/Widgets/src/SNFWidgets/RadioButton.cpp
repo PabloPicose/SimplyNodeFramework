@@ -148,6 +148,8 @@ Size RadioButton::sizeHint() const
     return Size{width, frameHeight};
 }
 
+Size RadioButton::minimumSizeHint() const { return sizeHint(); }
+
 void RadioButton::renderImGui() { render(-1.0f); }
 
 void RadioButton::renderImGuiConstrained(float width, float height)

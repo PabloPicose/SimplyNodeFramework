@@ -1,0 +1,212 @@
+#include <SNFCore/AbstractTableModel.h>
+#include <SNFCore/Application.h>
+#include <gtest/gtest.h>
+
+#include <algorithm>
+
+#include "ImGuiInteractionHarness.h"
+#include "SNFWidgets/CheckBox.h"
+#include "SNFWidgets/Label.h"
+#include "SNFWidgets/Layout.h"
+#include "SNFWidgets/LayoutCheck.h"
+#include "SNFWidgets/LineEdit.h"
+#include "SNFWidgets/PushButton.h"
+#include "SNFWidgets/Splitter.h"
+#include "SNFWidgets/StackedWidget.h"
+#include "SNFWidgets/TableView.h"
+#include "SNFWidgets/Tabs.h"
+#include "imgui.h"
+
+using namespace snf::widgets;
+
+namespace {
+
+class RowsModel final : public snf::AbstractTableModel
+{
+public:
+    int rowCount() const override { return 50; }
+    int columnCount() const override { return 3; }
+    std::string data(int row, int column) const override
+    {
+        return "row " + std::to_string(row) + " col " + std::to_string(column);
+    }
+    std::string headerData(int section) const override { return "Col " + std::to_string(section); }
+};
+
+// Hints measure text, so they need a live ImGui frame.
+class MinimumSizeFixture : public ::testing::Test
+{
+public:
+    void SetUp() override
+    {
+        app = new snf::Application(0, nullptr);
+        harness = new snf::widgets::test::ImGuiInteractionHarness();
+        harness->beginFrame();
+    }
+
+    void TearDown() override
+    {
+        ImGui::Dummy(ImVec2(1.0f, 1.0f));
+        harness->endFrame();
+        delete harness;
+        delete app;
+    }
+
+    snf::Application* app = nullptr;
+    snf::widgets::test::ImGuiInteractionHarness* harness = nullptr;
+    RowsModel model;
+};
+
+}  // namespace
+
+TEST_F(MinimumSizeFixture, widgetsDefaultToNoMinimum)
+{
+    struct Plain final : Widget {
+        void renderImGui() override {}
+    } plain;
+    EXPECT_FLOAT_EQ(plain.minimumSizeHint().width, 0.0f);
+    EXPECT_FLOAT_EQ(plain.minimumSizeHint().height, 0.0f);
+}
+
+TEST_F(MinimumSizeFixture, textWidgetsNeverShrinkBelowTheirText)
+{
+    PushButton button("A fairly long button label");
+    Label label("A fairly long label");
+    CheckBox check("A check box");
+
+    EXPECT_FLOAT_EQ(button.minimumSizeHint().width, button.sizeHint().width);
+    EXPECT_FLOAT_EQ(button.minimumSizeHint().height, button.sizeHint().height);
+    EXPECT_FLOAT_EQ(label.minimumSizeHint().width, label.sizeHint().width);
+    EXPECT_FLOAT_EQ(check.minimumSizeHint().width, check.sizeHint().width);
+}
+
+TEST_F(MinimumSizeFixture, tablesAndInputsCanBeSmallerThanTheirHint)
+{
+    TableView table;
+    table.setModel(&model);
+    LineEdit edit("Name");
+
+    EXPECT_GT(table.minimumSizeHint().height, 0.0f);
+    EXPECT_LT(table.minimumSizeHint().height, table.sizeHint().height);
+    EXPECT_GT(edit.minimumSizeHint().width, 0.0f);
+    EXPECT_LE(edit.minimumSizeHint().width, edit.sizeHint().width);
+}
+
+TEST_F(MinimumSizeFixture, verticalLayoutSumsChildMinimums)
+{
+    VBoxLayout layout;
+    auto* label = new Label("Header", &layout);
+    auto* table = new TableView(&layout);
+    table->setModel(&model);
+    auto* button = new PushButton("Apply", &layout);
+    layout.addWidget(label);
+    layout.addWidget(table, 1);
+    layout.addWidget(button);
+
+    const float spacing = ImGui::GetStyle().ItemSpacing.y;
+    const Size min = layout.minimumSizeHint();
+
+    EXPECT_NEAR(min.height,
+                label->minimumSizeHint().height + table->minimumSizeHint().height + button->minimumSizeHint().height +
+                    2.0f * spacing,
+                1.0f);
+    EXPECT_FLOAT_EQ(
+        min.width,
+        std::max({label->minimumSizeHint().width, table->minimumSizeHint().width, button->minimumSizeHint().width}));
+    // The table does not ask for its full height, as sizeHint() does.
+    EXPECT_LT(min.height, layout.sizeHint().height);
+}
+
+TEST_F(MinimumSizeFixture, horizontalLayoutSumsChildMinimumWidths)
+{
+    HBoxLayout layout;
+    auto* a = new PushButton("First", &layout);
+    auto* b = new PushButton("Second", &layout);
+    layout.addWidget(a);
+    layout.addSpacing(10.0f);
+    layout.addWidget(b);
+
+    const Size min = layout.minimumSizeHint();
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+
+    EXPECT_NEAR(min.width, a->minimumSizeHint().width + b->minimumSizeHint().width + 10.0f + 2.0f * spacing, 1.0f);
+    EXPECT_FLOAT_EQ(min.height, std::max(a->minimumSizeHint().height, b->minimumSizeHint().height));
+}
+
+TEST_F(MinimumSizeFixture, containersTakeTheirPagesMinimums)
+{
+    Tabs tabs;
+    auto* small = new PushButton("Small", &tabs);
+    auto* table = new TableView(&tabs);
+    table->setModel(&model);
+    tabs.addTab("One", small);
+    tabs.addTab("Two", table);
+
+    const Size tabMin = tabs.minimumSizeHint();
+    EXPECT_GE(tabMin.width, table->minimumSizeHint().width);
+    EXPECT_GT(tabMin.height, table->minimumSizeHint().height);  // plus the tab bar
+
+    StackedWidget stack;
+    auto* page = new TableView(&stack);
+    page->setModel(&model);
+    stack.addWidget(page);
+    EXPECT_FLOAT_EQ(stack.minimumSizeHint().height, page->minimumSizeHint().height);
+
+    Splitter split(Splitter::Orientation::Horizontal);
+    auto* left = new PushButton("Left", &split);
+    auto* right = new PushButton("Right", &split);
+    split.setPrimaryWidget(left);
+    split.setSecondaryWidget(right);
+    EXPECT_GE(split.minimumSizeHint().width, left->minimumSizeHint().width + right->minimumSizeHint().width);
+}
+
+TEST_F(MinimumSizeFixture, splitterMinimumHonoursItsPaneMinimums)
+{
+    Splitter split(Splitter::Orientation::Horizontal);
+    auto* left = new PushButton("L", &split);
+    auto* right = new PushButton("R", &split);
+    split.setPrimaryWidget(left);
+    split.setSecondaryWidget(right);
+    split.setMinimumSizes(300.0f, 200.0f);
+
+    EXPECT_GE(split.minimumSizeHint().width, 500.0f);
+}
+
+// The point of a minimum: a screen given exactly that much space has nothing
+// cut, overlapping or invisible.
+TEST(MinimumSizeLayout, aScreenFitsAtItsMinimumSize)
+{
+    snf::Application app(0, nullptr);
+    RowsModel model;
+
+    auto* root = new VBoxLayout();
+    new Label("Header", root);
+    root->addWidget(new Label("Header", root));
+    auto* tabs = new Tabs(root);
+    auto* table = new TableView(tabs);
+    table->setModel(&model);
+    tabs->addTab("Rows", table);
+    auto* form = new FormLayout(tabs);
+    form->addRow("Name", new LineEdit("##n", form));
+    form->addRow("Other", new LineEdit("##o", form));
+    tabs->addTab("Form", form);
+    root->addWidget(tabs, 1);
+    root->addWidget(new PushButton("Apply", root));
+
+    Size min{};
+    {
+        snf::widgets::test::ImGuiInteractionHarness harness;
+        harness.beginFrame();
+        min = root->minimumSizeHint();
+        ImGui::Dummy(ImVec2(1.0f, 1.0f));
+        harness.endFrame();
+    }
+    ASSERT_GT(min.width, 0.0f);
+    ASSERT_GT(min.height, 0.0f);
+
+    const auto issues = checkLayout(*root, {min.width, min.height});
+    for (const auto& issue : issues) {
+        ADD_FAILURE() << issue.message << " at " << min.width << "x" << min.height;
+    }
+    delete root;
+}

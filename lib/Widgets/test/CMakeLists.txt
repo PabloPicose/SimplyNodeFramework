@@ -8,6 +8,7 @@ add_executable(SNFWidgetsTests
     ScrollAreaTests.cpp
     SplitterTests.cpp
     WindowTests.cpp
+    MinimumSizeTests.cpp
     MessageBoxTests.cpp
     CheckBoxTests.cpp
     RadioButtonTests.cpp

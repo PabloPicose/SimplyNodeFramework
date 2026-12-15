@@ -62,6 +62,7 @@ public:
     bool isSelected() const;
 
     Size sizeHint() const override;
+    Size minimumSizeHint() const override;
 
     /**
      * @brief Links this radio button with another one as part of the same

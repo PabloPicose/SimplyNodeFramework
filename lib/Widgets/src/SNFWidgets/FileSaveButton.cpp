@@ -85,6 +85,8 @@ Size FileSaveButton::sizeHint() const
     return Size{ts.x + s.FramePadding.x * 2.0f, ts.y + s.FramePadding.y * 2.0f};
 }
 
+Size FileSaveButton::minimumSizeHint() const { return sizeHint(); }
+
 void FileSaveButton::triggerSave()
 {
 #ifdef __EMSCRIPTEN__

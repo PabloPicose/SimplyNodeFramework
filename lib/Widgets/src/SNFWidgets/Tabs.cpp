@@ -128,6 +128,25 @@ Size Tabs::sizeHint() const
     return Size{width, height};
 }
 
+Size Tabs::minimumSizeHint() const
+{
+    float width = 0.0f;
+    float height = 0.0f;
+    for (int index = 0; index < static_cast<int>(m_tabs.size()); ++index) {
+        Widget* page = widgetAt(index);
+        if (! page) {
+            continue;
+        }
+        const Size hint = page->minimumSizeHint();
+        width = std::max(width, hint.width);
+        height = std::max(height, hint.height);
+    }
+    if (ImGui::GetCurrentContext() != nullptr) {
+        height += ImGui::GetFrameHeightWithSpacing();
+    }
+    return Size{width, height};
+}
+
 bool Tabs::containsWidget(const Widget* widget) const
 {
     if (! widget) {

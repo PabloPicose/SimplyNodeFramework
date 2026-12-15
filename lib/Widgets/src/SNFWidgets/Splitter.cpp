@@ -195,6 +195,23 @@ Size Splitter::sizeHint() const
         primaryHint.height + secondaryHint.height + handle};
 }
 
+Size Splitter::minimumSizeHint() const
+{
+    const Size primaryMin = primaryWidget() ? primaryWidget()->minimumSizeHint() : Size{};
+    const Size secondaryMin = secondaryWidget() ? secondaryWidget()->minimumSizeHint() : Size{};
+    const float handle = effectiveHandleSize();
+
+    if (m_orientation == Orientation::Horizontal) {
+        return Size{std::max(primaryMin.width, m_primaryMinimumSize) +
+                        std::max(secondaryMin.width, m_secondaryMinimumSize) + handle,
+                    std::max(primaryMin.height, secondaryMin.height)};
+    }
+
+    return Size{std::max(primaryMin.width, secondaryMin.width),
+                std::max(primaryMin.height, m_primaryMinimumSize) +
+                    std::max(secondaryMin.height, m_secondaryMinimumSize) + handle};
+}
+
 bool Splitter::containsWidget(const Widget* widget) const
 {
     if (! widget) {
@@ -245,8 +262,19 @@ float Splitter::clampPrimarySize(float desiredPrimarySize, float totalPaneSize) 
         return 0.0f;
     }
 
-    const float primaryMinimum = std::min(m_primaryMinimumSize, totalPaneSize);
-    const float secondaryMinimum = std::min(m_secondaryMinimumSize, totalPaneSize);
+    // A pane never gets less than its widget needs, even without an explicit minimum.
+    const bool horizontal = m_orientation == Orientation::Horizontal;
+    auto widgetMinimum = [horizontal](const Widget* widget) {
+        if (! widget) {
+            return 0.0f;
+        }
+        const Size min = widget->minimumSizeHint();
+        return horizontal ? min.width : min.height;
+    };
+    const float primaryMinimum =
+        std::min(std::max(m_primaryMinimumSize, widgetMinimum(primaryWidget())), totalPaneSize);
+    const float secondaryMinimum =
+        std::min(std::max(m_secondaryMinimumSize, widgetMinimum(secondaryWidget())), totalPaneSize);
     const float minimumSum = primaryMinimum + secondaryMinimum;
     if (minimumSum > totalPaneSize && minimumSum > 0.0f) {
         return totalPaneSize * (primaryMinimum / minimumSum);

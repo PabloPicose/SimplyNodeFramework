@@ -103,6 +103,17 @@ public:
     virtual Size sizeHint() const;
 
     /**
+     * @brief Returns the smallest size at which the widget is still usable.
+     *
+     * Layouts never give a widget less than this and a Window cannot be
+     * resized below the minimum of its layout, as in Qt. Unlike sizeHint(),
+     * which is the preferred size, this is what is left once the widget has
+     * shrunk as far as it can, for example a table down to a few rows.
+     * Zero in either dimension means no minimum on that axis.
+     */
+    virtual Size minimumSizeHint() const;
+
+    /**
      * @brief Returns whether this widget logically contains @p widget.
      *
      * Container widgets (Layout, Splitter) override this to report whether

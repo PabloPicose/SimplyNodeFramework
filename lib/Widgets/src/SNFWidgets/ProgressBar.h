@@ -76,6 +76,7 @@ public:
     std::string overlayText() const;
 
     Size sizeHint() const override;
+    Size minimumSizeHint() const override;
 
 protected:
     void renderImGui() override;

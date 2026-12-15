@@ -43,6 +43,7 @@ public:
     std::string text() const;
 
     Size sizeHint() const override;
+    Size minimumSizeHint() const override;
 
 protected:
     void renderImGui() override;

@@ -132,6 +132,22 @@ Size StackedWidget::sizeHint() const
     return Size{width, height};
 }
 
+Size StackedWidget::minimumSizeHint() const
+{
+    float width = 0.0f;
+    float height = 0.0f;
+    for (int i = 0; i < static_cast<int>(m_pages.size()); ++i) {
+        Widget* w = widgetAt(i);
+        if (! w) {
+            continue;
+        }
+        const Size hint = w->minimumSizeHint();
+        width = std::max(width, hint.width);
+        height = std::max(height, hint.height);
+    }
+    return Size{width, height};
+}
+
 bool StackedWidget::containsWidget(const Widget* widget) const
 {
     if (! widget) {

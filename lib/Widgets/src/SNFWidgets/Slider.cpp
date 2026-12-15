@@ -71,6 +71,14 @@ Size Slider::sizeHint() const
     return Size{0.0f, ImGui::GetFrameHeight()};
 }
 
+Size Slider::minimumSizeHint() const
+{
+    if (ImGui::GetCurrentContext() == nullptr) {
+        return {};
+    }
+    return Size{ImGui::GetFrameHeight() * 3.0f, ImGui::GetFrameHeight()};
+}
+
 void Slider::renderImGui() { render(-1.0f); }
 
 void Slider::renderImGuiConstrained(float width, float height)

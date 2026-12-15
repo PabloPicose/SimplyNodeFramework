@@ -86,6 +86,7 @@ public:
     explicit VBoxLayout(snf::Node* parent = nullptr);
 
     Size sizeHint() const override;
+    Size minimumSizeHint() const override;
 
 protected:
     void renderImGui() override;
@@ -102,6 +103,7 @@ public:
     explicit HBoxLayout(snf::Node* parent = nullptr);
 
     Size sizeHint() const override;
+    Size minimumSizeHint() const override;
 
 protected:
     void renderImGui() override;
@@ -124,6 +126,7 @@ public:
     Widget* rowWidgetAt(int index) const;
     int rowStretchAt(int index) const;
     Size sizeHint() const override;
+    Size minimumSizeHint() const override;
     bool containsWidget(const Widget* widget) const override;
 
 protected:

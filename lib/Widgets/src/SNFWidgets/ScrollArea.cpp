@@ -66,6 +66,14 @@ Size ScrollArea::sizeHint() const
     return {};
 }
 
+Size ScrollArea::minimumSizeHint() const
+{
+    if (ImGui::GetCurrentContext() == nullptr) {
+        return {};
+    }
+    return Size{ImGui::GetFrameHeight() * 3.0f, ImGui::GetFrameHeight() * 3.0f};
+}
+
 int ScrollArea::scrollWindowFlags() const
 {
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoSavedSettings;

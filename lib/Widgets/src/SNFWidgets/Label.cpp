@@ -31,6 +31,8 @@ Size Label::sizeHint() const
     return Size{textSize.x, ImGui::GetFrameHeight()};
 }
 
+Size Label::minimumSizeHint() const { return sizeHint(); }
+
 void Label::renderImGui() { render(-1.0f); }
 
 void Label::renderImGuiConstrained(float width, float height)

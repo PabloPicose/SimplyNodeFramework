@@ -159,6 +159,7 @@ public:
     float panePadding() const;
 
     Size sizeHint() const override;
+    Size minimumSizeHint() const override;
 
     /**
      * @brief Returns @c true if @p widget is the primary or secondary pane,

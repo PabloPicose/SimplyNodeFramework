@@ -43,6 +43,7 @@ public:
     int currentIndex() const;
 
     Size sizeHint() const override;
+    Size minimumSizeHint() const override;
     bool containsWidget(const Widget* widget) const override;
 
     Signal<int> currentChanged;

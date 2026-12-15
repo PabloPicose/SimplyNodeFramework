@@ -135,6 +135,7 @@ public:
     Signal<int> valueChanged;
 
     Size sizeHint() const override;
+    Size minimumSizeHint() const override;
 
 protected:
     void renderImGui() override;

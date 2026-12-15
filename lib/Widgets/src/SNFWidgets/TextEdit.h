@@ -141,6 +141,7 @@ public:
     Signal<std::string> textChanged;
 
     Size sizeHint() const override;
+    Size minimumSizeHint() const override;
 
 protected:
     void renderImGui() override;

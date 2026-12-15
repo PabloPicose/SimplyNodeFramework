@@ -75,6 +75,15 @@ Size TextEdit::sizeHint() const
     return Size{minWidth, labelHeight + ImGui::GetFrameHeightWithSpacing() * 6.0f};
 }
 
+Size TextEdit::minimumSizeHint() const
+{
+    if (ImGui::GetCurrentContext() == nullptr) {
+        return {};
+    }
+    const float labelHeight = m_label.empty() ? 0.0f : ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y;
+    return Size{ImGui::GetFrameHeight() * 3.0f, labelHeight + ImGui::GetFrameHeightWithSpacing() * 2.0f};
+}
+
 void TextEdit::syncBuffer()
 {
     const std::size_t needed = m_text.size() + k_initialCapacity;

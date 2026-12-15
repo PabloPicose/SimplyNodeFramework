@@ -69,6 +69,14 @@ Size ProgressBar::sizeHint() const
     return Size{0.0f, ImGui::GetFrameHeight()};
 }
 
+Size ProgressBar::minimumSizeHint() const
+{
+    if (ImGui::GetCurrentContext() == nullptr) {
+        return {};
+    }
+    return Size{ImGui::GetFrameHeight() * 3.0f, ImGui::GetFrameHeight()};
+}
+
 void ProgressBar::renderImGui() { render(-1.0f); }
 
 void ProgressBar::renderImGuiConstrained(float width, float height)
