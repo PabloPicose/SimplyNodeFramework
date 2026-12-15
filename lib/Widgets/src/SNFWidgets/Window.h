@@ -87,6 +87,27 @@ public:
     /** @brief Returns whether an initial size is configured. */
     bool hasInitialSize() const;
 
+    /**
+     * @brief Sets the smallest size the user can resize the window to.
+     *
+     * Dragging the resize grip stops at this size, so the content can never
+     * be squeezed into a few pixels. Negative values are clamped to zero.
+     * The default is `defaultMinimumWidth` x `defaultMinimumHeight`.
+     */
+    void setMinimumSize(float width, float height);
+
+    /** @brief Returns the minimum width the window can be resized to. */
+    float minimumWidth() const;
+
+    /** @brief Returns the minimum height the window can be resized to. */
+    float minimumHeight() const;
+
+    /** @brief Minimum width of a window that sets no minimum size. */
+    static constexpr float defaultMinimumWidth = 120.0f;
+
+    /** @brief Minimum height of a window that sets no minimum size. */
+    static constexpr float defaultMinimumHeight = 80.0f;
+
     /** @brief Returns the configured initial width, or zero. */
     float initialWidth() const;
 
@@ -230,6 +251,8 @@ private:
     bool        m_fullSizeHidesTitleBar = true;
     bool        m_alwaysOnTop = false;
     bool        m_closeButtonVisible = false;
+    float m_minimumWidth = defaultMinimumWidth;
+    float m_minimumHeight = defaultMinimumHeight;
     float       m_initialWidth = 0.0f;
     float       m_initialHeight = 0.0f;
     float       m_initialX = 0.0f;

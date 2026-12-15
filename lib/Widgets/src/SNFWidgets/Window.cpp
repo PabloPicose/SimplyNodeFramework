@@ -1,10 +1,10 @@
 #include "SNFWidgets/Window.h"
 
-#include "SNFWidgets/Layout.h"
-
-#include "imgui.h"  // internal to SNFWidgets, not part of the public API
-
 #include <algorithm>
+#include <cfloat>
+
+#include "SNFWidgets/Layout.h"
+#include "imgui.h"  // internal to SNFWidgets, not part of the public API
 
 namespace snf {
 namespace widgets {
@@ -78,6 +78,16 @@ void Window::setInitialSize(float width, float height)
     m_initialHeight = std::max(0.0f, height);
     m_hasInitialSize = m_initialWidth > 0.0f && m_initialHeight > 0.0f;
 }
+
+void Window::setMinimumSize(float width, float height)
+{
+    m_minimumWidth = std::max(0.0f, width);
+    m_minimumHeight = std::max(0.0f, height);
+}
+
+float Window::minimumWidth() const { return m_minimumWidth; }
+
+float Window::minimumHeight() const { return m_minimumHeight; }
 
 void Window::clearInitialSize()
 {
@@ -342,6 +352,9 @@ void Window::renderImGui()
             effectiveFlags |= flagValue(Flag::NoTitleBar);
         }
     } else {
+        // Without a floor, ImGui lets the user shrink the window to a few
+        // pixels, which hides its content and the grip to resize it back.
+        ImGui::SetNextWindowSizeConstraints(ImVec2(m_minimumWidth, m_minimumHeight), ImVec2(FLT_MAX, FLT_MAX));
         if (m_hasInitialSize) {
             ImGui::SetNextWindowSize(ImVec2(m_initialWidth, m_initialHeight), ImGuiCond_FirstUseEver);
         }

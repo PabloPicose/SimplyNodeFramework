@@ -1,8 +1,10 @@
+#include <SNFCore/Application.h>
 #include <gtest/gtest.h>
 
+#include "ImGuiInteractionHarness.h"
 #include "SNFWidgets/Window.h"
-
-#include <SNFCore/Application.h>
+#include "imgui.h"
+#include "imgui_internal.h"
 
 using namespace snf::widgets;
 
@@ -163,4 +165,103 @@ TEST_F(WindowFixture, alwaysOnTopConfiguration)
 
     window.setAlwaysOnTop(false);
     EXPECT_FALSE(window.isAlwaysOnTop());
+}
+
+namespace {
+
+class TestWindow final : public Window
+{
+public:
+    using Window::Window;
+
+    void renderForTest() { renderImGui(); }
+};
+
+// Drags the bottom-right resize grip of the window toward `target` over many
+// frames, as a user would, and returns the final ImGui window size. The
+// harness only provides the ImGui context: its own frame window steals focus
+// every frame, which would cancel the drag.
+ImVec2 dragCornerTo(TestWindow& window, const char* title, ImVec2 target)
+{
+    snf::widgets::test::ImGuiInteractionHarness harness;
+    auto frame = [&](ImVec2 mouse, bool down) {
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddMousePosEvent(mouse.x, mouse.y);
+        io.AddMouseButtonEvent(0, down);
+        ImGui::NewFrame();
+        window.renderForTest();
+        ImGui::Render();
+    };
+
+    const ImVec2 away(-100.0f, -100.0f);
+    frame(away, false);
+    frame(away, false);
+    const ImGuiWindow* win = ImGui::FindWindowByName(title);
+    const ImVec2 grip(win->Pos.x + win->Size.x - 4.0f, win->Pos.y + win->Size.y - 4.0f);
+
+    frame(grip, false);
+    frame(grip, true);
+    for (int i = 1; i <= 20; ++i) {
+        const float t = static_cast<float>(i) / 20.0f;
+        frame(ImVec2(grip.x + (target.x - grip.x) * t, grip.y + (target.y - grip.y) * t), true);
+    }
+    frame(target, false);
+    return win->Size;
+}
+
+}  // namespace
+
+TEST_F(WindowFixture, resizingNeverShrinksTheWindowToNothing)
+{
+    TestWindow window("MinSizeWindow");
+    window.setInitialSize(300.0f, 200.0f);
+    window.setInitialPosition(100.0f, 100.0f);
+    window.setResizable(true);
+
+    const ImVec2 size = dragCornerTo(window, "MinSizeWindow", ImVec2(101.0f, 101.0f));
+
+    EXPECT_GE(size.x, 100.0f);
+    EXPECT_GE(size.y, 60.0f);
+}
+
+TEST_F(WindowFixture, minimumSizeDefaultsAndClamps)
+{
+    Window window("Minimum");
+    EXPECT_FLOAT_EQ(window.minimumWidth(), Window::defaultMinimumWidth);
+    EXPECT_FLOAT_EQ(window.minimumHeight(), Window::defaultMinimumHeight);
+
+    window.setMinimumSize(250.0f, 180.0f);
+    EXPECT_FLOAT_EQ(window.minimumWidth(), 250.0f);
+    EXPECT_FLOAT_EQ(window.minimumHeight(), 180.0f);
+
+    window.setMinimumSize(-5.0f, -1.0f);
+    EXPECT_FLOAT_EQ(window.minimumWidth(), 0.0f);
+    EXPECT_FLOAT_EQ(window.minimumHeight(), 0.0f);
+}
+
+TEST_F(WindowFixture, customMinimumSizeStopsTheResizeDrag)
+{
+    TestWindow window("CustomMinWindow");
+    window.setInitialSize(400.0f, 300.0f);
+    window.setInitialPosition(100.0f, 100.0f);
+    window.setResizable(true);
+    window.setMinimumSize(250.0f, 180.0f);
+
+    const ImVec2 size = dragCornerTo(window, "CustomMinWindow", ImVec2(101.0f, 101.0f));
+
+    EXPECT_FLOAT_EQ(size.x, 250.0f);
+    EXPECT_FLOAT_EQ(size.y, 180.0f);
+}
+
+TEST_F(WindowFixture, largerWindowsStillResizeFreely)
+{
+    TestWindow window("FreeResizeWindow");
+    window.setInitialSize(300.0f, 200.0f);
+    window.setInitialPosition(100.0f, 100.0f);
+    window.setResizable(true);
+
+    const ImVec2 size = dragCornerTo(window, "FreeResizeWindow", ImVec2(560.0f, 480.0f));
+
+    EXPECT_GT(size.x, 400.0f);
+    EXPECT_GT(size.y, 300.0f);
 }
