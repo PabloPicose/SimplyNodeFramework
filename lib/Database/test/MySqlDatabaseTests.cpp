@@ -1598,3 +1598,23 @@ TEST_F(MySqlDatabaseTest, OpenOnAKilledConnectionReconnects)
     EXPECT_EQ(database.nativeError(), 0);
     EXPECT_TRUE(database.execute("SELECT 1").isOk());
 }
+
+TEST_F(MySqlDatabaseTest, SlotMayDeleteTheDatabaseWhileAQueryFailsOnALostConnection)
+{
+    auto* database = new MySqlDatabase(testOptions());
+    NodePtr<MySqlDatabase> watch(database);
+    std::string skipReason;
+    if (! openAndKill(*database, skipReason)) {
+        delete database;
+        GTEST_SKIP() << skipReason;
+    }
+    database->errorOccurred.connect([database](const std::string&) { delete database; });
+
+    {
+        SqlQuery query(*database);
+        const auto result = query.exec("SELECT 1");
+        EXPECT_TRUE(result.isErr());
+    }
+
+    EXPECT_FALSE(watch);
+}
