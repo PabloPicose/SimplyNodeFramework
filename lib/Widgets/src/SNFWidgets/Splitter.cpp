@@ -296,6 +296,12 @@ void Splitter::renderPane(const char* id, Widget* widget, float width, float hei
     width = std::max(0.0f, width);
     height = std::max(0.0f, height);
 
+    // ImGui reads a child size of 0 as "fill the remaining space", so a
+    // collapsed pane would cover the handle and the other pane. Draw nothing.
+    if (width <= 0.0f || height <= 0.0f) {
+        return;
+    }
+
     const ImGuiWindowFlags flags =
         ImGuiWindowFlags_NoScrollbar |
         ImGuiWindowFlags_NoScrollWithMouse |

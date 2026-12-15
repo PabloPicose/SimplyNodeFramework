@@ -205,6 +205,62 @@ TEST_F(LayoutCheckFixture, containers)
     EXPECT_EQ(failures, 0);
 }
 
+namespace {
+
+void fillSplitter(Splitter& splitter)
+{
+    for (int pane = 0; pane < 2; ++pane) {
+        auto* column = new VBoxLayout(&splitter);
+        for (const auto& factory : factories()) {
+            column->addWidget(factory.make("Label"));
+        }
+        splitter.setWidget(pane, column);
+    }
+}
+
+}  // namespace
+
+// Dragging a handle to either end collapses a pane to zero. The panes must
+// still not be drawn on top of each other.
+TEST_F(LayoutCheckFixture, collapsedSplitterPaneDoesNotOverlap)
+{
+    for (const auto orientation : {Splitter::Orientation::Horizontal, Splitter::Orientation::Vertical}) {
+        for (const float ratio : {0.0f, 1.0f}) {
+            for (const float width : k_widths) {
+                Splitter splitter(orientation);
+                fillSplitter(splitter);
+                splitter.setRatio(ratio);
+                for (const auto& issue : checkLayout(splitter, {width, 900.0f})) {
+                    if (issue.kind == LayoutIssue::Kind::Overlap) {
+                        ++failures;
+                        ADD_FAILURE() << "ratio " << ratio << " width " << width << ": " << issue.message;
+                    }
+                }
+            }
+        }
+    }
+    EXPECT_EQ(failures, 0);
+}
+
+// With a sane minimum width, no position of the handle may break the layout.
+// Horizontal only: a vertical pane shorter than its column would be clipped by design.
+TEST_F(LayoutCheckFixture, splitterWithMinimumsAtEveryRatio)
+{
+    {
+        const auto orientation = Splitter::Orientation::Horizontal;
+        for (const float ratio : {0.0f, 0.01f, 0.25f, 0.5f, 0.75f, 0.99f, 1.0f}) {
+            for (const float width : k_widths) {
+                Splitter splitter(orientation);
+                fillSplitter(splitter);
+                splitter.setMinimumSizes(100.0f, 100.0f);
+                splitter.setRatio(ratio);
+                check(splitter, width, "Splitter ratio " + std::to_string(ratio));
+            }
+        }
+    }
+    EXPECT_EQ(failures, 0);
+}
+
 TEST_F(LayoutCheckFixture, reportsAnOverlap)
 {
     // Guards the checker itself: a widget that ignores its width must be found.

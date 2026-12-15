@@ -340,6 +340,69 @@ TEST_F(SplitterFixture, draggingHorizontalHandleUpdatesRatio)
     EXPECT_GT(splitter.ratio(), 0.55f);
 }
 
+TEST_F(SplitterFixture, collapsedPrimaryPaneKeepsHandleDraggable)
+{
+    test::ImGuiInteractionHarness harness;
+    TestSplitter splitter;
+    RecordingPane primary;
+    RecordingPane secondary;
+
+    splitter.setPrimaryWidget(&primary);
+    splitter.setSecondaryWidget(&secondary);
+    splitter.setRatio(0.0f);
+
+    renderSplitter(harness, splitter, 408.0f, 120.0f);
+    renderSplitter(harness, splitter, 408.0f, 120.0f);
+
+    // A zero-sized pane must not be given to ImGui as size 0 (= fill the rest),
+    // or it covers the handle and the other pane.
+    const ImVec2 handleCenter(32.0f + 0.0f + 4.0f, 32.0f + 60.0f);
+    renderSplitterAt(harness, splitter, 408.0f, 120.0f, handleCenter, true);
+    renderSplitterAt(harness, splitter, 408.0f, 120.0f, ImVec2(handleCenter.x + 60.0f, handleCenter.y), true);
+    renderSplitterAt(harness, splitter, 408.0f, 120.0f, ImVec2(handleCenter.x + 60.0f, handleCenter.y), false);
+
+    EXPECT_GT(splitter.ratio(), 0.1f);
+}
+
+TEST_F(SplitterFixture, collapsedSecondaryPaneKeepsHandleDraggable)
+{
+    test::ImGuiInteractionHarness harness;
+    TestSplitter splitter;
+    RecordingPane primary;
+    RecordingPane secondary;
+
+    splitter.setPrimaryWidget(&primary);
+    splitter.setSecondaryWidget(&secondary);
+    splitter.setRatio(1.0f);
+
+    renderSplitter(harness, splitter, 408.0f, 120.0f);
+    renderSplitter(harness, splitter, 408.0f, 120.0f);
+
+    const ImVec2 handleCenter(32.0f + 400.0f + 4.0f, 32.0f + 60.0f);
+    renderSplitterAt(harness, splitter, 408.0f, 120.0f, handleCenter, true);
+    renderSplitterAt(harness, splitter, 408.0f, 120.0f, ImVec2(handleCenter.x - 60.0f, handleCenter.y), true);
+    renderSplitterAt(harness, splitter, 408.0f, 120.0f, ImVec2(handleCenter.x - 60.0f, handleCenter.y), false);
+
+    EXPECT_LT(splitter.ratio(), 0.9f);
+}
+
+TEST_F(SplitterFixture, collapsedPaneDoesNotRenderItsWidget)
+{
+    test::ImGuiInteractionHarness harness;
+    TestSplitter splitter;
+    RecordingPane primary;
+    RecordingPane secondary;
+
+    splitter.setPrimaryWidget(&primary);
+    splitter.setSecondaryWidget(&secondary);
+    splitter.setRatio(0.0f);
+
+    renderSplitter(harness, splitter, 408.0f, 120.0f);
+
+    EXPECT_EQ(primary.renderCount(), 0);
+    EXPECT_GT(secondary.renderCount(), 0);
+}
+
 TEST_F(SplitterFixture, canContainLayoutsAndNestedSplitters)
 {
     test::ImGuiInteractionHarness harness;
