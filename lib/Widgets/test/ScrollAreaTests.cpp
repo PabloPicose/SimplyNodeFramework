@@ -1,15 +1,14 @@
+#include <SNFCore/AbstractTableModel.h>
+#include <SNFCore/Application.h>
 #include <gtest/gtest.h>
 
-#include "ImGuiInteractionHarness.h"
-#include "SNFWidgets/TableView.h"
-#include "SNFWidgets/ScrollArea.h"
-
-#include <SNFCore/Application.h>
-#include <SNFCore/AbstractTableModel.h>
-
-#include "imgui.h"
-
 #include <algorithm>
+
+#include "ImGuiInteractionHarness.h"
+#include "SNFWidgets/ScrollArea.h"
+#include "SNFWidgets/TableView.h"
+#include "imgui.h"
+#include "imgui_internal.h"
 
 using namespace snf::widgets;
 
@@ -379,4 +378,54 @@ TEST_F(ScrollAreaFixture, resizableContentWithoutAMinimumKeepsItsPreferredSize)
 
     EXPECT_GE(content.lastWidth(), 500.0f);
     EXPECT_GE(content.lastHeight(), 1990.0f);
+}
+
+namespace {
+
+// Largest horizontal scroll range of the table's own inner window, which is a
+// child of the scroll area's viewport window.
+float tableInnerScrollMaxX()
+{
+    float largest = 0.0f;
+    for (const ImGuiWindow* window : ImGui::GetCurrentContext()->Windows) {
+        const std::string name = window->Name;
+        if (window->ParentWindow != nullptr && name.find("/TableView_") != std::string::npos) {
+            largest = std::max(largest, window->ScrollMax.x);
+        }
+    }
+    return largest;
+}
+
+}  // namespace
+
+TEST_F(ScrollAreaFixture, wideTableInTheAreaScrollsInsideItself)
+{
+    test::ImGuiInteractionHarness harness;
+    TestScrollArea area;
+    WideTableModel model;
+    TableView table;
+
+    table.setModel(&model);
+    area.setWidgetResizable(true);
+    area.setWidget(&table);
+    renderScrollArea(harness, area, 180.0f, 220.0f);
+    renderScrollArea(harness, area, 180.0f, 220.0f);
+
+    EXPECT_GT(tableInnerScrollMaxX(), 0.0f);
+}
+
+TEST_F(ScrollAreaFixture, tableThatFitsTheAreaDoesNotScrollSideways)
+{
+    test::ImGuiInteractionHarness harness;
+    TestScrollArea area;
+    WideTableModel model;
+    TableView table;
+
+    table.setModel(&model);
+    area.setWidgetResizable(true);
+    area.setWidget(&table);
+    renderScrollArea(harness, area, 1400.0f, 400.0f);
+    renderScrollArea(harness, area, 1400.0f, 400.0f);
+
+    EXPECT_FLOAT_EQ(tableInnerScrollMaxX(), 0.0f);
 }

@@ -802,6 +802,12 @@ void TableView::renderTable(float width, float height)
         naturalWidth += columnWidth;
     }
 
+    // A table given less width than its columns need scrolls sideways, as a
+    // QTableView does, instead of cutting the columns off.
+    if (constrainedWidth && naturalWidth > width) {
+        flags |= ImGuiTableFlags_ScrollX;
+    }
+
     // The grid border is drawn on the edge of the table and bleeds a pixel
     // outside it. Keep it inside the slot the layout gave, so it does not
     // touch the widget next to it.
