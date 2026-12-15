@@ -4,6 +4,7 @@
 #include <atomic>
 #include <chrono>
 #include <functional>
+#include <stdexcept>
 #include <string>
 #include <thread>
 
@@ -31,6 +32,18 @@ public:
     }
 
     std::string log;  // only touched inside the owner
+    std::atomic<int> hooksOffOwner{0};  // onMovedToThread() calls made outside the current owner
+    std::atomic<int> hooks{0};
+
+protected:
+    void onMovedToThread(EventLoop* /*oldLoop*/) override
+    {
+        ++hooks;
+        const Executor* owner = NodePtr<Probe>(this).ownerExecutor();
+        if (! owner || ! owner->isCurrent()) {
+            ++hooksOffOwner;
+        }
+    }
 
 private:
     std::atomic<bool>* m_destroyed;
@@ -200,6 +213,104 @@ TEST_F(HandoffFixture, noOverlapWhenTheMovingSlotIsCalledOutsideAnyTask)
         EXPECT_TRUE(pumpUntil([&]() { return nextRan.load(); }));
         EXPECT_FALSE(overlapped.load()) << (type == ConnectionType::Auto ? "Auto" : "Direct");
     }
+}
+
+// Another node of the owner re-parents a node whose last slot is still running there.
+TEST_F(HandoffFixture, noOverlapWhenSetParentMovesANodeStillInTransit)
+{
+    ThreadPool threads(1);
+    const std::thread::id worker = threads.workerThreadIds().at(0);
+    auto* parent = new Probe();
+    ASSERT_TRUE(parent->moveToTaskPool());
+    auto* helper = new Probe();
+    ASSERT_TRUE(helper->moveToThread(worker));
+    auto* node = new Probe();
+
+    std::atomic<bool> nextRan{false};
+    std::atomic<bool> overlapped{false};
+    std::atomic<bool> done{false};
+    Signal<> go;
+    Signal<> next;
+    Signal<> act;
+    next.connect(NodePtr<Probe>(node), [&](Probe&) { nextRan = true; });
+    act.connect(NodePtr<Probe>(helper), [&](Probe&) {
+        node->setParent(parent);  // the helper is in the node's current owner
+        next.emit();
+    });
+    go.connect(
+        NodePtr<Probe>(node),
+        [&](Probe& self) {
+            EXPECT_TRUE(self.moveToThread(worker));
+            act.emit();
+            const auto deadline = std::chrono::steady_clock::now() + 200ms;
+            while (! nextRan && std::chrono::steady_clock::now() < deadline) {
+                std::this_thread::sleep_for(1ms);
+            }
+            overlapped = nextRan.load();
+            done = true;
+        },
+        ConnectionType::Queued);
+    go.emit();
+
+    EXPECT_TRUE(pumpUntil([&]() { return done && nextRan; }));
+    EXPECT_FALSE(overlapped.load());
+}
+
+// The node moves on before the hook of its first move has run.
+TEST_F(HandoffFixture, onMovedToThreadNeverRunsOutsideTheCurrentOwner)
+{
+    ThreadPool threads(1);
+    const std::thread::id worker = threads.workerThreadIds().at(0);
+    const std::thread::id main = std::this_thread::get_id();
+    auto* helper = new Probe();
+    ASSERT_TRUE(helper->moveToThread(worker));
+    auto* node = new Probe();
+
+    std::atomic<bool> release{false};
+    std::atomic<bool> moved{false};
+    Signal<> act;
+    act.connect(
+        NodePtr<Probe>(helper),
+        [&](Probe&) {
+            while (! release) {
+                std::this_thread::sleep_for(1ms);
+            }
+            EXPECT_TRUE(node->moveToThread(main));  // the node is owned by the worker now
+            moved = true;
+        },
+        ConnectionType::Queued);
+    act.emit();
+    ASSERT_TRUE(node->moveToThread(worker));  // its arrival waits behind the helper's slot
+    release = true;
+
+    ASSERT_TRUE(pumpUntil([&]() { return moved.load() && node->hooks.load() >= 1; }));
+    std::this_thread::sleep_for(50ms);  // the stale arrival on the worker has run by now
+    app->loopOnce();
+    EXPECT_EQ(node->hooksOffOwner.load(), 0);
+}
+
+// The slot that moves the node ends with an exception: the node must still arrive.
+TEST_F(HandoffFixture, aNodeMovedByASlotThatThrowsStillArrives)
+{
+    const std::thread::id main = std::this_thread::get_id();
+    auto* node = new Probe();
+    ASSERT_TRUE(node->moveToTaskPool());
+    std::atomic<bool> nextRan{false};
+    Signal<> go;
+    Signal<> next;
+    next.connect(NodePtr<Probe>(node), [&](Probe&) { nextRan = true; });
+    go.connect(
+        NodePtr<Probe>(node),
+        [&](Probe& self) {
+            EXPECT_TRUE(self.moveToThread(main));
+            throw std::runtime_error("boom");
+        },
+        ConnectionType::Queued);
+    go.emit();
+    std::this_thread::sleep_for(50ms);
+    next.emit();
+
+    EXPECT_TRUE(pumpUntil([&]() { return nextRan.load(); }));
 }
 
 // ── Limits: what does not go through the owner is not serialised ────────────

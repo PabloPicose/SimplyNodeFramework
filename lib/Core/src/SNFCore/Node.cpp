@@ -191,6 +191,24 @@ void Node::setParent(Node* parent)
             throw std::logic_error(
                 "snf::Node::setParent(): the parent has another owner: call it inside the child's owner");
         }
+        if (m_lifetimeBlock->departing.load(std::memory_order_acquire)) {
+            // The slot that moved this node here is still running elsewhere:
+            // migrate once it has returned, like moveToThread() does.
+            const std::uint64_t request = ++m_parentRequest;
+            const std::shared_ptr<NodeLifetimeBlock> parentBlock = parent->m_lifetimeBlock;
+            postMoveToOwner(this, m_lifetimeBlock, [parent, parentBlock, request](Node* child) {
+                if (child->m_parentRequest != request || ! parentBlock->alive.load(std::memory_order_acquire) ||
+                    parentBlock->markedForDelete.load(std::memory_order_acquire)) {
+                    return;  // replaced by a later setParent(), or the parent is gone
+                }
+                try {
+                    child->setParent(parent);
+                } catch (const std::exception& error) {
+                    sError() << "Node: '" << child->getName() << "' could not follow its new parent: " << error.what();
+                }
+            });
+            return;
+        }
         if (! migrateToParent(parent, parent->m_lifetimeBlock, target)) {
             throw std::logic_error(
                 "snf::Node::setParent(): the parent's owner cannot take this node: it has shut down, "
@@ -569,9 +587,11 @@ void Node::applyMoveTo(Executor* target)
         if (isRoot && blocks.front()->alive.load(std::memory_order_acquire)) {
             m_arriving.store(false, std::memory_order_release);  // ticked from now on
         }
-        // A hook may destroy other nodes of the subtree: skip dead ones.
+        // A hook may destroy other nodes of the subtree: skip dead ones. And
+        // the ones that moved on already: their next owner runs the hook.
         for (std::size_t i = 0; i < nodes.size(); ++i) {
-            if (blocks[i]->alive.load(std::memory_order_acquire)) {
+            if (blocks[i]->alive.load(std::memory_order_acquire) &&
+                blocks[i]->owner.load(std::memory_order_acquire) == target) {
                 nodes[i]->onMovedToThread(oldLoop);
             }
         }
