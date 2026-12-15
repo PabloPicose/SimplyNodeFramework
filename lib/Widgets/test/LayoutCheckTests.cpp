@@ -5,10 +5,12 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
 
+#include "ImGuiInteractionHarness.h"
 #include "SNFWidgets/CheckBox.h"
 #include "SNFWidgets/ComboBox.h"
 #include "SNFWidgets/FileOpenButton.h"
@@ -514,4 +516,152 @@ TEST_F(LayoutCheckFixture, reportsWidgetTallerThanItsSizeHint)
     outer.addWidget(row);
 
     EXPECT_TRUE(hasIssue(checkLayout(outer, {400.0f, 400.0f}), LayoutIssue::Kind::Clipped));
+}
+
+namespace {
+
+// The minimum is measured in its own frame because hints measure text.
+Size minimumOf(Widget& widget)
+{
+    snf::widgets::test::ImGuiInteractionHarness harness;
+    harness.beginFrame();
+    const Size min = widget.minimumSizeHint();
+    ImGui::Dummy(ImVec2(1.0f, 1.0f));
+    harness.endFrame();
+    return min;
+}
+
+}  // namespace
+
+// Qt rule: a screen given exactly its minimum size shows every widget.
+TEST_F(LayoutCheckFixture, everyWidgetFitsAtItsMinimumSizeInEachLayout)
+{
+    for (const auto& first : factories()) {
+        for (const auto& label : k_labels) {
+            auto probe = [&](Layout& layout, const std::string& kind) {
+                const Size min = minimumOf(layout);
+                const auto issues = checkLayout(layout, {min.width, min.height});
+                if (! issues.empty() && ++failures <= 15) {
+                    std::string report;
+                    for (const auto& issue : issues) {
+                        report += "\n  " + issue.message;
+                    }
+                    ADD_FAILURE() << kind << " of " << first.name << " '" << label << "' at " << min.width << "x"
+                                  << min.height << ":" << report;
+                }
+            };
+            VBoxLayout vertical;
+            vertical.addWidget(first.make(label), 1);
+            probe(vertical, "VBox");
+            HBoxLayout horizontal;
+            horizontal.addWidget(first.make(label), 1);
+            probe(horizontal, "HBox");
+            FormLayout form;
+            form.addRow("Row", first.make(label));
+            probe(form, "Form");
+        }
+    }
+}
+
+// KNOWN GAP, found by this test: HBoxLayout shrinks every widget in proportion
+// when the row is too narrow, so at its minimum width a CheckBox or RadioButton
+// next to a TableView is squeezed below its own minimum (4 pairs fail). Qt
+// shrinks a widget only down to its minimum. Enable once HBoxLayout does that.
+TEST_F(LayoutCheckFixture, DISABLED_everyPairFitsAtItsMinimumSize)
+{
+    for (const auto& first : factories()) {
+        for (const auto& second : factories()) {
+            for (const bool vertical : {true, false}) {
+                std::unique_ptr<Layout> layout =
+                    vertical ? std::unique_ptr<Layout>(new VBoxLayout) : std::unique_ptr<Layout>(new HBoxLayout);
+                layout->addWidget(first.make("Name"), 1);
+                layout->addWidget(second.make("Other"), 2);
+                const Size min = minimumOf(*layout);
+                const auto issues = checkLayout(*layout, {min.width, min.height});
+                if (! issues.empty() && ++failures <= 15) {
+                    std::string report;
+                    for (const auto& issue : issues) {
+                        report += "\n  " + issue.message;
+                    }
+                    ADD_FAILURE() << (vertical ? "VBox " : "HBox ") << first.name << " + " << second.name << " at "
+                                  << min.width << "x" << min.height << ":" << report;
+                }
+            }
+        }
+    }
+}
+
+// Containers nested in each other, as a real screen would be.
+// KNOWN GAP, found by this test: Splitter(Tabs(... FormLayout), ScrollArea)
+// holding a TextEdit or a TableView is cut at the bottom. Two causes: a
+// resizable ScrollArea takes ItemSpacing off the content height even when the
+// content is at its minimum (2 to 4 px), and a FormLayout inside Tabs renders
+// its rows at their preferred height instead of the height it was given (up to
+// 321 px). Enable once both are fixed.
+TEST_F(LayoutCheckFixture, DISABLED_nestedContainersFitAtTheirMinimumSize)
+{
+    for (const auto& first : factories()) {
+        auto* root = new VBoxLayout();
+        auto* split = new Splitter(Splitter::Orientation::Horizontal, root);
+        root->addWidget(split, 1);
+
+        auto* tabs = new Tabs(split);
+        auto* tabPage = new VBoxLayout(tabs);
+        tabPage->addWidget(first.make("Name"), 1);
+        tabPage->addWidget(new PushButton("Apply", tabPage));
+        tabs->addTab("Page", tabPage);
+        auto* inner = new Tabs(tabs);
+        auto* innerPage = new FormLayout(inner);
+        innerPage->addRow("Field", first.make("Name"));
+        inner->addTab("Inner", innerPage);
+        tabs->addTab("Nested", inner);
+        split->setPrimaryWidget(tabs);
+
+        auto* area = new ScrollArea(split);
+        area->setWidgetResizable(true);
+        auto* areaPage = new VBoxLayout(area);
+        areaPage->addWidget(first.make("Name"), 1);
+        areaPage->addWidget(first.make("Other"), 1);
+        area->setWidget(areaPage);
+        split->setSecondaryWidget(area);
+
+        const Size min = minimumOf(*root);
+        for (int outerTab = 0; outerTab < tabs->count(); ++outerTab) {
+            tabs->setCurrentIndex(outerTab);
+            const auto issues = checkLayout(*root, {min.width, min.height});
+            if (! issues.empty() && ++failures <= 15) {
+                std::string report;
+                for (const auto& issue : issues) {
+                    report += "\n  " + issue.message;
+                }
+                ADD_FAILURE() << "Splitter(Tabs(...), ScrollArea) of " << first.name << ", tab " << outerTab << " at "
+                              << min.width << "x" << min.height << ":" << report;
+            }
+        }
+        delete root;
+    }
+}
+
+// Every widget in the matrix reports a usable minimum that is not larger than
+// its preferred size: a minimum above the hint would make layouts grow.
+TEST_F(LayoutCheckFixture, everyWidgetMinimumIsPositiveAndNotAboveItsHint)
+{
+    snf::widgets::test::ImGuiInteractionHarness harness;
+    harness.beginFrame();
+    for (const auto& factory : factories()) {
+        std::unique_ptr<Widget> widget(factory.make("Name"));
+        const Size min = widget->minimumSizeHint();
+        const Size hint = widget->sizeHint();
+        EXPECT_GT(min.width, 0.0f) << factory.name;
+        EXPECT_GT(min.height, 0.0f) << factory.name;
+        // A hint of zero means "no preference" (sliders take any width).
+        if (hint.width > 0.0f) {
+            EXPECT_LE(min.width, hint.width + 0.5f) << factory.name;
+        }
+        if (hint.height > 0.0f) {
+            EXPECT_LE(min.height, hint.height + 0.5f) << factory.name;
+        }
+    }
+    ImGui::Dummy(ImVec2(1.0f, 1.0f));
+    harness.endFrame();
 }
