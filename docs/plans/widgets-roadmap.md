@@ -80,8 +80,8 @@ todos.
 | B9 | **Texto.** Vacío, muy largo, UTF-8 de varios bytes, saltos de línea. El hint lo sigue y el layout no da incidencias. | Variantes del texto de la fábrica. | falta; el `Label` multilínea fue un fallo real de esta clase |
 | B10 | **Escala.** Con `FontGlobalScale` a 0,75 y a 1,5 la B4 y la B5 no dan incidencias. | Repetir con la escala cambiada. | falta; los mínimos son múltiplos del alto de marco, así que es un riesgo real |
 | B11 | **Ejemplo y documentación.** El widget sale en una pantalla de `examples/widgets/screens` y tiene documentación Doxygen. | Test de control sobre las cabeceras. | falta |
-| B13 | **Propiedades** (cuando exista el registro de metadatos). Poner y leer devuelve lo mismo. El valor por defecto es el del constructor. Guardar y cargar da el mismo widget. | Test genérico sobre las propiedades declaradas. | no existe: depende de la fase 7 |
 | B12 | **Modelos** (solo vistas). Modelo vacío, una fila, 100 000 filas (solo se pintan las visibles), cambios del modelo durante el render, selección tras borrar filas. | Modelos de prueba. | parcial en `TableView`; el resto del grupo no existe |
+| B13 | **Propiedades** (cuando exista el registro de metadatos). Poner y leer devuelve lo mismo. El valor por defecto es el del constructor. Guardar y cargar da el mismo widget. | Test genérico sobre las propiedades declaradas. | no existe: depende de la fase 7 |
 
 ### Cómo se hace obligatoria
 
