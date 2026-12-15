@@ -18,9 +18,6 @@ option(SNF_ENABLE_WEB_TESTS
     "Enable Node-runnable WebAssembly smoke tests when SNF_WEB_ASSEMBLY is ON"
     ${PROJECT_IS_TOP_LEVEL})
 option(SNF_ENABLE_STANDALONE "Build the in-tree standalone examples" ${PROJECT_IS_TOP_LEVEL})
-option(SNF_EXPERIMENTAL
-    "Build experimental SNF modules such as AsyncTask and AsyncTaskSequence"
-    OFF)
 option(SNF_ENABLE_SQLITE
     "Enable SQLite support in SNFDatabase"
     OFF)
@@ -85,9 +82,6 @@ add_subdirectory(lib/Core)
 add_subdirectory(lib/Json)
 add_subdirectory(lib/Database)
 add_subdirectory(lib/Network)
-if(SNF_EXPERIMENTAL AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/lib/experimental/CMakeLists.txt")
-    add_subdirectory(lib/experimental)
-endif()
 
 if(NOT SNF_WEB_ASSEMBLY)
     # SNFHttpServer is a development HTTP server; only for native builds.

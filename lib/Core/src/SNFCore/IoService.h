@@ -73,6 +73,9 @@ private:
         std::uint64_t registration = 0;  // tells re-registrations of a reused fd apart
     };
 
+    // Stored in the epoll event to match it with the watch it was armed for.
+    static std::uint32_t tagOf(const Watch& watch);
+
     void run();
     // Inside the strand, after the callback: clears `queued` and re-arms.
     void markHandled(int fd, std::uint64_t registration);

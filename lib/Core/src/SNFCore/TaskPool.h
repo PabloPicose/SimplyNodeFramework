@@ -6,6 +6,8 @@
  * @ingroup SNFCore
  */
 
+#include <SNFCore/PoolError.h>
+#include <SNFCore/Result.h>
 #include <SNFCore/Runnable.h>
 
 #include <condition_variable>
@@ -75,18 +77,19 @@ public:
 
     /**
      * @brief Queues @p runnable; it runs via `Runnable::execute()`.
-     * @return `false` if @p runnable is null, the pool has no workers (web)
-     *         or shutdown() has been called.
+     * @return `Ok`, or a `PoolError`: `NullTask`, `Stopped` once shutdown() has
+     *         been called, `NoWorkers` in a single-threaded web build.
      */
-    bool start(std::shared_ptr<Runnable> runnable);
+    Result<void, PoolError> start(std::shared_ptr<Runnable> runnable);
 
     /**
      * @brief Queues @p task. An exception thrown by it is logged and dropped;
      *        the worker keeps running.
-     * @return `false` if @p task is empty, the pool has no workers (web) or
-     *         shutdown() has been called (also from a task still draining).
+     * @return `Ok`, or a `PoolError`: `NullTask` for an empty task, `Stopped` once
+     *         shutdown() has been called (also from a task still draining),
+     *         `NoWorkers` in a single-threaded web build.
      */
-    bool start(Task task);
+    Result<void, PoolError> start(Task task);
 
     /**
      * @brief Blocks until no task is queued or running.
@@ -106,6 +109,8 @@ public:
      * are joined, the pooled nodes still alive are destroyed on the calling
      * thread, each as if inside its own strand. A pooled node that keeps
      * queuing work for itself without pause would keep shutdown() waiting.
+     * A move into the pool in progress on another thread is waited for, and
+     * the moved nodes are destroyed like the rest.
      * @throws std::logic_error if called from one of this pool's workers.
      */
     void shutdown();
@@ -140,6 +145,7 @@ private:
     // Strand support. Strands are created on demand, never freed while the
     // pool lives, and recycled once idle without nodes.
     detail::Strand* acquireStrand();
+    bool reserveStrand(detail::Strand* strand);
     void releaseStrandReservation(detail::Strand* strand);
     void recycleStrandIfIdle(detail::Strand* strand);
     // Like start(), but also accepted while shutdown() drains the queue.
@@ -163,6 +169,7 @@ private:
     std::unique_ptr<detail::IoService> m_ioService;
 
     mutable std::mutex m_strandMutex;
+    std::condition_variable m_strandReleased;
     std::vector<std::unique_ptr<detail::Strand>> m_strands;
     std::vector<detail::Strand*> m_freeStrands;
 };

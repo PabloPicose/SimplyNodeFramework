@@ -29,6 +29,12 @@ public:
     explicit JsonDocument(const JsonArray& root);
 
     static JsonDocument parse(std::string_view content);
+    /**
+     * @brief Parses the file at @p filePath, throwing instead of returning the error.
+     *
+     * Throws a `JsonParseError`, also when the file cannot be opened or read: check `code()` to tell a
+     * syntax error (`ParseFailed`) from `OpenFailed` and `ReadFailed`. It is still a `std::runtime_error`.
+     */
     static JsonDocument fromFile(const std::string& filePath);
 
     /**
@@ -36,12 +42,31 @@ public:
      *
      * Errors without a position, such as a number out of range, have byte(),
      * line() and column() equal to 0.
+     *
+     * @return The document, or a `JsonParseError` with code `ParseFailed`.
      */
     static Result<JsonDocument, JsonParseError> tryParse(std::string_view content);
 
-    bool loadFromString(std::string_view content);
-    bool load(const std::string& filePath);
-    bool save(const std::string& filePath, int indent = 4) const;
+    /**
+     * @brief Replaces the root with the parsed @p content.
+     * @return `Ok`, or the `JsonParseError` (`code() == ParseFailed`, with its position). On failure
+     *         the root is kept and errorText() holds the message.
+     */
+    Result<void, JsonParseError> loadFromString(std::string_view content);
+
+    /**
+     * @brief Like loadFromString(), reading the text from @p filePath.
+     * @return `Ok`, or a `JsonParseError`: `OpenFailed`, `ReadFailed` (neither has a position) or `ParseFailed`.
+     *         On failure the root is kept.
+     */
+    Result<void, JsonParseError> load(const std::string& filePath);
+
+    /**
+     * @brief Writes the document to @p filePath.
+     * @param indent Spaces per level.
+     * @return `Ok`, or a `JsonParseError`: `OpenFailed` or `WriteFailed` (neither has a position).
+     */
+    Result<void, JsonParseError> save(const std::string& filePath, int indent = 4) const;
 
     const JsonValue& root() const noexcept;
     JsonValue& root() noexcept;

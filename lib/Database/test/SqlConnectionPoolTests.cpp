@@ -91,7 +91,7 @@ public:
         EXPECT_TRUE(pool.submit(
             receiver, std::move(work), [received](SqlPoolResult<T> result) { *received = std::move(result); }));
         EXPECT_TRUE(loopUntil([&]() { return received->has_value(); }));
-        return received->value_or(SqlPoolResult<T>{});
+        return received->has_value() ? std::move(**received) : SqlPoolResult<T>::err("The result was not delivered");
     }
 
     std::unique_ptr<Application> app;
@@ -153,8 +153,8 @@ TEST_F(SqlConnectionPoolTest, RunsTheJobOffTheCallerThreadAndDeliversOnIt)
     EXPECT_FALSE(received.has_value());  // Never delivered inside submit().
 
     ASSERT_TRUE(loopUntil([&]() { return received.has_value(); }));
-    ASSERT_TRUE(received->ok()) << received->error;
-    EXPECT_NE(*received->value, caller);
+    ASSERT_TRUE(received->isOk()) << received->error();
+    EXPECT_NE(received->value(), caller);
     EXPECT_EQ(deliveredOn, caller);
 }
 
@@ -173,7 +173,7 @@ TEST_F(SqlConnectionPoolTest, ReusesAtMostMaxConnections)
                 return query.value(0);
             },
             [&received, i](SqlPoolResult<std::string> result) {
-                EXPECT_EQ(result.value, std::to_string(i)) << result.error;
+                EXPECT_EQ(result.value(), std::to_string(i)) << result.error();
                 ++received;
             }));
     }
@@ -192,7 +192,7 @@ TEST_F(SqlConnectionPoolTest, ASlowJobDoesNotDelayOthersThatHaveAFreeConnection)
         receiver, [opened = gate.opened](SqlDatabase&) { opened.wait(); }, [&](SqlPoolResult<void>) { ++slow; }));
 
     for (int i = 0; i < 5; ++i) {
-        EXPECT_TRUE(run(pool, [](SqlDatabase&) { return 1; }).ok());
+        EXPECT_TRUE(run(pool, [](SqlDatabase&) { return 1; }).isOk());
     }
     EXPECT_EQ(slow, 0);
 
@@ -226,13 +226,12 @@ TEST_F(SqlConnectionPoolTest, ReportsJobExceptionsAndKeepsWorking)
     SqlConnectionPool pool(factory(), {1, 0});
 
     const auto failed = run(pool, [](SqlDatabase& database) { return scalar(database, "SELECT * FROM missing"); });
-    EXPECT_FALSE(failed.ok());
-    EXPECT_FALSE(failed.value.has_value());
-    EXPECT_NE(failed.error.find("missing"), std::string::npos) << failed.error;
+    EXPECT_FALSE(failed.isOk());
+    EXPECT_NE(failed.error().find("missing"), std::string::npos) << failed.error();
 
-    EXPECT_EQ(run(pool, [](SqlDatabase&) -> int { throw std::runtime_error(""); }).error, "Database job failed");
-    EXPECT_EQ(run(pool, [](SqlDatabase&) -> int { throw 7; }).error, "Database job failed");
-    EXPECT_EQ(run(pool, [](SqlDatabase& database) { return scalar(database, "SELECT 5"); }).value, "5");
+    EXPECT_EQ(run(pool, [](SqlDatabase&) -> int { throw std::runtime_error(""); }).error(), "Database job failed");
+    EXPECT_EQ(run(pool, [](SqlDatabase&) -> int { throw 7; }).error(), "Database job failed");
+    EXPECT_EQ(run(pool, [](SqlDatabase& database) { return scalar(database, "SELECT 5"); }).value(), "5");
 }
 
 TEST_F(SqlConnectionPoolTest, ReportsConnectionsThatCannotBeCreatedOrOpened)
@@ -248,7 +247,7 @@ TEST_F(SqlConnectionPoolTest, ReportsConnectionsThatCannotBeCreatedOrOpened)
         SqlConnectionPool pool(broken);
         bool ran = false;
         const auto result = run(pool, [&ran](SqlDatabase&) { ran = true; });
-        EXPECT_FALSE(result.ok());
+        EXPECT_FALSE(result.isOk());
         EXPECT_FALSE(ran);
     }
 }
@@ -256,22 +255,22 @@ TEST_F(SqlConnectionPoolTest, ReportsConnectionsThatCannotBeCreatedOrOpened)
 TEST_F(SqlConnectionPoolTest, RollsBackTransactionsLeftOpen)
 {
     SqlConnectionPool pool(factory(), {1, 0});
-    ASSERT_TRUE(run(pool, [](SqlDatabase& database) { database.execute("CREATE TABLE items (value INTEGER)"); }).ok());
+    ASSERT_TRUE(run(pool, [](SqlDatabase& database) { EXPECT_TRUE(database.execute("CREATE TABLE items (value INTEGER)")); }).isOk());
 
-    run(pool, [](SqlDatabase& database) {
-        database.execute("BEGIN");
-        database.execute("INSERT INTO items VALUES (1)");
-    });
-    run(pool, [](SqlDatabase& database) {
-        database.execute("BEGIN");
-        database.execute("INSERT INTO items VALUES (2)");
+    EXPECT_TRUE(run(pool, [](SqlDatabase& database) {
+        EXPECT_TRUE(database.execute("BEGIN"));
+        EXPECT_TRUE(database.execute("INSERT INTO items VALUES (1)"));
+    }));
+    (void)run(pool, [](SqlDatabase& database) {  // throws on purpose: the job reports an error
+        EXPECT_TRUE(database.execute("BEGIN"));
+        EXPECT_TRUE(database.execute("INSERT INTO items VALUES (2)"));
         throw std::runtime_error("abandoned");
     });
-    run(pool, [](SqlDatabase& database) {
-        database.execute("BEGIN");
-        database.execute("INSERT INTO items VALUES (3)");
-        database.execute("COMMIT");
-    });
+    EXPECT_TRUE(run(pool, [](SqlDatabase& database) {
+        EXPECT_TRUE(database.execute("BEGIN"));
+        EXPECT_TRUE(database.execute("INSERT INTO items VALUES (3)"));
+        EXPECT_TRUE(database.execute("COMMIT"));
+    }));
 
     // Another connection sees only the committed row, and finds no lock.
     SqliteDatabase observer(path);
@@ -297,7 +296,7 @@ TEST_F(SqlConnectionPoolTest, DropsTheResultOfADestroyedReceiver)
 
     delete shortLived;
     gate.open.set_value();
-    EXPECT_TRUE(run(pool, [](SqlDatabase&) {}).ok());  // The only worker is past the first job.
+    EXPECT_TRUE(run(pool, [](SqlDatabase&) {}).isOk());  // The only worker is past the first job.
 
     EXPECT_TRUE(ran.load());
     EXPECT_FALSE(delivered);
@@ -315,7 +314,7 @@ TEST_F(SqlConnectionPoolTest, ChainsJobsOnTheContextThread)
         .then(receiver,
               [&](SqlPoolResult<std::string> first) {
                   threads.push_back(std::this_thread::get_id());
-                  return pool.submit([value = *first.value](SqlDatabase& database) {
+                  return pool.submit([value = first.value()](SqlDatabase& database) {
                       return scalar(database, "SELECT " + value + " + 1");
                   });
               })
@@ -325,14 +324,14 @@ TEST_F(SqlConnectionPoolTest, ChainsJobsOnTheContextThread)
         });
 
     ASSERT_TRUE(loopUntil([&]() { return received.has_value(); }));
-    EXPECT_EQ(received->value, "2");
+    EXPECT_EQ(received->value(), "2");
     EXPECT_EQ(threads, (std::vector<std::thread::id>{caller, caller}));
 }
 
 TEST_F(SqlConnectionPoolTest, ChainedContinuationsGetErrors)
 {
     std::vector<std::string> errors;
-    const auto collect = [&](SqlPoolResult<void> result) { errors.push_back(result.error); };
+    const auto collect = [&](SqlPoolResult<void> result) { errors.push_back(result.error()); };
 
     SqlConnectionPool pool(factory(), {1, 0});
     pool.submit([](SqlDatabase&) { throw std::runtime_error("boom"); }).then(receiver, collect);
@@ -386,7 +385,7 @@ TEST_F(SqlConnectionPoolTest, DeliversInsideTheStrandOfAPooledNode)
                 node,
                 [n](SqlDatabase& database) { return scalar(database, "SELECT " + std::to_string(n)); },
                 [node, done, n](SqlPoolResult<std::string> result) {
-                    done->set_value(node->ownerExecutor()->isCurrent() && result.value == std::to_string(n));
+                    done->set_value(node->ownerExecutor()->isCurrent() && result.value() == std::to_string(n));
                 });
         }));
     }
@@ -412,7 +411,7 @@ TEST_F(SqlConnectionPoolTest, TimersOfAConnectionRunBetweenJobs)
         },
         {1, 0});
 
-    ASSERT_TRUE(run(pool, [](SqlDatabase&) {}).ok());
+    ASSERT_TRUE(run(pool, [](SqlDatabase&) {}).isOk());
     EXPECT_TRUE(loopUntil([&]() { return fired.load(); }));
 }
 
@@ -454,13 +453,13 @@ TEST_F(SqlConnectionPoolTest, ClosesAConnectionWhoseTransactionCannotBeRolledBac
     };
 
     SqlConnectionPool pool([this]() { return std::make_unique<FailingRollback>(path); }, {1, 0});
-    ASSERT_TRUE(run(pool, [](SqlDatabase& database) { database.execute("CREATE TEMP TABLE session (value)"); }).ok());
+    ASSERT_TRUE(run(pool, [](SqlDatabase& database) { EXPECT_TRUE(database.execute("CREATE TEMP TABLE session (value)")); }).isOk());
 
     // A temporary table lives as long as the connection: gone means it was reopened.
     const auto count = run(pool, [](SqlDatabase& database) {
         return scalar(database, "SELECT COUNT(*) FROM sqlite_temp_master");
     });
-    EXPECT_EQ(count.value, "0") << count.error;
+    EXPECT_EQ(count.value(), "0") << count.error();
 }
 
 TEST_F(SqlConnectionPoolTest, ShutsDownAfterQuit)
@@ -483,7 +482,7 @@ TEST_F(SqlConnectionPoolTest, ShutsDownAfterQuit)
             return std::make_unique<Tracked>(path, destroyedOn);
         },
         {1, 0});
-    ASSERT_TRUE(run(pool, [](SqlDatabase&) {}).ok());
+    ASSERT_TRUE(run(pool, [](SqlDatabase&) {}).isOk());
 
     app->quit();
     pool.shutdown();
@@ -524,7 +523,7 @@ TEST_F(SqlConnectionPoolTest, CanBeDestroyedAfterQuit)
     std::atomic<int> ran{0};
     {
         SqlConnectionPool pool(factory(), {2, 0});
-        ASSERT_TRUE(run(pool, [](SqlDatabase&) {}).ok());
+        ASSERT_TRUE(run(pool, [](SqlDatabase&) {}).isOk());
         app->quit();
         for (int i = 0; i < 5; ++i) {
             ASSERT_TRUE(pool.submit(receiver, [&ran](SqlDatabase&) { ++ran; }, [](SqlPoolResult<void>) {}));
@@ -541,7 +540,7 @@ TEST_F(SqlConnectionPoolTest, APoolCreatedAfterAnotherShutsDownAfterQuit)
     SqlConnectionPool second(factory(), {2, 0});
 
     app->quit();
-    ASSERT_TRUE(run(second, [](SqlDatabase&) {}).ok());
+    ASSERT_TRUE(run(second, [](SqlDatabase&) {}).isOk());
     second.shutdown();
 }
 
@@ -565,7 +564,7 @@ TEST_F(SqlConnectionPoolTest, RunsTheJobsOfAKeyOneAtATimeAndInOrder)
                 --active;
                 return i;
             },
-            [&](SqlPoolResult<int> result) { delivered.push_back(*result.value); }));
+            [&](SqlPoolResult<int> result) { delivered.push_back(result.value()); }));
     }
 
     ASSERT_TRUE(loopUntil([&]() { return delivered.size() == 30; }));
@@ -604,7 +603,7 @@ TEST_F(SqlConnectionPoolTest, AJobThatFailsReleasesItsKey)
     SqlConnectionPool pool(factory(), {2, 0});
     SqlConnectionPool broken(nullptr);
     std::vector<std::string> errors;
-    const auto collect = [&](SqlPoolResult<void> result) { errors.push_back(result.error); };
+    const auto collect = [&](SqlPoolResult<void> result) { errors.push_back(result.error()); };
     for (int i = 0; i < 2; ++i) {
         pool.submit("key", [](SqlDatabase&) { throw std::runtime_error("boom"); }).then(receiver, collect);
         broken.submit("key", [](SqlDatabase&) {}).then(receiver, collect);
@@ -633,7 +632,7 @@ TEST_F(SqlConnectionPoolTest, TimedShutdownDropsQueuedJobsWithAnError)
     std::atomic<bool> started{false};
     std::atomic<int> ran{0};
     std::vector<std::string> errors;
-    const auto collect = [&](SqlPoolResult<void> result) { errors.push_back(result.error); };
+    const auto collect = [&](SqlPoolResult<void> result) { errors.push_back(result.isOk() ? std::string() : result.error()); };
     ASSERT_TRUE(pool.submit(
         "a",
         receiver,

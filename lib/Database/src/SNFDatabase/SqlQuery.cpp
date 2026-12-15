@@ -21,36 +21,32 @@ SqlQuery::SqlQuery(SqlQuery&&) noexcept = default;
 
 SqlQuery& SqlQuery::operator=(SqlQuery&&) noexcept = default;
 
-bool SqlQuery::exec(const std::string& sql)
+Result<void, SqlDatabase::Error> SqlQuery::exec(const std::string& sql)
 {
     if (! m_driver) {
-        setError(SqlDatabase::DatabaseError::InvalidOperation, "Query has no database driver");
-        return false;
+        return fail(SqlDatabase::DatabaseError::InvalidOperation, "Query has no database driver");
     }
 
     if (! m_driver->exec(sql)) {
-        setError(m_driver->lastError(), m_driver->errorString());
-        return false;
+        return failFromDriver();
     }
 
     clearError();
-    return true;
+    return Result<void, SqlDatabase::Error>::ok();
 }
 
-bool SqlQuery::prepare(const std::string& sql)
+Result<void, SqlDatabase::Error> SqlQuery::prepare(const std::string& sql)
 {
     if (! m_driver) {
-        setError(SqlDatabase::DatabaseError::InvalidOperation, "Query has no database driver");
-        return false;
+        return fail(SqlDatabase::DatabaseError::InvalidOperation, "Query has no database driver");
     }
 
     if (! m_driver->prepare(sql)) {
-        setError(m_driver->lastError(), m_driver->errorString());
-        return false;
+        return failFromDriver();
     }
 
     clearError();
-    return true;
+    return Result<void, SqlDatabase::Error>::ok();
 }
 
 bool SqlQuery::bindValue(int index, const Variant& value)
@@ -71,27 +67,25 @@ bool SqlQuery::bindValue(int index, const Variant& value)
     }
 
     if (! m_driver->bindValue(index, value)) {
-        setError(m_driver->lastError(), m_driver->errorString());
+        setError(m_driver->lastError(), m_driver->errorString(), m_driver->nativeError());
         return false;
     }
 
     return true;
 }
 
-bool SqlQuery::exec()
+Result<void, SqlDatabase::Error> SqlQuery::exec()
 {
     if (! m_driver) {
-        setError(SqlDatabase::DatabaseError::InvalidOperation, "Query has no database driver");
-        return false;
+        return fail(SqlDatabase::DatabaseError::InvalidOperation, "Query has no database driver");
     }
 
     if (! m_driver->execPrepared()) {
-        setError(m_driver->lastError(), m_driver->errorString());
-        return false;
+        return failFromDriver();
     }
 
     clearError();
-    return true;
+    return Result<void, SqlDatabase::Error>::ok();
 }
 
 bool SqlQuery::next()
@@ -103,7 +97,7 @@ bool SqlQuery::next()
 
     const bool hasRow = m_driver->next();
     if (! hasRow && m_driver->lastError() != SqlDatabase::DatabaseError::NoError) {
-        setError(m_driver->lastError(), m_driver->errorString());
+        setError(m_driver->lastError(), m_driver->errorString(), m_driver->nativeError());
     }
 
     return hasRow;
@@ -159,22 +153,44 @@ const std::string& SqlQuery::errorString() const noexcept
     return m_errorString;
 }
 
+int SqlQuery::nativeError() const noexcept
+{
+    if (m_driver && m_lastError == SqlDatabase::DatabaseError::NoError) {
+        return m_driver->nativeError();
+    }
+
+    return m_nativeError;
+}
+
 void SqlQuery::clearError()
 {
     m_lastError = SqlDatabase::DatabaseError::NoError;
     m_errorString.clear();
+    m_nativeError = 0;
     if (m_database) {
         m_database->clearError();
     }
 }
 
-void SqlQuery::setError(SqlDatabase::DatabaseError error, std::string errorString)
+void SqlQuery::setError(SqlDatabase::DatabaseError error, std::string errorString, int nativeCode)
 {
     m_lastError = error;
     m_errorString = std::move(errorString);
+    m_nativeError = nativeCode;
     if (m_database) {
-        m_database->setError(m_lastError, m_errorString);
+        m_database->setError(m_lastError, m_errorString, m_nativeError);
     }
+}
+
+Result<void, SqlDatabase::Error> SqlQuery::fail(SqlDatabase::DatabaseError error, std::string message, int nativeCode)
+{
+    setError(error, message, nativeCode);
+    return Result<void, SqlDatabase::Error>::err(SqlDatabase::Error{error, nativeCode, std::move(message)});
+}
+
+Result<void, SqlDatabase::Error> SqlQuery::failFromDriver()
+{
+    return fail(m_driver->lastError(), m_driver->errorString(), m_driver->nativeError());
 }
 
 }  // namespace snf

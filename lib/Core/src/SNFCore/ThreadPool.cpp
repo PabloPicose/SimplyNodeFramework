@@ -55,17 +55,21 @@ std::size_t ThreadPool::defaultThreadCount()
 #endif
 }
 
-bool ThreadPool::start(std::shared_ptr<Runnable> runnable)
+Result<void, PoolError> ThreadPool::start(std::shared_ptr<Runnable> runnable)
 {
+    using Res = Result<void, PoolError>;
     if (! runnable) {
-        return false;
+        return Res::err(PoolError::NullTask);
     }
 
     EventLoop* targetLoop = nullptr;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (m_stopping || m_workerLoops.empty()) {
-            return false;
+        if (m_stopping) {
+            return Res::err(PoolError::Stopped);
+        }
+        if (m_workerLoops.empty()) {
+            return Res::err(PoolError::NoWorkers);
         }
         targetLoop = m_workerLoops[m_nextWorker % m_workerLoops.size()];
         ++m_nextWorker;
@@ -89,7 +93,7 @@ bool ThreadPool::start(std::shared_ptr<Runnable> runnable)
             }
         }
     });
-    return true;
+    return Res::ok();
 }
 
 void ThreadPool::waitForDone()

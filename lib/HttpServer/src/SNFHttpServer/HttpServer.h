@@ -174,12 +174,15 @@ public:
      * @brief Starts listening for incoming connections.
      * @param host Local address to bind to (e.g., HostAddress::LocalHost or HostAddress::AnyIPv4).
      * @param port Port number (0 to let the OS choose).
-     * @return `true` on success, `false` on failure.
+     * @return `Ok`, or the `NetworkError` of `TcpServer::listen()`: `ResolveFailed`, `AddressInUse`,
+     *         `AddressNotAvailable`, `PermissionDenied`, `SocketFailed` or, if the owner thread does not run it
+     *         within 2 seconds when called from another thread, `Unknown`.
      *
      * On success, `on_started` is emitted with the actual listening port.
-     * On failure, `on_error` is emitted and the server does not start.
+     * On failure, `on_error` is emitted once with the message of the error and
+     * the server does not start.
      */
-    bool listen(const HostAddress& host, std::uint16_t port);
+    Result<void, NetworkError> listen(const HostAddress& host, std::uint16_t port);
 
     /**
      * @brief Stops listening for new connections.
@@ -232,6 +235,7 @@ private:
     };
 
     std::unique_ptr<TcpServer> _tcpServer;
+    bool _signalsConnected = false;  ///< `_tcpServer`'s signals are connected once, however often listen() runs.
     std::map<RouteKey, RequestHandler> _routes;
     std::vector<StaticPrefix> _staticPrefixes;
     std::map<std::string, UpgradeHandler> _upgradeRoutes;

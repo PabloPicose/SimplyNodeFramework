@@ -159,32 +159,30 @@ bool HostAddress::isValidHost(const std::string& host)
     return isValidIpLiteral(host) || isValidDnsHostname(host);
 }
 
-bool HostAddress::resolve(std::uint16_t port,
-                          HostResolveMode mode,
-                          std::vector<sockaddr_storage>& addresses,
-                          std::string& errorMessage) const
+Result<std::vector<sockaddr_storage>, NetworkError> HostAddress::resolve(std::uint16_t port,
+                                                                         HostResolveMode mode) const
 {
-    addresses.clear();
-    errorMessage.clear();
+    using Res = Result<std::vector<sockaddr_storage>, NetworkError>;
+    std::vector<sockaddr_storage> addresses;
 
     if (mode == HostResolveMode::Connect && m_host.empty()) {
-        errorMessage = "Host is empty";
-        return false;
+        return Res::err({NetworkError::Code::InvalidAddress, "Host is empty", 0});
     }
 
 #if defined(__EMSCRIPTEN__)
     if (mode == HostResolveMode::Bind && m_host.empty()) {
         appendPassiveWildcardAddresses(port, addresses);
-        return true;
+        return Res::ok(std::move(addresses));
     }
 
     if (appendNumericAddress(m_host, port, addresses)) {
-        return true;
+        return Res::ok(std::move(addresses));
     }
 
-    errorMessage = "Host name resolution is not available in WebAssembly builds. Browser WebSocket APIs resolve "
-                   "hostnames from the URL; use resolve() only for numeric IP literals in this build.";
-    return false;
+    return Res::err({NetworkError::Code::Unsupported,
+                     "Host name resolution is not available in WebAssembly builds. Browser WebSocket APIs resolve "
+                     "hostnames from the URL; use resolve() only for numeric IP literals in this build.",
+                     0});
 #else
     addrinfo hints{};
     hints.ai_family = AF_UNSPEC;
@@ -197,8 +195,7 @@ bool HostAddress::resolve(std::uint16_t port,
     addrinfo* result = nullptr;
     const int rc = ::getaddrinfo(node, service.c_str(), &hints, &result);
     if (rc != 0) {
-        errorMessage = ::gai_strerror(rc);
-        return false;
+        return Res::err({NetworkError::Code::ResolveFailed, ::gai_strerror(rc), rc});
     }
 
     for (const addrinfo* it = result; it != nullptr; it = it->ai_next) {
@@ -218,11 +215,10 @@ bool HostAddress::resolve(std::uint16_t port,
     ::freeaddrinfo(result);
 
     if (addresses.empty()) {
-        errorMessage = "No address candidates";
-        return false;
+        return Res::err({NetworkError::Code::ResolveFailed, "No address candidates", EAI_NONAME});
     }
 
-    return true;
+    return Res::ok(std::move(addresses));
 #endif
 }
 

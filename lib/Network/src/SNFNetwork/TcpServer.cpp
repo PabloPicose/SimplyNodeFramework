@@ -4,6 +4,7 @@
 #include "SNFCore/Executor.h"
 #include "SNFCore/NodePtr.h"
 #include "SNFNetwork/HostAddress.h"
+#include "SNFNetwork/OwnerCall.h"
 
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -59,25 +60,29 @@ TcpServer::~TcpServer()
     }
 }
 
-bool TcpServer::listen(const HostAddress& address, std::uint16_t port)
+Result<void, NetworkError> TcpServer::listen(const HostAddress& address, std::uint16_t port)
 {
     if (Executor* owner = ownerExecutor(); owner && !owner->isCurrent()) {
-        owner->post([self = NodePtr<TcpServer>(this), address, port]() {
-            if (self) {
-                self->listen(address, port);
-            }
-        });
-        return true;
+        using Res = Result<void, NetworkError>;
+        return detail::invokeOnOwnerThreadAndWait<Res>(
+            owner,
+            [self = NodePtr<TcpServer>(this), address, port]() {
+                return self ? self->listen(address, port)
+                            : Res::err({NetworkError::Code::NotConnected, "The server no longer exists", 0});
+            },
+            Res::err({NetworkError::Code::Unknown, "The owner thread did not run listen() in time", 0}));
     }
 
     close();
 
-    std::vector<sockaddr_storage> candidates;
-    std::string resolveError;
-    if (!address.resolve(port, HostResolveMode::Bind, candidates, resolveError)) {
-        emitErrorOccurred("Failed to resolve listen host '" + address.host() + "': " + resolveError);
-        return false;
+    auto resolved = address.resolve(port, HostResolveMode::Bind);
+    if (resolved.isErr()) {
+        NetworkError error = resolved.error();
+        error.message = "Failed to resolve listen host '" + address.host() + "': " + error.message;
+        emitErrorOccurred(error.message);
+        return Result<void, NetworkError>::err(std::move(error));
     }
+    const std::vector<sockaddr_storage> candidates = std::move(resolved).value();
 
     int fd = -1;
     int lastError = EADDRNOTAVAIL;
@@ -120,8 +125,7 @@ bool TcpServer::listen(const HostAddress& address, std::uint16_t port)
     }
 
     if (fd < 0) {
-        failWithErrno("listen() failed", lastError);
-        return false;
+        return Result<void, NetworkError>::err(failWithErrno("listen() failed", lastError));
     }
 
     sockaddr_storage actualAddress{};
@@ -129,8 +133,7 @@ bool TcpServer::listen(const HostAddress& address, std::uint16_t port)
     if (::getsockname(fd, reinterpret_cast<sockaddr*>(&actualAddress), &actualAddressLength) < 0) {
         const int errorCode = errno;
         ::close(fd);
-        failWithErrno("getsockname() failed", errorCode);
-        return false;
+        return Result<void, NetworkError>::err(failWithErrno("getsockname() failed", errorCode));
     }
 
     setDescriptor(fd);
@@ -150,10 +153,10 @@ bool TcpServer::listen(const HostAddress& address, std::uint16_t port)
         m_serverAddress = address.host();
     }
 
-    return true;
+    return Result<void, NetworkError>::ok();
 }
 
-bool TcpServer::listen(const std::string& address, std::uint16_t port)
+Result<void, NetworkError> TcpServer::listen(const std::string& address, std::uint16_t port)
 {
     return listen(HostAddress(address), port);
 }
@@ -319,11 +322,7 @@ TcpSocket* TcpServer::createSocket(int acceptedFd) { return new TcpSocket(accept
 void TcpServer::emitNewConnection()
 {
     if (Executor* owner = ownerExecutor()) {
-        owner->post([self = NodePtr<TcpServer>(this)]() {
-            if (self) {
-                self->newConnection.emit();
-            }
-        });
+        detail::postToNodeOwner(NodePtr<TcpServer>(this), [](TcpServer& self) { self.newConnection.emit(); });
         return;
     }
 
@@ -333,20 +332,19 @@ void TcpServer::emitNewConnection()
 void TcpServer::emitErrorOccurred(std::string message)
 {
     if (Executor* owner = ownerExecutor()) {
-        owner->post([self = NodePtr<TcpServer>(this), message = std::move(message)]() {
-            if (self) {
-                self->errorOccurred.emit(message);
-            }
-        });
+        detail::postToNodeOwner(NodePtr<TcpServer>(this),
+                                [message = std::move(message)](TcpServer& self) { self.errorOccurred.emit(message); });
         return;
     }
 
     errorOccurred.emit(message);
 }
 
-void TcpServer::failWithErrno(const std::string& prefix, int errorCode)
+NetworkError TcpServer::failWithErrno(const std::string& prefix, int errorCode)
 {
-    emitErrorOccurred(prefix + ": " + std::strerror(errorCode));
+    NetworkError error = NetworkError::fromErrno(errorCode, prefix);
+    emitErrorOccurred(error.message);
+    return error;
 }
 
 }  // namespace snf

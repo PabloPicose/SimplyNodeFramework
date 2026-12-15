@@ -29,10 +29,12 @@ std::string temporaryDirectory()
 #endif
 }
 
-std::string createTemporaryPath()
+/** @brief Creates the file and returns its path; on failure the path is empty and @p error says why. */
+std::string createTemporaryPath(std::string& error)
 {
     const std::string directory = temporaryDirectory();
     if (directory.empty()) {
+        error = "Failed to create the temporary directory";
         return {};
     }
 
@@ -48,6 +50,7 @@ std::string createTemporaryPath()
     errno = 0;
     const int descriptor = ::mkstemp(buffer.data());
     if (descriptor < 0) {
+        error = "Failed to create a temporary file in " + directory + " (" + std::strerror(errno) + ")";
         return {};
     }
 
@@ -68,21 +71,21 @@ TempFile::~TempFile()
     close();
 
     if (m_autoRemove && ! path.empty()) {
-        File::remove(path);
+        (void)File::remove(path);  // Nothing to do if the file is already gone.
     }
 }
 
-bool TempFile::open()
+Result<void, File::Error> TempFile::open()
 {
     if (isOpen()) {
-        return true;
+        return Result<void, Error>::ok();
     }
 
     if (filePath().empty()) {
-        const std::string path = createTemporaryPath();
+        std::string error;
+        const std::string path = createTemporaryPath(error);
         if (path.empty()) {
-            setError(FileError::OpenFailed, "Failed to create temporary file");
-            return false;
+            return Result<void, Error>::err(fail(FileError::OpenFailed, std::move(error)));
         }
         setFilePath(path);
     }

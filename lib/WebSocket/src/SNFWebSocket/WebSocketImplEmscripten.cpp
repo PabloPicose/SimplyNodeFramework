@@ -5,6 +5,7 @@
 
 #include <cstdlib>
 #include <sstream>
+#include <string>
 #include <utility>
 
 namespace snf {
@@ -189,30 +190,31 @@ public:
     }
 #endif
 
-    bool sendTextMessage(const std::string& message) override
+    Result<void, NetworkError> sendTextMessage(const std::string& message) override
     {
         if (!isOpen() || m_socket <= 0) {
-            return false;
+            return notOpen();
         }
-        return emscripten_websocket_send_utf8_text(m_socket, message.c_str()) == EMSCRIPTEN_RESULT_SUCCESS;
+        return fromEmscripten(emscripten_websocket_send_utf8_text(m_socket, message.c_str()));
     }
 
-    bool sendBinaryMessage(const std::vector<std::uint8_t>& data) override
+    Result<void, NetworkError> sendBinaryMessage(const std::vector<std::uint8_t>& data) override
     {
         if (!isOpen() || m_socket <= 0) {
-            return false;
+            return notOpen();
         }
 
         std::uint8_t emptyByte = 0;
         void* bytes = data.empty() ? static_cast<void*>(&emptyByte)
                                    : static_cast<void*>(const_cast<std::uint8_t*>(data.data()));
-        return emscripten_websocket_send_binary(m_socket, bytes, static_cast<std::uint32_t>(data.size())) ==
-               EMSCRIPTEN_RESULT_SUCCESS;
+        return fromEmscripten(
+            emscripten_websocket_send_binary(m_socket, bytes, static_cast<std::uint32_t>(data.size())));
     }
 
-    bool ping(const std::vector<std::uint8_t>&) override
+    Result<void, NetworkError> ping(const std::vector<std::uint8_t>&) override
     {
-        return false;
+        return Result<void, NetworkError>::err(
+            {NetworkError::Code::Unsupported, "Browsers do not let a page send WebSocket pings", 0});
     }
 
     void close() override
@@ -240,6 +242,21 @@ public:
     }
 
 private:
+    static Result<void, NetworkError> notOpen()
+    {
+        return Result<void, NetworkError>::err({NetworkError::Code::NotConnected, "The WebSocket is not open", 0});
+    }
+
+    static Result<void, NetworkError> fromEmscripten(EMSCRIPTEN_RESULT result)
+    {
+        if (result == EMSCRIPTEN_RESULT_SUCCESS) {
+            return Result<void, NetworkError>::ok();
+        }
+        return Result<void, NetworkError>::err(
+            {NetworkError::Code::SendFailed, "emscripten_websocket_send failed with code " + std::to_string(result),
+             static_cast<int>(result)});
+    }
+
     void connectToBrowserUrl(const HostAddress& address, std::uint16_t port, const std::string& path, bool secure)
     {
         if (!emscripten_websocket_is_supported()) {

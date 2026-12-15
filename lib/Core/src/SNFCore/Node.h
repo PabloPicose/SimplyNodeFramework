@@ -7,6 +7,7 @@
  */
 
 #include <SNFCore/NodeLifetimeBlock.h>
+#include <SNFCore/Result.h>
 
 #include <cstdint>
 #include <functional>
@@ -21,6 +22,21 @@ namespace snf {
 class EventLoop;
 class Executor;
 class ThreadPool;
+
+/**
+ * @enum MoveError
+ * @ingroup SNFCore
+ * @brief Why `Node::moveToThread()` or `Node::moveToThreadPool()` refused to migrate a node.
+ */
+enum class MoveError
+{
+    NoApplication,        ///< There is no Application, so no EventLoop to move to.
+    NoTargetLoop,         ///< The target thread has no EventLoop registered.
+    TargetRetired,        ///< The target loop will never run again (its ThreadPool shut down).
+    NoOwner,              ///< The node has no current owner to migrate from.
+    ParentOwnedElsewhere, ///< The parent lives on another thread: a child cannot leave it alone.
+    NoWorker,             ///< `moveToThreadPool()` found no worker loop (for example after shutdown).
+};
 
 /**
  * @class Node
@@ -59,9 +75,10 @@ public:
     std::string getName() const;
 
     /**
-     * @brief Adds a child to the node and will take ownership of the child.
-     * @details If the child is a root node it will be removed from the root nodes
-     * list.
+     * @brief Makes @p child a child of this node, which takes ownership.
+     *
+     * Same as `child->setParent(this)`, with the same rules and exceptions.
+     *
      * @note If the child had been previously created as an object the use of
      * deleteLater in the child is not allowed and the program will crash. For
      * example, creating a Node myChild; and then add this child to another node
@@ -103,8 +120,22 @@ public:
     /**
      * @brief Reparents this node to @p parent.
      *
-     * If the node was previously a root node it is removed from the
-     * `Application`'s root list. The new parent takes ownership.
+     * The node leaves its previous parent (or the root list) and the new parent
+     * takes ownership. With `nullptr` it becomes a root on its current owner.
+     *
+     * A node lives where its parent lives. If @p parent has another owner
+     * (EventLoop or TaskPool strand) the call must be made inside this node's
+     * owner, and is asynchronous: the node becomes a root at once, migrates as
+     * with `moveToThread()`, and is attached inside the parent's owner. Until
+     * then `parent()` returns `nullptr`. If the parent is destroyed or marked
+     * for deletion first, this node is deleted; a later `setParent()` replaces
+     * the pending one.
+     *
+     * @throws std::logic_error if @p parent is this node or one of its
+     *         descendants, or, for a parent on another owner, if the caller is
+     *         not inside this node's owner, the parent's owner has shut down,
+     *         or the parent lives in a TaskPool and the subtree
+     *         requiresEventLoop(). The tree is left as it was.
      */
     void setParent(Node* parent);
 
@@ -166,10 +197,13 @@ public:
      *   request whose target is retired before it applies is dropped.
      *
      * @param targetThreadId Thread ID to migrate to.
-     * @return `true` if the migration was applied or successfully enqueued;
-     *         `false` if the preconditions were not met.
+     * @return `Ok` if the migration was applied or successfully enqueued, or a
+     *         `MoveError`: `NoApplication`, `NoTargetLoop`, `TargetRetired`, `NoOwner` or
+     *         `ParentOwnedElsewhere`. Off the owner thread `Ok`
+     *         only means "enqueued": the request is dropped later, without any
+     *         signal, if the target is retired or the node is re-parented first.
      */
-    bool moveToThread(std::thread::id targetThreadId);
+    Result<void, MoveError> moveToThread(std::thread::id targetThreadId);
 
     /**
      * @brief Migrates this node and its descendants to one worker of @p pool.
@@ -180,7 +214,7 @@ public:
      * `moveToThread()` to that worker, with the same preconditions.
      *
      * If the node already lives on one of the pool's workers it is left
-     * where it is and `true` is returned.
+     * where it is and `Ok` is returned.
      *
      * Called off the owner thread, the migration is applied later on the
      * owner thread, so the chosen worker's node count does not grow until
@@ -189,10 +223,12 @@ public:
      *
      * If @p pool is null, the Application-owned global ThreadPool is used.
      * Throws if the Application-owned global ThreadPool does not exist.
-     * Returns false when no worker EventLoop is available (e.g. after the
-     * pool has shut down) or the preconditions of `moveToThread()` fail.
+     *
+     * @return `Ok`, or a `MoveError`: `NoWorker` when no worker EventLoop is available (e.g. after the
+     *         pool has shut down), or any error of `moveToThread()`. Off the owner thread `Ok` only
+     *         means "enqueued", as in `moveToThread()`.
      */
-    bool moveToThreadPool(ThreadPool* pool = nullptr);
+    Result<void, MoveError> moveToThreadPool(ThreadPool* pool = nullptr);
 
     /**
      * @brief Returns `true` if this node only works on an EventLoop.
@@ -293,14 +329,22 @@ private:
     // itself to the current owner so the node is always destroyed on its
     // owner thread. Off the owner thread only @p block is read, never the
     // node, which the owner may destroy at any moment.
-    static void postDeleteToOwner(Node* node, std::shared_ptr<NodeLifetimeBlock> block, Executor* executor);
+    static void postDeleteToOwner(Node* node, const std::shared_ptr<NodeLifetimeBlock>& block);
 
     // Same forwarding scheme for a migration requested from outside the
     // owner: @p apply runs inside the node's owner, whichever it is by then.
     static void postMoveToOwner(Node* node,
-                                std::shared_ptr<NodeLifetimeBlock> block,
-                                Executor* executor,
+                                const std::shared_ptr<NodeLifetimeBlock>& block,
                                 std::function<void(Node*)> apply);
+
+    // The two halves of a reparent, both inside this node's owner.
+    void detachFromTree();
+    void attachTo(Node* parent);
+
+    // Takes this subtree to @p target, the owner of @p parent, and queues the
+    // attach there. @p parent is not touched: another thread may own it.
+    // Returns false, changing nothing, if @p target cannot take the subtree.
+    bool migrateToParent(Node* parent, std::shared_ptr<NodeLifetimeBlock> parentBlock, Executor* target);
 
     // Moves this subtree to @p target. Must run inside the current owner.
     // onAboutToMoveToThread() runs here, onMovedToThread() later on @p target.
@@ -327,6 +371,7 @@ private:
     std::atomic<bool> m_arriving{false};
     bool m_isRoot = false;
     std::string m_name;
+    std::uint64_t m_parentRequest = 0;  // a pending attach is dropped once this moves on
     std::uint64_t m_generation = 0;
     std::shared_ptr<NodeLifetimeBlock> m_lifetimeBlock;
 };

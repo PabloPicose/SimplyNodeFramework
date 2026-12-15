@@ -9,11 +9,24 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <memory>
 
 namespace snf {
 
 class EventLoop;
 class Node;
+struct NodeLifetimeBlock;
+
+namespace detail {
+
+// A queued deferred delete. The block tells a live node apart from a new one
+// that reuses its address, and whether it still belongs to the executor.
+struct PendingDelete {
+    Node* node;
+    std::shared_ptr<NodeLifetimeBlock> block;
+};
+
+}  // namespace detail
 class Timer;
 
 /**
@@ -46,6 +59,25 @@ public:
 
     /** @brief Queues @p task to run inside this executor. Thread-safe. */
     virtual void post(Task task) = 0;
+
+    /** @name Task bounds
+     *  Around a slot that the owner's thread runs by itself, so that what the
+     *  slot defers waits for it to return. Only called while `isCurrent()`.
+     *  @{ */
+    virtual void beginTask() {}
+    virtual void endTask() {}
+    /** @} */
+
+    /**
+     * @brief Runs @p task, on this thread, once the current task has finished.
+     * @return `false`, without keeping @p task, if the calling thread is not
+     *         running one of this executor's tasks.
+     */
+    virtual bool deferUntilTaskEnds(Task task)
+    {
+        static_cast<void>(task);
+        return false;
+    }
 
     /** @brief Returns `true` if the calling thread is running inside this executor. */
     virtual bool isCurrent() const noexcept = 0;
@@ -116,4 +148,30 @@ protected:
     Executor& operator=(const Executor&) = default;
 };
 
+namespace detail {
+
+// Makes the enclosed code one task of @p executor. Does nothing with nullptr.
+class TaskScope
+{
+public:
+    explicit TaskScope(Executor* executor) : m_executor(executor)
+    {
+        if (m_executor) {
+            m_executor->beginTask();
+        }
+    }
+    ~TaskScope()
+    {
+        if (m_executor) {
+            m_executor->endTask();
+        }
+    }
+    TaskScope(const TaskScope&) = delete;
+    TaskScope& operator=(const TaskScope&) = delete;
+
+private:
+    Executor* m_executor;
+};
+
+}  // namespace detail
 }  // namespace snf

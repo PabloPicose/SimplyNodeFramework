@@ -1,5 +1,6 @@
 #include <SNFCore/Application.h>
 #include <SNFCore/EventLoop.h>
+#include <SNFCore/ThreadPool.h>
 #include <SNFSsl/SslSocket.h>
 #include <arpa/inet.h>
 #include <gtest/gtest.h>
@@ -308,6 +309,57 @@ TEST_F(SslSocketFixture, encryptsTrafficAndCountsPlaintextBytes)
     server.join();
     EXPECT_TRUE(server.gotCloseNotify());
     EXPECT_EQ(server.serverName(), "localhost");
+}
+
+TEST_F(SslSocketFixture, encryptedFollowsTheSocket)
+{
+    ThreadPool pool(1);
+    const std::thread::id worker = pool.workerThreadIds().at(0);
+    std::atomic<bool> ran{false};
+    std::atomic<std::thread::id> ranOn{};
+    TlsServer server(pki().leaf);
+    socket->encrypted.connect([&]() {
+        ranOn = std::this_thread::get_id();
+        ran = true;
+    });
+
+    socket->connectToHostEncrypted("127.0.0.1", server.port(), "localhost");
+    // Encrypted in the I/O phase of a turn: the signal waits for the next one.
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (! socket->isEncrypted() && std::chrono::steady_clock::now() < deadline) {
+        app->loopOnce();
+    }
+    ASSERT_TRUE(socket->isEncrypted()) << errorMessage;
+    ASSERT_FALSE(ran.load());
+
+    ASSERT_TRUE(socket->moveToThread(worker));
+    ASSERT_TRUE(pumpUntil([&]() { return ran.load(); }));
+    EXPECT_EQ(ranOn.load(), worker);
+
+    const NodePtr<SslSocket> alive(socket.get());
+    socket.release()->deleteLater();
+    ASSERT_TRUE(pumpUntil([&]() { return ! alive; }));
+}
+
+TEST_F(SslSocketFixture, errorOccurredFollowsTheSocket)
+{
+    ThreadPool pool(1);
+    const std::thread::id worker = pool.workerThreadIds().at(0);
+    std::atomic<bool> ran{false};
+    std::atomic<std::thread::id> ranOn{};
+    socket->errorOccurred.connect([&](const std::string&) {
+        ranOn = std::this_thread::get_id();
+        ran = true;
+    });
+
+    socket->startClientEncryption("localhost");  // not connected: queues `errorOccurred`
+    ASSERT_TRUE(socket->moveToThread(worker));
+    ASSERT_TRUE(pumpUntil([&]() { return ran.load(); }));
+    EXPECT_EQ(ranOn.load(), worker);
+
+    const NodePtr<SslSocket> alive(socket.get());
+    socket.release()->deleteLater();
+    ASSERT_TRUE(pumpUntil([&]() { return ! alive; }));
 }
 
 TEST_F(SslSocketFixture, transfersLargePayloads)

@@ -88,13 +88,14 @@ void TcpSocket::connectToHost(const HostAddress& hostAddress, std::uint16_t port
 
     close();
 
-    std::string resolveError;
     m_candidates.clear();
-    if (! hostAddress.resolve(port, HostResolveMode::Connect, m_candidates, resolveError)) {
+    auto resolved = hostAddress.resolve(port, HostResolveMode::Connect);
+    if (resolved.isErr()) {
         setStreamState(StreamState::Error);
-        emitErrorOccurred("Failed to resolve host '" + hostAddress.host() + "': " + resolveError);
+        emitErrorOccurred("Failed to resolve host '" + hostAddress.host() + "': " + resolved.error().message);
         return;
     }
+    m_candidates = std::move(resolved).value();
 
     m_nextCandidate = 0;
     connectNextCandidate(EHOSTUNREACH);

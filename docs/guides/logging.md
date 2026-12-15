@@ -152,11 +152,22 @@ auto sink = std::make_shared<snf::RotatingFileLogSink>(options);
 app.logger().addSink(sink);
 ```
 
-A limit set to `0` is disabled. Retention runs at start and after each
-rotation, deletes the oldest rotated files first and never the active one.
-`filePermissions` (default `0644`) sets the mode of the log files; the
-directory permissions follow the umask. Errors do not throw: check
-`sink->errorString()`.
+A limit set to `0` is disabled. A rotated file is named
+`<baseName>_YYYYMMDD_HHMMSS.log` (UTC), with a `_NN` suffix if that name
+exists. An active file left by a previous run is rotated at start; an empty
+one is reused. Retention runs at start and after each rotation. It deletes
+only rotated files of this `baseName`, oldest first (by last write time), and
+never the active one.
+
+`filePermissions` (default `0644`) sets the mode of the log files regardless
+of the umask; the directory permissions follow the umask. Without a
+`formatter` a line is `YYYY-MM-DDTHH:MM:SS.mmm [LEVEL] text` (UTC). A custom
+`formatter` must not log through this sink.
+
+Errors do not throw: they are printed once to stderr and kept in
+`sink->errorString()`. A later success does not clear it, so a non-empty
+string does not mean the sink is failing now; check `isOpen()` for that.
+Opening the file is retried on the next message.
 
 ### Writing a custom sink
 

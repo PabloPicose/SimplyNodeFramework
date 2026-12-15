@@ -7,6 +7,7 @@
  */
 
 #include "SNFCore/Node.h"
+#include "SNFCore/Result.h"
 
 #include <memory>
 #include <string>
@@ -32,6 +33,20 @@ public:
         InvalidOperation
     };
 
+    /**
+     * @brief Why an operation failed.
+     *
+     * `nativeCode` is the code of the engine (`mysql_errno()`, the SQLite extended result code), or 0
+     * if the error does not come from it. It tells apart, for instance, a violated constraint from a
+     * lost connection without parsing `message`.
+     */
+    struct Error
+    {
+        DatabaseError code = DatabaseError::NoError;
+        int nativeCode = 0;
+        std::string message;
+    };
+
     explicit SqlDatabase(Node* parent = nullptr);
     ~SqlDatabase() override;
 
@@ -40,9 +55,10 @@ public:
      *
      * This method attempts to establish a connection to the database.
      *
-     * @return True if the connection is successfully opened, false otherwise.
+     * @return `Ok` if the connection is open, or an `Error` with code `OpenFailed` (empty name, or the
+     *         engine refused; `nativeCode` is the engine's code).
      */
-    virtual bool open() = 0;
+    virtual Result<void, Error> open() = 0;
 
     /**
      * @brief Closes the database connection.
@@ -64,9 +80,10 @@ public:
      * Executes the provided SQL query string on the database.
      *
      * @param sql The SQL query string to execute.
-     * @return True if the query is successfully executed, false otherwise.
+     * @return `Ok`, or an `Error`: `InvalidOperation` if the database is not open, `QueryFailed` if the engine
+     *         rejected the statement (`nativeCode` is the engine's code).
      */
-    bool execute(const std::string& sql);
+    Result<void, Error> execute(const std::string& sql);
 
     /**
      * @brief Rolls back the transaction left open on this connection, if any.
@@ -89,19 +106,26 @@ public:
      */
     const std::string& errorString() const noexcept;
 
+    /** @brief The code of the engine for the last error, or 0. See Error::nativeCode. */
+    int nativeError() const noexcept;
+
 protected:
     void update() override;
 
     virtual std::unique_ptr<SqlQueryDriver> createQueryDriver() = 0;
 
     void clearError() const;
-    void setError(DatabaseError error, std::string errorString) const;
+    void setError(DatabaseError error, std::string errorString, int nativeCode = 0) const;
+
+    /** @brief Records the failure and returns it, for an operation that returns a Result. */
+    Result<void, Error> fail(DatabaseError error, std::string message, int nativeCode = 0) const;
 
 private:
     friend class SqlQuery;
 
     mutable DatabaseError m_lastError = DatabaseError::NoError;
     mutable std::string m_errorString;
+    mutable int m_nativeError = 0;
 };
 
 }  // namespace snf

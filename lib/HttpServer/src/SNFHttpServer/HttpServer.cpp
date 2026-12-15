@@ -67,16 +67,18 @@ HttpResponse redirectToDirectory(const HttpRequest& request)
 
 HttpServer::HttpServer(Node* parent) : HttpServer(std::make_unique<TcpServer>(), parent) {}
 
-HttpServer::HttpServer(std::unique_ptr<TcpServer> server, Node* parent) : Node()
+HttpServer::HttpServer(std::unique_ptr<TcpServer> server, Node* parent) : Node(parent)
 {
-    if (parent)
-        parent->addChild(this);
-
     _tcpServer = std::move(server);
     if (_tcpServer) _tcpServer->setParent(this);
 }
 
-HttpServer::~HttpServer() = default;
+HttpServer::~HttpServer()
+{
+    // The sockets are children and die after this body: their slots must not run.
+    for (auto& [socket, state] : _socketStates)
+        for (Connection& slot : state.slots) slot.disconnect();
+}
 
 void HttpServer::get(const std::string& path, const RequestHandler& handler)
 {
@@ -98,32 +100,34 @@ void HttpServer::upgrade(const std::string& path, const UpgradeHandler& handler)
     _upgradeRoutes[path] = handler;
 }
 
-bool HttpServer::listen(const HostAddress& host, std::uint16_t port)
+Result<void, NetworkError> HttpServer::listen(const HostAddress& host, std::uint16_t port)
 {
     if (!_tcpServer)
     {
-        on_error.emit("HttpServer internal error: TcpServer not initialized");
-        return false;
+        const std::string message = "HttpServer internal error: TcpServer not initialized";
+        on_error.emit(message);
+        return Result<void, NetworkError>::err({NetworkError::Code::Unknown, message, 0});
     }
 
-    // Connect signals
-    _tcpServer->newConnection.connect([this]() { _onNewConnection(); });
-    _tcpServer->errorOccurred.connect([this](const std::string& msg) {
-        on_error.emit(msg);
-    });
+    // Connect signals, once: a second listen() must not double every connection and error.
+    if (!_signalsConnected)
+    {
+        _signalsConnected = true;
+        _tcpServer->newConnection.connect([this]() { _onNewConnection(); });
+        _tcpServer->errorOccurred.connect([this](const std::string& msg) {
+            on_error.emit(msg);
+        });
+    }
 
     // Start listening
-    bool success = _tcpServer->listen(host, port);
-    if (success)
+    // On failure TcpServer has already emitted errorOccurred, which is forwarded to on_error.
+    auto result = _tcpServer->listen(host, port);
+    if (result.isOk())
     {
         on_started.emit(_tcpServer->serverPort());
     }
-    else
-    {
-        on_error.emit("Failed to bind to " + host.host() + ":" + std::to_string(port));
-    }
 
-    return success;
+    return result;
 }
 
 void HttpServer::close()
@@ -146,8 +150,10 @@ void HttpServer::_onNewConnection()
     while (_tcpServer->hasPendingConnections())
     {
         TcpSocket* socket = _tcpServer->nextPendingConnection();
-        if (!socket)
-            continue;
+        if (! socket) break;  // not inside the server's owner: nothing can be taken
+
+        // Ours until it is closed or handed off: it moves and dies with the server.
+        socket->setParent(this);
 
         // Initialize socket state (parser)
         SocketState& state = _socketStates[socket];
@@ -339,6 +345,7 @@ void HttpServer::_handOff(TcpSocket* socket, const UpgradeHandler& handler)
     _socketStates.erase(stateIt);
 
     // Copy: the handler may re-register the route (replacing the stored function).
+    socket->setParent(nullptr);
     UpgradeHandler callback = handler;
     if (!callback)
     {

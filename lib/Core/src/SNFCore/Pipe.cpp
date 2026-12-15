@@ -28,7 +28,7 @@ void Pipe::openForWriting(int fd)
     adoptDescriptor(fd);
 }
 
-bool Pipe::isOpen() const { return streamState() == StreamState::Connected; }
+void Pipe::finish() { applyDisconnectedState(true); }
 
 void Pipe::readPending() { readAvailable(); }
 

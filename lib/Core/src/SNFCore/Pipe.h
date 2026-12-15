@@ -28,7 +28,8 @@ public:
     /** @brief Takes ownership of the write end of a pipe, closing the current descriptor. */
     void openForWriting(int fd);
 
-    bool isOpen() const;
+    /** @brief Closes the descriptor like a peer that went away: the bytes not yet read stay readable. */
+    void finish();
 
     /** @brief Reads what is available now, without waiting for the loop. Call it from the owner. */
     void readPending();

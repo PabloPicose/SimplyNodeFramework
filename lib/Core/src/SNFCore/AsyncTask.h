@@ -3,7 +3,7 @@
 /**
  * @file AsyncTask.h
  * @brief Task node used by AsyncTaskSequence.
- * @ingroup SNFExperimental
+ * @ingroup SNFCore
  */
 
 #include <SNFCore/Connection.h>
@@ -21,7 +21,7 @@ namespace snf {
 
 /**
  * @class AsyncTaskContext
- * @ingroup SNFExperimental
+ * @ingroup SNFCore
  * @brief Typed key/value channel used to pass data between AsyncTask nodes.
  */
 class AsyncTaskContext
@@ -66,7 +66,7 @@ private:
 
 /**
  * @class AsyncTask
- * @ingroup SNFExperimental
+ * @ingroup SNFCore
  * @brief Task node managed by AsyncTaskSequence.
  */
 class AsyncTask
@@ -82,9 +82,18 @@ public:
      */
     AsyncTaskContext execute(const AsyncTaskContext& input);
 
+    /**
+     * @brief Like execute(const AsyncTaskContext&), and also reports this run's own exception in @p error.
+     *
+     * @p error is empty when run() did not throw. Use it when one AsyncTask object may run more than
+     * once at the same time: exception() holds only the last run's exception, @p error is never shared.
+     */
+    AsyncTaskContext execute(const AsyncTaskContext& input, std::exception_ptr& error);
+
     bool hasException() const;
     std::exception_ptr exception() const;
 
+    /** @brief Emitted when a run is over, failed or not. An exception thrown by a handler is discarded. */
     Signal<> finished;
 
 protected:

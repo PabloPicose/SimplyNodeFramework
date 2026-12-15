@@ -45,8 +45,8 @@ public:
      */
     const MySqlDatabase& database() const override;
 
-    /** @brief Opens the current thread's connection. */
-    bool open();
+    /** @brief Opens the current thread's connection. Returns what MySqlDatabase::open() returns. */
+    Result<void, SqlDatabase::Error> open();
 
     /** @brief Closes the current thread's connection if it exists. */
     void close();
@@ -89,7 +89,7 @@ inline const MySqlDatabase& MySqlDatabaseManager::database() const
     return currentDatabase();
 }
 
-inline bool MySqlDatabaseManager::open()
+inline Result<void, SqlDatabase::Error> MySqlDatabaseManager::open()
 {
     return currentDatabase().open();
 }

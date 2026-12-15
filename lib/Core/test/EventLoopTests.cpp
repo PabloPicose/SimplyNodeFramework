@@ -4,6 +4,7 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <cstdio>
 #include <ctime>
 #include <thread>
 
@@ -85,4 +86,18 @@ TEST(EventLoopTests, StopBeforeRunIsNotLost)
     });
     loop.run();
     EXPECT_TRUE(ran);
+}
+
+// epoll refuses regular files.
+TEST(EventLoopTests, FailedRegisterIOLeavesNoWatch)
+{
+    std::FILE* file = std::tmpfile();
+    ASSERT_NE(file, nullptr);
+    const int fd = ::fileno(file);
+    snf::EventLoop loop;
+
+    EXPECT_THROW(loop.registerIO(fd, EPOLLIN, [](std::uint32_t) {}), std::runtime_error);
+    EXPECT_FALSE(loop.hasIOWatch(fd));
+
+    std::fclose(file);
 }

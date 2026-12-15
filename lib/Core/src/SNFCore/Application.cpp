@@ -100,7 +100,10 @@ Application::~Application()
     restoreUnixSignals();
     // Tasks may still post to EventLoops or emit to nodes, so the TaskPool
     // drains and joins first, while the loops and the logger still exist.
+    // Shut down before reset(): while draining, tasks still find the global pools and get a refusal from them.
+    m_taskPool->shutdown();
     m_taskPool.reset();
+    m_threadPool->shutdown();
     m_threadPool.reset();
     snf::profiler::detail::shutdown();
     // Stop the logger after the thread pool so that pool tasks can still log,

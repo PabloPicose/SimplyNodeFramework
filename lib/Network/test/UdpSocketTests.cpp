@@ -9,6 +9,7 @@
 #include <SNFCore/Application.h>
 #include <SNFCore/EventLoop.h>
 #include <SNFCore/Timer.h>
+#include <SNFNetwork/NetworkError.h>
 #include <SNFNetwork/UdpSocket.h>
 
 using namespace snf;
@@ -67,7 +68,7 @@ TEST_F(UdpSocketFixture, bindToLocalhostSucceeds)
     bool hasError = false;
     socket.errorOccurred.connect([&](const std::string&) { hasError = true; });
 
-    socket.bind(HostAddress::LocalHost, 0);
+    ASSERT_TRUE(socket.bind(HostAddress::LocalHost, 0));
 
     EXPECT_EQ(socket.state(), UdpSocketState::Bound);
     EXPECT_GT(socket.boundPort(), 0);
@@ -81,7 +82,7 @@ TEST_F(UdpSocketFixture, bindToAnyIPv4Succeeds)
     bool hasError = false;
     socket.errorOccurred.connect([&](const std::string&) { hasError = true; });
 
-    socket.bind(HostAddress::AnyIPv4, 0);
+    ASSERT_TRUE(socket.bind(HostAddress::AnyIPv4, 0));
 
     EXPECT_EQ(socket.state(), UdpSocketState::Bound);
     EXPECT_GT(socket.boundPort(), 0);
@@ -96,7 +97,7 @@ TEST_F(UdpSocketFixture, bindSpecificPortSucceeds)
     socket.errorOccurred.connect([&](const std::string&) { hasError = true; });
 
     // Try to bind to an ephemeral port, then verify
-    socket.bind(HostAddress::LocalHost, 0);
+    ASSERT_TRUE(socket.bind(HostAddress::LocalHost, 0));
     const std::uint16_t assignedPort = socket.boundPort();
 
     EXPECT_GT(assignedPort, 0);
@@ -123,13 +124,15 @@ TEST_F(UdpSocketFixture, bindToPortInUseFails)
     std::string errorText;
     second.errorOccurred.connect([&](const std::string& error) { errorText = error; });
 
-    const bool ok = second.bind(HostAddress::LocalHost, port);
+    const auto result = second.bind(HostAddress::LocalHost, port);
 
     Timer shutdown;
     armShutdown(shutdown, 50ms);
     app->run();
 
-    EXPECT_FALSE(ok);
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, NetworkError::Code::AddressInUse);
+    EXPECT_EQ(result.error().message, errorText);
     EXPECT_EQ(second.state(), UdpSocketState::Error);
     EXPECT_FALSE(errorText.empty());
     EXPECT_EQ(first.state(), UdpSocketState::Bound);
@@ -196,7 +199,7 @@ TEST_F(UdpSocketFixture, reuseAddressOnlyOnOneSideDoesNotSharePort)
 TEST_F(UdpSocketFixture, sendEmptyDatagramReturnsZero)
 {
     UdpSocket socket;
-    socket.bind(HostAddress::LocalHost, 0);
+    ASSERT_TRUE(socket.bind(HostAddress::LocalHost, 0));
 
     EXPECT_EQ(socket.sendDatagram(std::string(), HostAddress::LocalHost, 1234), 0u);
     EXPECT_EQ(socket.sendDatagram(std::vector<std::uint8_t>{}, HostAddress::LocalHost, 1234), 0u);
@@ -205,7 +208,7 @@ TEST_F(UdpSocketFixture, sendEmptyDatagramReturnsZero)
 TEST_F(UdpSocketFixture, noPendingDatagramInitially)
 {
     UdpSocket socket;
-    socket.bind(HostAddress::LocalHost, 0);
+    ASSERT_TRUE(socket.bind(HostAddress::LocalHost, 0));
 
     EXPECT_FALSE(socket.hasPendingDatagram());
 
@@ -375,6 +378,75 @@ TEST_F(UdpSocketFixture, sendMultipleDatagramsReceiveAll)
 // UdpSocket — multicast group support
 // ============================================================================
 
+TEST_F(UdpSocketFixture, joinMulticastGroupReportsAnUnresolvableGroup)
+{
+    UdpSocket socket;
+    ASSERT_TRUE(socket.bind(HostAddress::AnyIPv4, 0));
+
+    std::string errorText;
+    socket.errorOccurred.connect([&](const std::string& error) { errorText = error; });
+
+    EXPECT_FALSE(socket.joinMulticastGroup(HostAddress("no-such-host.invalid"), HostAddress::AnyIPv4));
+
+    Timer shutdown;
+    armShutdown(shutdown, 50ms);
+    app->run();
+
+    EXPECT_NE(errorText.find("multicast group"), std::string::npos);
+    EXPECT_EQ(socket.state(), UdpSocketState::Bound);
+}
+
+TEST_F(UdpSocketFixture, joinMulticastGroupBeforeBindEmitsAnError)
+{
+    UdpSocket socket;
+    std::string errorText;
+    socket.errorOccurred.connect([&](const std::string& error) { errorText = error; });
+
+    EXPECT_FALSE(socket.joinMulticastGroup(HostAddress("224.0.0.1"), HostAddress::AnyIPv4));
+
+    Timer shutdown;
+    armShutdown(shutdown, 50ms);
+    app->run();
+
+    EXPECT_NE(errorText.find("not bound"), std::string::npos);
+}
+
+TEST_F(UdpSocketFixture, leaveMulticastGroupThatWasNotJoinedEmitsTheSystemError)
+{
+    UdpSocket socket;
+    ASSERT_TRUE(socket.bind(HostAddress::AnyIPv4, 0));
+    std::string errorText;
+    socket.errorOccurred.connect([&](const std::string& error) { errorText = error; });
+
+    EXPECT_FALSE(socket.leaveMulticastGroup(HostAddress("224.0.0.1"), HostAddress::AnyIPv4));
+
+    Timer shutdown;
+    armShutdown(shutdown, 50ms);
+    app->run();
+
+    EXPECT_NE(errorText.find("IP_DROP_MEMBERSHIP"), std::string::npos);
+    EXPECT_EQ(socket.state(), UdpSocketState::Bound);
+}
+
+TEST_F(UdpSocketFixture, sendDatagramTooLargeReportsTheSendError)
+{
+    UdpSocket socket;
+    ASSERT_TRUE(socket.bind(HostAddress::LocalHost, 0));
+
+    std::string errorText;
+    socket.errorOccurred.connect([&](const std::string& error) { errorText = error; });
+
+    const std::vector<std::uint8_t> huge(70000, 0);
+    EXPECT_EQ(socket.sendDatagram(huge, HostAddress::LocalHost, socket.boundPort()), 0u);
+
+    Timer shutdown;
+    armShutdown(shutdown, 50ms);
+    app->run();
+
+    EXPECT_NE(errorText.find("sendto() failed on all candidates"), std::string::npos);
+    EXPECT_NE(errorText.find("Message too long"), std::string::npos);
+}
+
 TEST_F(UdpSocketFixture, joinMulticastGroupIPv4)
 {
     UdpSocket socket;
@@ -452,7 +524,7 @@ TEST_F(UdpSocketFixture, emptyNetworkDatagram)
 TEST_F(UdpSocketFixture, setBlockingFromDifferentThread)
 {
     UdpSocket socket;
-    socket.bind(HostAddress::LocalHost, 0);
+    ASSERT_TRUE(socket.bind(HostAddress::LocalHost, 0));
 
     bool success = true;
     std::thread t([&socket, &success]() {
@@ -476,7 +548,7 @@ TEST_F(UdpSocketFixture, bindFromDifferentThreadExecutesInOwnerLoop)
     std::atomic<bool> bindOk{false};
 
     std::thread worker([&]() {
-        bindOk = socket.bind(HostAddress::LocalHost, 0);
+        bindOk = socket.bind(HostAddress::LocalHost, 0).isOk();
         workerDone = true;
         if (EventLoop* loop = socket.ownerEventLoop()) {
             loop->post([loop]() { loop->stop(); });
@@ -503,10 +575,18 @@ TEST_F(UdpSocketFixture, bindFromDifferentThreadThatTimesOutIsNotAppliedLater)
     UdpSocket socket;
 
     bool bindOk = true;
-    std::thread worker([&]() { bindOk = socket.bind(HostAddress::LocalHost, 0); });
+    NetworkError::Code code = NetworkError::Code::NotConnected;
+    std::thread worker([&]() {
+        const auto result = socket.bind(HostAddress::LocalHost, 0);
+        bindOk = result.isOk();
+        if (result.isErr()) {
+            code = result.error().code;
+        }
+    });
     worker.join();
 
     EXPECT_FALSE(bindOk);
+    EXPECT_EQ(code, NetworkError::Code::Unknown);
 
     app->loopOnce();
 
@@ -608,13 +688,15 @@ TEST_F(UdpSocketFixture, bindInvalidHostEmitsErrorAndSetsErrorState)
     std::string errorText;
     socket.errorOccurred.connect([&](const std::string& error) { errorText = error; });
 
-    const bool ok = socket.bind(HostAddress("%%%invalid-host%%%"), 12345);
+    const auto result = socket.bind(HostAddress("%%%invalid-host%%%"), 12345);
 
     Timer shutdown;
     armShutdown(shutdown, 50ms);
     app->run();
 
-    EXPECT_FALSE(ok);
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, NetworkError::Code::ResolveFailed);
+    EXPECT_NE(result.error().sysError, 0);
     EXPECT_EQ(socket.state(), UdpSocketState::Error);
     EXPECT_FALSE(errorText.empty());
 }
@@ -627,13 +709,14 @@ TEST_F(UdpSocketFixture, bindToUnavailableLocalAddressFails)
     socket.errorOccurred.connect([&](const std::string& error) { errorText = error; });
 
     // TEST-NET-3 address: expected to be non-local on development machines.
-    const bool ok = socket.bind(HostAddress("203.0.113.123"), 34567);
+    const auto result = socket.bind(HostAddress("203.0.113.123"), 34567);
 
     Timer shutdown;
     armShutdown(shutdown, 50ms);
     app->run();
 
-    EXPECT_FALSE(ok);
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, NetworkError::Code::AddressNotAvailable);
     EXPECT_EQ(socket.state(), UdpSocketState::Error);
     EXPECT_FALSE(errorText.empty());
 }

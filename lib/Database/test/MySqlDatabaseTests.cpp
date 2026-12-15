@@ -1150,7 +1150,7 @@ MySqlDatabase* openInStrand(PooledDatabaseHandle& worker, std::chrono::milliseco
         database = new MySqlDatabase(testOptions(), worker.get());
         database->setPingInterval(pingInterval);
         database->setFeatureFlags(features);
-        database->open();
+        EXPECT_TRUE(database->open());
     });
     return database;
 }
@@ -1174,7 +1174,7 @@ TEST_F(MySqlDatabaseTest, PooledNodesUseTheirOwnConnectionsConcurrently)
 
         jobs.push_back(workers.back()->post([worker, &database]() {
             database = new MySqlDatabase(testOptions(), worker);
-            database->open();
+            EXPECT_TRUE(database->open());
         }));
         for (int i = 0; i < kQueries; ++i) {
             jobs.push_back(workers.back()->post([&database, &correct, value = n * 1000 + i]() {
@@ -1381,9 +1381,7 @@ auto runInPool(Application& app, SqlConnectionPool& pool, Node* receiver, Work w
     auto received = std::make_shared<std::optional<SqlPoolResult<T>>>();
     pool.submit(receiver, std::move(work), [received](SqlPoolResult<T> result) { *received = std::move(result); });
     loopUntil(app, [&]() { return received->has_value(); });
-    SqlPoolResult<T> missing;
-    missing.error = "no result";
-    return received->value_or(std::move(missing));
+    return received->has_value() ? std::move(**received) : SqlPoolResult<T>::err("no result");
 }
 
 std::string connectionIdOf(SqlDatabase& database)
@@ -1413,8 +1411,8 @@ TEST_F(MySqlDatabaseTest, PoolRunsConcurrentJobsOnItsOwnConnections)
                 return query.value(1);
             },
             [&](SqlPoolResult<std::string> result) {
-                EXPECT_TRUE(result.ok()) << result.error;
-                connections.insert(result.value.value_or(""));
+                EXPECT_TRUE(result.isOk()) << result.error();
+                connections.insert(result.isOk() ? result.value() : std::string());
                 ++received;
             }));
     }
@@ -1434,17 +1432,17 @@ TEST_F(MySqlDatabaseTest, PoolRollsBackAnUnfinishedTransaction)
     WorkerNode receiver;
     SqlConnectionPool pool(mysqlFactory(), {1, 0});
     const auto abandoned = runInPool(*app, pool, &receiver, [](SqlDatabase& database) {
-        database.execute("START TRANSACTION");
-        database.execute("INSERT INTO pool_items VALUES (1)");
+        EXPECT_TRUE(database.execute("START TRANSACTION"));
+        EXPECT_TRUE(database.execute("INSERT INTO pool_items VALUES (1)"));
         throw std::runtime_error("abandoned");
     });
-    EXPECT_EQ(abandoned.error, "abandoned");
+    EXPECT_EQ(abandoned.error(), "abandoned");
 
     const auto count = runInPool(*app, pool, &receiver, [](SqlDatabase& database) {
         SqlQuery query(database);
         return query.exec("SELECT COUNT(*) FROM pool_items") && query.next() ? query.value(0) : query.errorString();
     });
-    EXPECT_EQ(count.value, "0");
+    EXPECT_EQ(count.value(), "0");
     EXPECT_TRUE(setup.execute("DROP TABLE pool_items")) << setup.errorString();
 }
 
@@ -1454,13 +1452,13 @@ TEST_F(MySqlDatabaseTest, PoolReconnectsALostConnectionBeforeTheNextJob)
     SqlConnectionPool pool(mysqlFactory(), {1, 0});
 
     const auto first = runInPool(*app, pool, &receiver, connectionIdOf);
-    ASSERT_TRUE(first.ok()) << first.error;
-    ASSERT_TRUE(killConnection(*first.value));
+    ASSERT_TRUE(first.isOk()) << first.error();
+    ASSERT_TRUE(killConnection(first.value()));
 
     const auto second = runInPool(*app, pool, &receiver, connectionIdOf);
-    ASSERT_TRUE(second.ok()) << second.error;
-    EXPECT_FALSE(second.value->empty());
-    EXPECT_NE(second.value, first.value);
+    ASSERT_TRUE(second.isOk()) << second.error();
+    EXPECT_FALSE(second.value().empty());
+    EXPECT_NE(second.value(), first.value());
 }
 
 TEST_F(MySqlDatabaseTest, PoolReportsAConnectionThatCannotBeOpened)
@@ -1475,7 +1473,148 @@ TEST_F(MySqlDatabaseTest, PoolReportsAConnectionThatCannotBeOpened)
         ran = true;
         return 0;
     });
-    EXPECT_FALSE(result.ok());
-    EXPECT_NE(result.error, "no result");
+    EXPECT_FALSE(result.isOk());
+    EXPECT_NE(result.error(), "no result");
     EXPECT_FALSE(ran);
+}
+
+TEST_F(MySqlDatabaseTest, ErrorsCarryTheServerCode)
+{
+    MySqlDatabase database(testOptions());
+    if (! database.open()) {
+        GTEST_SKIP() << "MySQL test database is not available: " << database.errorString();
+    }
+    ASSERT_TRUE(resetSchema(database)) << database.errorString();
+    ASSERT_TRUE(database.execute("INSERT INTO users (email, name) VALUES ('a@b.c', 'Ann')").isOk());
+
+    const auto duplicate = database.execute("INSERT INTO users (email, name) VALUES ('a@b.c', 'Bob')");
+    ASSERT_TRUE(duplicate.isErr());
+    EXPECT_EQ(duplicate.error().code, SqlDatabase::DatabaseError::QueryFailed);
+    EXPECT_EQ(duplicate.error().nativeCode, 1062);  // ER_DUP_ENTRY
+
+    const auto missing = database.execute("SELECT * FROM no_such_table");
+    ASSERT_TRUE(missing.isErr());
+    EXPECT_EQ(missing.error().nativeCode, 1146);  // ER_NO_SUCH_TABLE
+
+    SqlQuery query(database);
+    ASSERT_TRUE(query.prepare("INSERT INTO users (email, name) VALUES (?, ?)").isOk());
+    ASSERT_TRUE(query.bindValue(0, Variant(std::string("a@b.c"))));
+    ASSERT_TRUE(query.bindValue(1, Variant(std::string("Cy"))));
+    const auto prepared = query.exec();
+    ASSERT_TRUE(prepared.isErr());
+    EXPECT_EQ(prepared.error().nativeCode, 1062);
+    EXPECT_EQ(query.nativeError(), 1062);
+}
+
+TEST_F(MySqlDatabaseTest, OpenReturnsTheServerCodeOfAWrongPassword)
+{
+    auto options = testOptions();
+    MySqlDatabase probe(options);
+    if (! probe.open()) {
+        GTEST_SKIP() << "MySQL test database is not available: " << probe.errorString();
+    }
+
+    options.password = "definitely-wrong";
+    MySqlDatabase database(options);
+
+    const auto result = database.open();
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, SqlDatabase::DatabaseError::OpenFailed);
+    EXPECT_EQ(result.error().nativeCode, 1045);  // ER_ACCESS_DENIED_ERROR
+}
+
+TEST_F(MySqlDatabaseTest, PingReturnsAResult)
+{
+    MySqlDatabase database(testOptions());
+    EXPECT_EQ(database.ping().error().code, SqlDatabase::DatabaseError::InvalidOperation);
+
+    if (! database.open()) {
+        GTEST_SKIP() << "MySQL test database is not available: " << database.errorString();
+    }
+
+    EXPECT_TRUE(database.ping().isOk());
+}
+
+namespace {
+
+// Opens @p database and kills its server-side connection from another client. False if the server is not
+// there or the user may not kill.
+bool openAndKill(MySqlDatabase& database, std::string& skipReason)
+{
+    if (! database.open()) {
+        skipReason = "MySQL test database is not available: " + database.errorString();
+        return false;
+    }
+
+    SqlQuery idQuery(database);
+    if (! idQuery.exec("SELECT CONNECTION_ID()") || ! idQuery.next()) {
+        skipReason = idQuery.errorString();
+        return false;
+    }
+    const std::string connectionId = idQuery.value(0);
+    idQuery.finish();
+
+    MySqlDatabase killer(testOptions());
+    if (! killer.open() || ! killer.execute("KILL CONNECTION " + connectionId)) {
+        skipReason = "Current MySQL user cannot kill its own test connection";
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+TEST_F(MySqlDatabaseTest, PingOnAKilledConnectionReturnsTheClientErrorCode)
+{
+    MySqlDatabase database(testOptions());
+    std::string skipReason;
+    if (! openAndKill(database, skipReason)) {
+        GTEST_SKIP() << skipReason;
+    }
+
+    const auto result = database.ping();
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, SqlDatabase::DatabaseError::OpenFailed);
+    // CR_SERVER_GONE_ERROR (2006) or CR_SERVER_LOST (2013), depending on when the client notices.
+    EXPECT_TRUE(result.error().nativeCode == 2006 || result.error().nativeCode == 2013) << result.error().nativeCode;
+    EXPECT_EQ(database.nativeError(), result.error().nativeCode);
+    EXPECT_FALSE(result.error().message.empty());
+}
+
+TEST_F(MySqlDatabaseTest, OpenOnAKilledConnectionReconnects)
+{
+    MySqlDatabase database(testOptions());
+    std::string skipReason;
+    if (! openAndKill(database, skipReason)) {
+        GTEST_SKIP() << skipReason;
+    }
+
+    const auto result = database.open();
+
+    EXPECT_TRUE(result.isOk()) << (result.isErr() ? result.error().message : std::string());
+    EXPECT_TRUE(database.isOpen());
+    EXPECT_EQ(database.nativeError(), 0);
+    EXPECT_TRUE(database.execute("SELECT 1").isOk());
+}
+
+TEST_F(MySqlDatabaseTest, SlotMayDeleteTheDatabaseWhileAQueryFailsOnALostConnection)
+{
+    auto* database = new MySqlDatabase(testOptions());
+    NodePtr<MySqlDatabase> watch(database);
+    std::string skipReason;
+    if (! openAndKill(*database, skipReason)) {
+        delete database;
+        GTEST_SKIP() << skipReason;
+    }
+    database->errorOccurred.connect([database](const std::string&) { delete database; });
+
+    {
+        SqlQuery query(*database);
+        const auto result = query.exec("SELECT 1");
+        EXPECT_TRUE(result.isErr());
+    }
+
+    EXPECT_FALSE(watch);
 }

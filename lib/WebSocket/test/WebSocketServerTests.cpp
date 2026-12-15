@@ -1,15 +1,19 @@
-#include <gtest/gtest.h>
-
-#include <chrono>
-#include <string>
-#include <vector>
-
 #include <SNFCore/Application.h>
 #include <SNFCore/EventLoop.h>
+#include <SNFCore/PooledNode.h>
+#include <SNFCore/TaskPool.h>
+#include <SNFCore/ThreadPool.h>
 #include <SNFCore/Timer.h>
 #include <SNFNetwork/TcpSocket.h>
 #include <SNFWebSocket/WebSocket.h>
 #include <SNFWebSocket/WebSocketServer.h>
+#include <gtest/gtest.h>
+
+#include <atomic>
+#include <chrono>
+#include <string>
+#include <thread>
+#include <vector>
 
 using namespace snf;
 using namespace std::chrono_literals;
@@ -59,6 +63,19 @@ void armShutdown(Timer& timer, std::chrono::milliseconds timeout)
 
 }  // namespace
 
+TEST_F(WebSocketServerFixture, ListenOnABusyPortReportsTheCause)
+{
+    WebSocketServer holder;
+    ASSERT_TRUE(holder.listen(HostAddress::LocalHost, 0));
+
+    WebSocketServer server;
+    const auto result = server.listen(HostAddress::LocalHost, holder.serverPort());
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, NetworkError::Code::AddressInUse);
+    EXPECT_FALSE(server.isListening());
+}
+
 TEST_F(WebSocketServerFixture, ClientAndServerCanEchoTextMessage)
 {
     WebSocketServer server;
@@ -74,7 +91,7 @@ TEST_F(WebSocketServerFixture, ClientAndServerCanEchoTextMessage)
         ASSERT_NE(peer, nullptr);
         acceptedSockets.push_back(peer);
         peer->textMessageReceived.connect([peer](const std::string& message) {
-            peer->sendTextMessage(message);
+            EXPECT_TRUE(peer->sendTextMessage(message));
         });
     });
 
@@ -85,7 +102,7 @@ TEST_F(WebSocketServerFixture, ClientAndServerCanEchoTextMessage)
 
     WebSocket client;
     client.connected.connect([&]() {
-        client.sendTextMessage(payload);
+        EXPECT_TRUE(client.sendTextMessage(payload));
     });
     client.textMessageReceived.connect([&](const std::string& message) {
         clientReceived = message;
@@ -122,18 +139,18 @@ TEST_F(WebSocketServerFixture, SupportsEmptyAndMediumTextMessages)
         ASSERT_NE(peer, nullptr);
         acceptedSockets.push_back(peer);
         peer->textMessageReceived.connect([peer](const std::string& message) {
-            peer->sendTextMessage(message);
+            EXPECT_TRUE(peer->sendTextMessage(message));
         });
     });
 
     WebSocket client;
     client.connected.connect([&]() {
-        client.sendTextMessage(messages[0]);
+        EXPECT_TRUE(client.sendTextMessage(messages[0]));
     });
     client.textMessageReceived.connect([&](const std::string& message) {
         echoes.push_back(message);
         if (echoes.size() < messages.size()) {
-            client.sendTextMessage(messages[echoes.size()]);
+            EXPECT_TRUE(client.sendTextMessage(messages[echoes.size()]));
         } else {
             client.close();
             stopLoopFrom(client);
@@ -162,13 +179,13 @@ TEST_F(WebSocketServerFixture, SupportsBinaryMessages)
         ASSERT_NE(peer, nullptr);
         acceptedSockets.push_back(peer);
         peer->binaryMessageReceived.connect([peer](const std::vector<std::uint8_t>& message) {
-            peer->sendBinaryMessage(message);
+            EXPECT_TRUE(peer->sendBinaryMessage(message));
         });
     });
 
     WebSocket client;
     client.connected.connect([&]() {
-        client.sendBinaryMessage(payload);
+        EXPECT_TRUE(client.sendBinaryMessage(payload));
     });
     client.binaryMessageReceived.connect([&](const std::vector<std::uint8_t>& message) {
         echo = message;
@@ -204,7 +221,7 @@ TEST_F(WebSocketServerFixture, QueuedBinaryMessagesArriveInOrder)
         ASSERT_NE(peer, nullptr);
         acceptedSockets.push_back(peer);
         peer->binaryMessageReceived.connect([peer](const std::vector<std::uint8_t>& message) {
-            peer->sendBinaryMessage(message);
+            EXPECT_TRUE(peer->sendBinaryMessage(message));
         });
         peer->errorOccurred.connect([&](const std::string& error) {
             serverError = error;
@@ -262,7 +279,7 @@ TEST_F(WebSocketServerFixture, SupportsPingPong)
 
     WebSocket client;
     client.connected.connect([&]() {
-        client.ping(payload);
+        EXPECT_TRUE(client.ping(payload));
     });
     client.pongReceived.connect([&](const std::vector<std::uint8_t>& message) {
         gotPong = message == payload;
@@ -289,7 +306,7 @@ TEST_F(WebSocketServerFixture, MultipleClientsGetIndependentConnections)
         ASSERT_NE(peer, nullptr);
         acceptedSockets.push_back(peer);
         peer->textMessageReceived.connect([peer](const std::string& message) {
-            peer->sendTextMessage(message);
+            EXPECT_TRUE(peer->sendTextMessage(message));
         });
     });
 
@@ -306,8 +323,8 @@ TEST_F(WebSocketServerFixture, MultipleClientsGetIndependentConnections)
         }
     };
 
-    clientA.connected.connect([&]() { clientA.sendTextMessage("a"); });
-    clientB.connected.connect([&]() { clientB.sendTextMessage("b"); });
+    clientA.connected.connect([&]() { EXPECT_TRUE(clientA.sendTextMessage("a")); });
+    clientB.connected.connect([&]() { EXPECT_TRUE(clientB.sendTextMessage("b")); });
     clientA.textMessageReceived.connect(onEcho);
     clientB.textMessageReceived.connect(onEcho);
 
@@ -444,7 +461,7 @@ TEST_F(WebSocketServerFixture, ServerSendsMessageBeforeClientDoes)
         WebSocket* peer = server.nextPendingConnection();
         ASSERT_NE(peer, nullptr);
         acceptedSockets.push_back(peer);
-        peer->sendTextMessage(greeting);
+        EXPECT_TRUE(peer->sendTextMessage(greeting));
     });
 
     WebSocket client;
@@ -486,7 +503,7 @@ TEST_F(WebSocketServerFixture, ServerPingsClientAutoRespondsWithPong)
             peer->close();
             stopLoopFrom(*peer);
         });
-        peer->ping(pingPayload);
+        EXPECT_TRUE(peer->ping(pingPayload));
     });
 
     WebSocket client;
@@ -517,9 +534,9 @@ TEST_F(WebSocketServerFixture, InterleavedTextAndBinaryMessagesEchoedInOrder)
         ASSERT_NE(peer, nullptr);
         acceptedSockets.push_back(peer);
         peer->textMessageReceived.connect(
-            [peer](const std::string& msg) { peer->sendTextMessage(msg); });
+            [peer](const std::string& msg) { EXPECT_TRUE(peer->sendTextMessage(msg)); });
         peer->binaryMessageReceived.connect(
-            [peer](const std::vector<std::uint8_t>& data) { peer->sendBinaryMessage(data); });
+            [peer](const std::vector<std::uint8_t>& data) { EXPECT_TRUE(peer->sendBinaryMessage(data)); });
     });
 
     WebSocket client;
@@ -547,10 +564,10 @@ TEST_F(WebSocketServerFixture, InterleavedTextAndBinaryMessagesEchoedInOrder)
     client.errorOccurred.connect([&](const std::string&) { stopLoopFrom(client); });
 
     client.connected.connect([&]() {
-        client.sendTextMessage(expectedText[0]);
-        client.sendBinaryMessage(expectedBinary[0]);
-        client.sendTextMessage(expectedText[1]);
-        client.sendBinaryMessage(expectedBinary[1]);
+        EXPECT_TRUE(client.sendTextMessage(expectedText[0]));
+        EXPECT_TRUE(client.sendBinaryMessage(expectedBinary[0]));
+        EXPECT_TRUE(client.sendTextMessage(expectedText[1]));
+        EXPECT_TRUE(client.sendBinaryMessage(expectedBinary[1]));
     });
 
     Timer shutdown;
@@ -577,7 +594,7 @@ TEST_F(WebSocketServerFixture, ClientReconnectsAfterCleanDisconnect)
         ASSERT_NE(peer, nullptr);
         acceptedSockets.push_back(peer);
         peer->textMessageReceived.connect(
-            [peer](const std::string& msg) { peer->sendTextMessage(msg); });
+            [peer](const std::string& msg) { EXPECT_TRUE(peer->sendTextMessage(msg)); });
     });
 
     WebSocket client;
@@ -587,7 +604,7 @@ TEST_F(WebSocketServerFixture, ClientReconnectsAfterCleanDisconnect)
 
     client.connected.connect([&]() {
         ++connectCount;
-        client.sendTextMessage("attempt-" + std::to_string(connectCount));
+        EXPECT_TRUE(client.sendTextMessage("attempt-" + std::to_string(connectCount)));
     });
     client.textMessageReceived.connect([&](const std::string& msg) {
         lastEcho = msg;
@@ -637,7 +654,7 @@ TEST_F(WebSocketServerFixture, ServerBroadcastsToAllConnectedClients)
 
         if (static_cast<int>(acceptedSockets.size()) == N) {
             for (WebSocket* s : acceptedSockets) {
-                s->sendTextMessage(broadcast);
+                EXPECT_TRUE(s->sendTextMessage(broadcast));
             }
         }
     });
@@ -687,7 +704,7 @@ TEST_F(WebSocketServerFixture, MultipleRapidPingsAllPongsReceived)
 
     client.connected.connect([&]() {
         for (const auto& pl : payloads) {
-            client.ping(pl);
+            EXPECT_TRUE(client.ping(pl));
         }
     });
     client.pongReceived.connect([&](const std::vector<std::uint8_t>& p) {
@@ -721,14 +738,14 @@ TEST_F(WebSocketServerFixture, LargeTextMessageRoundTrip)
         ASSERT_NE(peer, nullptr);
         acceptedSockets.push_back(peer);
         peer->textMessageReceived.connect(
-            [peer](const std::string& msg) { peer->sendTextMessage(msg); });
+            [peer](const std::string& msg) { EXPECT_TRUE(peer->sendTextMessage(msg)); });
     });
 
     const std::string payload(64 * 1024, 'x');
     std::string received;
 
     WebSocket client;
-    client.connected.connect([&]() { client.sendTextMessage(payload); });
+    client.connected.connect([&]() { EXPECT_TRUE(client.sendTextMessage(payload)); });
     client.textMessageReceived.connect([&](const std::string& msg) {
         received = msg;
         client.close();
@@ -766,7 +783,7 @@ TEST_F(WebSocketServerFixture, BytesToWriteReportsUnsentData)
         peer = server.nextPendingConnection();
         ASSERT_NE(peer, nullptr);
         acceptedSockets.push_back(peer);
-        peer->sendTextMessage(big);
+        EXPECT_TRUE(peer->sendTextMessage(big));
         pendingAfterSend = peer->bytesToWrite();
     });
 
@@ -787,4 +804,150 @@ TEST_F(WebSocketServerFixture, BytesToWriteReportsUnsentData)
     EXPECT_GT(pendingAfterSend, 0u);
     EXPECT_TRUE(received);
     EXPECT_EQ(peer->bytesToWrite(), 0u) << "everything was delivered";
+}
+
+namespace {
+
+class PooledHolder final : public PooledNode
+{
+};
+
+}  // namespace
+
+// A connection still in its handshake follows the server into the pool.
+TEST_F(WebSocketServerFixture, pendingUpgradesMoveWithTheServer)
+{
+    TaskPool pool(1);
+    auto* holder = new PooledHolder();
+    auto* server = new WebSocketServer(holder);
+    std::atomic<bool> accepted{false};
+    std::atomic<bool> acceptedInThePool{false};
+    server->newConnection.connect([&]() {
+        acceptedInThePool.store(TaskPool::isWorkerThread());
+        accepted.store(true);
+    });
+    ASSERT_TRUE(server->listen(HostAddress::LocalHost, 0));
+
+    const auto waitUntil = [this](const auto& predicate) {
+        const auto deadline = std::chrono::steady_clock::now() + 2s;
+        while (std::chrono::steady_clock::now() < deadline) {
+            app->loopOnce();
+            if (predicate()) {
+                return true;
+            }
+            std::this_thread::sleep_for(1ms);
+        }
+        return false;
+    };
+    const std::size_t idle = app->getAliveNodesCount();
+    auto* client = new TcpSocket(false);
+    client->connectToHost("127.0.0.1", server->serverPort());
+    ASSERT_TRUE(waitUntil(
+        [&]() { return client->state() == TcpSocketState::Connected && app->getAliveNodesCount() > idle + 2; }));
+
+    ASSERT_TRUE(holder->moveToTaskPool(&pool));
+    pool.waitForDone();
+    client->write(
+        std::string("GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                    "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"));
+
+    ASSERT_TRUE(waitUntil([&]() { return accepted.load(); }));
+    EXPECT_TRUE(acceptedInThePool.load());
+    holder->deleteLater();
+    pool.waitForDone();
+}
+
+// The listening socket moves too: later connections are accepted in the pool.
+TEST_F(WebSocketServerFixture, theListenerMovesWithTheServer)
+{
+    TaskPool pool(1);
+    auto* holder = new PooledHolder();
+    auto* server = new WebSocketServer(holder);
+    std::atomic<bool> accepted{false};
+    std::atomic<bool> acceptedInThePool{false};
+    server->newConnection.connect([&]() {
+        acceptedInThePool.store(TaskPool::isWorkerThread());
+        accepted.store(true);
+    });
+    ASSERT_TRUE(server->listen(HostAddress::LocalHost, 0));
+    const std::uint16_t port = server->serverPort();
+    ASSERT_TRUE(holder->moveToTaskPool(&pool));
+    pool.waitForDone();
+
+    WebSocket client;
+    client.connectToHost(HostAddress("127.0.0.1"), port);
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (! accepted.load() && std::chrono::steady_clock::now() < deadline) {
+        app->loopOnce();
+        std::this_thread::sleep_for(1ms);
+    }
+
+    ASSERT_TRUE(accepted.load());
+    EXPECT_TRUE(acceptedInThePool.load());
+    holder->deleteLater();
+    pool.waitForDone();
+}
+
+// Frames that arrive with the upgrade request are handled in a later turn, on
+// whatever owns the WebSocket then.
+TEST_F(WebSocketServerFixture, earlyFramesFollowTheWebSocket)
+{
+    ThreadPool pool(1);
+    const std::thread::id worker = pool.workerThreadIds().at(0);
+    auto* server = new WebSocketServer();
+    std::atomic<bool> received{false};
+    std::atomic<bool> receivedOnWorker{false};
+    WebSocket* peer = nullptr;
+    server->newConnection.connect([&]() {
+        peer = server->nextPendingConnection();
+        peer->textMessageReceived.connect([&](const std::string&) {
+            receivedOnWorker.store(std::this_thread::get_id() == worker);
+            received.store(true);
+        });
+        EXPECT_TRUE(peer->moveToThread(worker));
+    });
+    ASSERT_TRUE(server->listen(HostAddress::LocalHost, 0));
+    auto* client = new TcpSocket(false);
+    client->connectToHost("127.0.0.1", server->serverPort());
+
+    std::string request =
+        "GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
+    // A masked text frame "hi", with a zero mask.
+    request += std::string("\x81\x82\x00\x00\x00\x00hi", 8);
+    client->write(request);
+
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (! received.load() && std::chrono::steady_clock::now() < deadline) {
+        app->loopOnce();
+        std::this_thread::sleep_for(1ms);
+    }
+    ASSERT_TRUE(received.load());
+    EXPECT_TRUE(receivedOnWorker.load());
+    peer->deleteLater();
+    pool.shutdown();
+}
+
+// Its worker is gone when the Application destroys it, still open.
+TEST_F(WebSocketServerFixture, anOpenWebSocketLeftOnAStoppedWorkerIsDestroyedCleanly)
+{
+    ThreadPool pool(1);
+    auto* server = new WebSocketServer();
+    bool moved = false;
+    server->newConnection.connect([&]() {
+        WebSocket* peer = server->nextPendingConnection();
+        moved = peer->moveToThread(pool.workerThreadIds().at(0)).isOk();
+    });
+    ASSERT_TRUE(server->listen(HostAddress::LocalHost, 0));
+    auto* client = new WebSocket();  // destroyed by the Application, like the rest
+    client->connectToHost(HostAddress("127.0.0.1"), server->serverPort());
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (! moved && std::chrono::steady_clock::now() < deadline) {
+        app->loopOnce();
+    }
+    ASSERT_TRUE(moved);
+
+    pool.shutdown();
+    delete app;  // destroys the worker's loop, and the WebSocket with it
+    app = nullptr;
 }

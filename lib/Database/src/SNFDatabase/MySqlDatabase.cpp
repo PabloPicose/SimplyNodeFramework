@@ -324,6 +324,11 @@ public:
         return m_errorString;
     }
 
+    int nativeError() const noexcept override
+    {
+        return m_nativeError;
+    }
+
 private:
     static void bindParameter(const Variant& value, MYSQL_BIND& bind, ParameterBuffer& buffer)
     {
@@ -505,7 +510,7 @@ private:
 
     bool failure(unsigned int error, const std::string& message)
     {
-        setError(SqlDatabase::DatabaseError::QueryFailed, message);
+        setError(SqlDatabase::DatabaseError::QueryFailed, message, static_cast<int>(error));
         if (isConnectionError(error)) {
             m_database.handleConnectionLost(message);
         }
@@ -526,12 +531,14 @@ private:
     {
         m_lastError = SqlDatabase::DatabaseError::NoError;
         m_errorString.clear();
+        m_nativeError = 0;
     }
 
-    void setError(SqlDatabase::DatabaseError error, std::string errorString)
+    void setError(SqlDatabase::DatabaseError error, std::string errorString, int nativeCode = 0)
     {
         m_lastError = error;
         m_errorString = std::move(errorString);
+        m_nativeError = nativeCode;
     }
 
 private:
@@ -546,6 +553,7 @@ private:
     std::vector<std::optional<std::string>> m_row;
     SqlDatabase::DatabaseError m_lastError = SqlDatabase::DatabaseError::NoError;
     std::string m_errorString;
+    int m_nativeError = 0;
 };
 
 MySqlDatabase::MySqlDatabase(Node* parent)
@@ -696,26 +704,25 @@ bool MySqlDatabase::testFeature(FeatureFlag feature) const noexcept
     return hasFeature(feature);
 }
 
-bool MySqlDatabase::open()
+Result<void, SqlDatabase::Error> MySqlDatabase::open()
 {
     if (isOpen()) {
         MYSQL* database = static_cast<MYSQL*>(handle());
         if (database != nullptr && mysql_ping(database) == 0) {
             clearError();
             configurePingTimer();
-            return true;
+            return Result<void, Error>::ok();
         }
 
         const std::string message = mysqlError(database, "MySQL ping failed");
-        setError(DatabaseError::OpenFailed, message);
+        setError(DatabaseError::OpenFailed, message, database != nullptr ? static_cast<int>(mysql_errno(database)) : 0);
         closeHandle(true);
     }
 
     closeHandle(false);
 
     if (m_options.databaseName.empty()) {
-        setError(DatabaseError::OpenFailed, "MySQL database name is empty");
-        return false;
+        return fail(DatabaseError::OpenFailed, "MySQL database name is empty");
     }
 
     // mysql_init() initializes the library on first use, but that is not thread-safe.
@@ -724,8 +731,8 @@ bool MySqlDatabase::open()
 
     MYSQL* database = mysql_init(nullptr);
     if (database == nullptr) {
-        setError(DatabaseError::OpenFailed, "Failed to initialize MySQL connection");
-        return false;
+        errorOccurred.emit("Failed to initialize MySQL connection");
+        return fail(DatabaseError::OpenFailed, "Failed to initialize MySQL connection");
     }
 
     const bool reconnect = false;
@@ -752,10 +759,10 @@ bool MySqlDatabase::open()
         == nullptr)
     {
         const std::string message = mysqlError(database, "Failed to open MySQL database");
+        const int nativeCode = static_cast<int>(mysql_errno(database));
         mysql_close(database);
-        setError(DatabaseError::OpenFailed, message);
         errorOccurred.emit(message);
-        return false;
+        return fail(DatabaseError::OpenFailed, message, nativeCode);
     }
 
     mysql_set_character_set(database, "utf8mb4");
@@ -765,7 +772,7 @@ bool MySqlDatabase::open()
     clearError();
     connectionChanged.emit(true);
     configurePingTimer();
-    return true;
+    return Result<void, Error>::ok();
 }
 
 void MySqlDatabase::close()
@@ -789,26 +796,25 @@ bool MySqlDatabase::rollbackIfInTransaction()
         return true;
     }
 
-    return execute("ROLLBACK");
+    return execute("ROLLBACK").isOk();
 }
 
-bool MySqlDatabase::ping()
+Result<void, SqlDatabase::Error> MySqlDatabase::ping()
 {
     MYSQL* database = static_cast<MYSQL*>(handle());
     if (database == nullptr) {
-        setError(DatabaseError::InvalidOperation, "MySQL database is not open");
-        return false;
+        return fail(DatabaseError::InvalidOperation, "MySQL database is not open");
     }
 
     if (mysql_ping(database) == 0) {
         clearError();
-        return true;
+        return Result<void, Error>::ok();
     }
 
     const std::string message = mysqlError(database, "MySQL ping failed");
-    setError(DatabaseError::OpenFailed, message);
+    const int nativeCode = static_cast<int>(mysql_errno(database));
     handleConnectionLost(message);
-    return false;
+    return fail(DatabaseError::OpenFailed, message, nativeCode);
 }
 
 std::unique_ptr<SqlQueryDriver> MySqlDatabase::createQueryDriver()
@@ -858,7 +864,7 @@ void MySqlDatabase::onPingTimeout()
         return;
     }
 
-    ping();
+    (void)ping();  // a failure is reported through errorOccurred
 }
 
 void MySqlDatabase::handleConnectionLost(std::string errorString)
@@ -871,7 +877,7 @@ void MySqlDatabase::handleConnectionLost(std::string errorString)
     errorOccurred.emit(errorString);
 
     if (hasFeature(AutoReconnect)) {
-        open();
+        (void)open();  // a failure is reported through errorOccurred
     }
 }
 

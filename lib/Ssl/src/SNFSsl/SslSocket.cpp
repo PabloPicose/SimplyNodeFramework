@@ -401,12 +401,8 @@ void SslSocket::finishHandshake()
         writeRaw(encrypt(pending.data(), pending.size()));
     }
 
-    if (Executor* owner = ownerExecutor()) {
-        owner->post([self]() {
-            if (self) {
-                self->encrypted.emit();
-            }
-        });
+    if (ownerExecutor()) {
+        detail::postToNodeOwner(self, [](SslSocket& socket) { socket.encrypted.emit(); });
     } else {
         encrypted.emit();
     }
@@ -624,11 +620,9 @@ void SslSocket::fail(const std::string& message)
 
 void SslSocket::reportError(std::string message)
 {
-    if (Executor* owner = ownerExecutor()) {
-        owner->post([self = NodePtr<SslSocket>(this), message = std::move(message)]() {
-            if (self) {
-                self->errorOccurred.emit(message);
-            }
+    if (ownerExecutor()) {
+        detail::postToNodeOwner(NodePtr<SslSocket>(this), [message = std::move(message)](SslSocket& socket) {
+            socket.errorOccurred.emit(message);
         });
         return;
     }

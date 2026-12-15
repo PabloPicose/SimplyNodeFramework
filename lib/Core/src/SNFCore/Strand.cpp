@@ -37,6 +37,8 @@ private:
 
 Strand* Strand::acquire(TaskPool& pool) { return pool.acquireStrand(); }
 
+bool Strand::reserve(Strand* strand) { return strand->m_pool.reserveStrand(strand); }
+
 void Strand::release(Strand* strand)
 {
     if (strand) {
@@ -93,7 +95,7 @@ bool Strand::isActive() const noexcept { return m_active.load(std::memory_order_
 
 bool Strand::isRetired() const noexcept { return m_retired.load(std::memory_order_acquire); }
 
-void Strand::enqueueDelete(Node* node) { m_pendingDeletes.push_back(node); }
+void Strand::enqueueDelete(Node* node) { m_pendingDeletes.push_back({node, node->lifetimeBlock()}); }
 
 void Strand::addNode(Node* /*node*/) { m_nodeCount.fetch_add(1, std::memory_order_acq_rel); }
 
@@ -134,14 +136,47 @@ void Strand::runPendingDeletes()
     // Destructors may deleteLater() other nodes of this strand: loop until
     // nothing is left.
     while (! m_pendingDeletes.empty()) {
-        std::vector<Node*> deletes;
+        std::vector<PendingDelete> deletes;
         deletes.swap(m_pendingDeletes);
-        for (Node* node : deletes) {
-            if (NodePtr<Node> alive(node); alive) {
-                delete node;
+        for (const PendingDelete& pending : deletes) {
+            // A node that moved away is deleted by its new owner.
+            // One still in transit is queued again when it arrives.
+            if (pending.block->alive.load(std::memory_order_acquire) &&
+                pending.block->owner.load(std::memory_order_acquire) == this &&
+                ! pending.block->inTransit.load(std::memory_order_acquire)) {
+                delete pending.node;
             }
         }
     }
+}
+
+bool Strand::deferUntilTaskEnds(Task task)
+{
+    if (! isCurrent() || ! m_inTask) {
+        return false;
+    }
+    m_afterTask.push_back(std::move(task));
+    return true;
+}
+
+template <typename Work>
+void Strand::runTask(Work&& work)
+{
+    struct Scope {
+        Strand& strand;
+        ~Scope()
+        {
+            strand.m_inTask = false;
+            std::vector<Task> after;
+            after.swap(strand.m_afterTask);
+            for (Task& task : after) {
+                task();
+            }
+        }
+    };
+    m_inTask = true;
+    const Scope scope{*this};
+    work();
 }
 
 void Strand::drain()
@@ -162,7 +197,7 @@ void Strand::drain()
             // Caught here, not by the pool: an escaping exception would leave
             // m_scheduled set and the strand would never run again.
             try {
-                task();
+                runTask(task);
             } catch (const std::exception& error) {
                 sError() << "Strand: task threw an exception: " << error.what();
             } catch (...) {
@@ -170,7 +205,7 @@ void Strand::drain()
             }
         }
 
-        runPendingDeletes();
+        runTask([this]() { runPendingDeletes(); });
     }
 
     bool more = false;
@@ -192,7 +227,7 @@ void Strand::drain()
 
 bool Strand::isRecyclable() const
 {
-    if (m_free || m_reserved || m_nodeCount.load(std::memory_order_acquire) != 0) {
+    if (m_free || ! m_reservedBy.empty() || m_nodeCount.load(std::memory_order_acquire) != 0) {
         return false;
     }
     std::lock_guard<std::mutex> lock(m_mutex);
@@ -218,6 +253,8 @@ void Strand::destroyRemainingNodes()
     m_retired.store(true, std::memory_order_release);
     std::lock_guard<std::mutex> lock(m_mutex);
     m_queue.clear();
+    m_scheduled = false;
+    m_active.store(false, std::memory_order_release);
 }
 
 }  // namespace snf::detail

@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <deque>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 namespace snf {
@@ -51,7 +52,13 @@ public:
      */
     static Strand* acquire(TaskPool& pool);
 
-    /** @brief Drops the reservation taken by acquire(). */
+    /**
+     * @brief Reserves a strand already in use, to move more nodes onto it.
+     * @return `false` if its pool no longer accepts work.
+     */
+    static bool reserve(Strand* strand);
+
+    /** @brief Drops one reservation taken by acquire() or reserve(). */
     static void release(Strand* strand);
 
     /** @brief Returns the strand whose work the calling thread runs, or `nullptr`. */
@@ -72,6 +79,7 @@ public:
     // ── Executor ────────────────────────────────────────────────────────────
     void post(Task task) override;
     bool isCurrent() const noexcept override;
+    bool deferUntilTaskEnds(Task task) override;
     bool isActive() const noexcept override;
     bool isRetired() const noexcept override;
     void enqueueDelete(Node* node) override;
@@ -101,6 +109,10 @@ private:
 
     void runPendingDeletes();
 
+    // Runs one piece of work, then whatever it left for when it ended.
+    template <typename Work>
+    void runTask(Work&& work);
+
     // Under the pool's strand mutex: true if it can be recycled right now.
     bool isRecyclable() const;
 
@@ -109,7 +121,9 @@ private:
     mutable std::mutex m_mutex;
     std::deque<Task> m_queue;
     std::vector<Node*> m_rootNodes;
-    std::vector<Node*> m_pendingDeletes;  // only touched inside the strand
+    std::vector<PendingDelete> m_pendingDeletes;  // only touched inside the strand
+    bool m_inTask = false;                        // only touched inside the strand
+    std::vector<Task> m_afterTask;                // only touched inside the strand
     bool m_scheduled = false;             // a drain is queued or running
 
     std::atomic<bool> m_active{false};  // mirrors m_scheduled for lock-free reads
@@ -117,7 +131,7 @@ private:
     std::atomic<std::size_t> m_nodeCount{0};
 
     // Guarded by the pool's strand mutex.
-    bool m_reserved = false;
+    std::vector<std::thread::id> m_reservedBy;  // one entry per reservation
     bool m_free = false;
 };
 

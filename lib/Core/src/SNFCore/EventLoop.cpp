@@ -55,18 +55,19 @@ bool EventLoop::isRetired() const noexcept { return m_retired.load(std::memory_o
 
 void EventLoop::enqueueDelete(Node* node)
 {
+    std::shared_ptr<NodeLifetimeBlock> block = node->lifetimeBlock();
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         // Idempotent: prevent the same node from appearing in the queue twice.
         // This covers the case where deleteLater() is called more than once on
-        // the same node. Without this guard, the second processing attempt would
-        // construct NodePtr(node) on already-freed memory.
-        for (const Node* queued : m_nodesToDelete) {
-            if (queued == node) {
+        // the same node. Compared by lifetime block: a new node may reuse the
+        // address of a queued one that was deleted directly.
+        for (const detail::PendingDelete& queued : m_nodesToDelete) {
+            if (queued.block == block) {
                 return;
             }
         }
-        m_nodesToDelete.push_back(node);
+        m_nodesToDelete.push_back({node, std::move(block)});
         m_ioPoller->wakeUp();
     }
 }
@@ -174,6 +175,36 @@ void EventLoop::stop()
     m_ioPoller->wakeUp();
 }
 
+bool EventLoop::deferUntilTaskEnds(Task task)
+{
+    if (! isInThisThread() || m_dispatching == 0) {
+        return false;
+    }
+    m_afterTask.push_back(std::move(task));
+    return true;
+}
+
+void EventLoop::beginTask() { ++m_dispatching; }
+
+void EventLoop::endTask()
+{
+    if (--m_dispatching == 0) {
+        std::vector<Task> after;
+        after.swap(m_afterTask);
+        for (Task& task : after) {
+            task();
+        }
+    }
+}
+
+// Runs one piece of work, then whatever it left for when it ended.
+template <typename Work>
+void EventLoop::dispatch(Work&& work)
+{
+    const detail::TaskScope scope(this);
+    work();
+}
+
 void EventLoop::runPendingWork()
 {
     snf::profiler::detail::onEventLoopProcessingBegin();
@@ -182,21 +213,24 @@ void EventLoop::runPendingWork()
     // Drain task queue.
     Task task;
     while (popNextTask(task)) {
-        task();
+        dispatch(task);
         m_timeLapse->touch();
     }
 
     // Drain deferred deletes.
-    for (Node* node : takePendingDeletes()) {
-        NodePtr nodePtr(node);
-        if (nodePtr) {
-            delete node;
+    for (const detail::PendingDelete& pending : takePendingDeletes()) {
+        // A node that moved away is deleted by its new owner.
+        // One still in transit is queued again when it arrives.
+        if (pending.block->alive.load(std::memory_order_acquire) &&
+            pending.block->owner.load(std::memory_order_acquire) == this &&
+            ! pending.block->inTransit.load(std::memory_order_acquire)) {
+            dispatch([&pending]() { delete pending.node; });
             m_timeLapse->touch();
         }
     }
 
     // Fire any timers whose deadline has passed.
-    dispatchDueTimers();
+    dispatch([this]() { dispatchDueTimers(); });
 
     // Deliver ready I/O.
     for (const ReadyIOEntry& readyIO : pollReadyIO()) {
@@ -211,7 +245,7 @@ void EventLoop::runPendingWork()
             callback = it->second.callback;
         }
         if (callback) {
-            callback(readyIO.events);
+            dispatch([&]() { callback(readyIO.events); });
             m_timeLapse->touch();
         }
     }
@@ -223,7 +257,7 @@ void EventLoop::runPendingWork()
         roots = m_rootNodes;
     }
     for (Node* node : roots) {
-        node->run();
+        dispatch([node]() { node->run(); });
         m_timeLapse->touch();
     }
 
@@ -376,7 +410,13 @@ void EventLoop::registerIO(int fd, std::uint32_t events, std::function<void(std:
         m_ioWatches[fd] = IOWatchEntry{events, std::move(callback), ++m_ioGeneration};
     }
 
-    m_ioPoller->addOrUpdate(fd, events);
+    try {
+        m_ioPoller->addOrUpdate(fd, events);
+    } catch (...) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_ioWatches.erase(fd);
+        throw;
+    }
 }
 
 void EventLoop::modifyIO(int fd, std::uint32_t events)
@@ -447,10 +487,10 @@ bool EventLoop::popNextTask(Task& task)
     return true;
 }
 
-std::vector<Node*> EventLoop::takePendingDeletes()
+std::vector<detail::PendingDelete> EventLoop::takePendingDeletes()
 {
     std::lock_guard<std::mutex> lock(m_mutex);
-    std::vector<Node*> nodesToDelete;
+    std::vector<detail::PendingDelete> nodesToDelete;
     nodesToDelete.swap(m_nodesToDelete);
     return nodesToDelete;
 }

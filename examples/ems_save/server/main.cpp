@@ -97,8 +97,8 @@ int main(int argc, char** argv)
     std::cout << "Serving web assets from: " << webRoot << "\n";
     httpServer.serve_static("/", webRoot);
 
-    if (!httpServer.listen(HostAddress::AnyIPv4, kHttpPort)) {
-        std::cerr << "Failed to start HTTP server on port " << kHttpPort << "\n";
+    if (const auto listening = httpServer.listen(HostAddress::AnyIPv4, kHttpPort); listening.isErr()) {
+        std::cerr << "Failed to start HTTP server on port " << kHttpPort << ": " << listening.error().message << "\n";
         return 1;
     }
 
@@ -117,7 +117,9 @@ int main(int argc, char** argv)
             std::cout << "WS    client connected: " << peer << "\n";
 
             // Send the full payload as a single binary message.
-            ws->sendBinaryMessage(payload);
+            if (const auto sent = ws->sendBinaryMessage(payload); sent.isErr()) {
+                std::cerr << "WS    send failed: " << sent.error().message << "\n";
+            }
             std::cout << "WS    sent " << payload.size() << " bytes to " << peer << "\n";
         }
     });
@@ -126,8 +128,8 @@ int main(int argc, char** argv)
         std::cerr << "WebSocket server error: " << e << "\n";
     });
 
-    if (!wsServer.listen(HostAddress::AnyIPv4, kWsPort)) {
-        std::cerr << "Failed to start WebSocket server on port " << kWsPort << "\n";
+    if (const auto listening = wsServer.listen(HostAddress::AnyIPv4, kWsPort); listening.isErr()) {
+        std::cerr << "Failed to start WebSocket server on port " << kWsPort << ": " << listening.error().message << "\n";
         return 1;
     }
     std::cout << "WS    listening on ws://127.0.0.1:" << kWsPort << "\n";

@@ -4,6 +4,7 @@
 #include "SNFCore/Executor.h"
 #include "SNFCore/NodePtr.h"
 #include "SNFNetwork/HostAddress.h"
+#include "SNFNetwork/OwnerCall.h"
 
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -17,6 +18,7 @@
 #include <condition_variable>
 #include <cstring>
 #include <memory>
+#include <optional>
 
 namespace snf {
 
@@ -97,53 +99,6 @@ std::string destinationOf(msghdr& message)
     return {};
 }
 
-template <typename Fn>
-bool invokeOnOwnerThreadAndWait(Executor* owner, Fn&& fn, bool fallback = false)
-{
-    if (! owner) {
-        return fallback;
-    }
-
-    // Shared with the posted task, which may outlive this call: if the owner
-    // does not pick the task up in time we return and the task, when it
-    // eventually runs, must not touch this stack frame.
-    struct State {
-        std::mutex mutex;
-        std::condition_variable cv;
-        bool started = false;
-        bool done = false;
-        bool abandoned = false;
-        bool result = false;
-    };
-    auto state = std::make_shared<State>();
-
-    owner->post([state, fn = std::forward<Fn>(fn)]() mutable {
-        {
-            std::lock_guard<std::mutex> lock(state->mutex);
-            if (state->abandoned) {
-                // The caller already gave up and reported failure.
-                return;
-            }
-            state->started = true;
-        }
-        const bool result = fn();
-        std::lock_guard<std::mutex> lock(state->mutex);
-        state->result = result;
-        state->done = true;
-        state->cv.notify_one();
-    });
-
-    std::unique_lock<std::mutex> lock(state->mutex);
-    if (! state->cv.wait_for(lock, std::chrono::seconds(2), [&]() { return state->started || state->done; })) {
-        // Not started in time: drop the request so it is never applied later.
-        state->abandoned = true;
-        return fallback;
-    }
-    // Already running on the owner thread: wait for the real result.
-    state->cv.wait(lock, [&]() { return state->done; });
-    return state->result;
-}
-
 }  // namespace
 
 UdpSocket::UdpSocket(bool blocking, Node* parent) : IOEvent(parent), m_blocking(blocking)
@@ -194,25 +149,30 @@ bool UdpSocket::reuseAddress() const
     return m_reuseAddress;
 }
 
-bool UdpSocket::bind(const HostAddress& hostAddress, std::uint16_t port)
+Result<void, NetworkError> UdpSocket::bind(const HostAddress& hostAddress, std::uint16_t port)
 {
+    using Res = Result<void, NetworkError>;
     if (Executor* owner = ownerExecutor(); owner && !owner->isCurrent()) {
-        return invokeOnOwnerThreadAndWait(
+        return detail::invokeOnOwnerThreadAndWait<Res>(
             owner,
             [self = NodePtr<UdpSocket>(this), hostAddress, port]() {
-                return self ? self->bind(hostAddress, port) : false;
+                return self ? self->bind(hostAddress, port)
+                            : Res::err({NetworkError::Code::NotConnected, "The socket no longer exists", 0});
             },
-            false);
+            Res::err({NetworkError::Code::Unknown, "The owner thread did not run bind() in time", 0}));
     }
 
     transitionToUnbound();
 
-    std::vector<sockaddr_storage> candidates;
-    std::string resolveError;
-    if (!hostAddress.resolve(port, HostResolveMode::Bind, candidates, resolveError)) {
-        failWithErrno("Failed to resolve bind address", EHOSTUNREACH);
-        return false;
+    auto resolved = hostAddress.resolve(port, HostResolveMode::Bind);
+    if (resolved.isErr()) {
+        NetworkError error = resolved.error();
+        error.message = "Failed to resolve bind address: " + error.message;
+        transitionToError();
+        emitErrorOccurred(error.message);
+        return Res::err(std::move(error));
     }
+    const std::vector<sockaddr_storage> candidates = std::move(resolved).value();
 
     int lastError = EHOSTUNREACH;
 
@@ -264,15 +224,17 @@ bool UdpSocket::bind(const HostAddress& hostAddress, std::uint16_t port)
             }
 
             applyBoundState();
-            return true;
+            return Res::ok();
         }
 
         lastError = errno;
         setDescriptor(-1);
     }
 
-    failWithErrno("bind() failed", lastError);
-    return false;
+    NetworkError error = NetworkError::fromErrno(lastError, "bind() failed");
+    transitionToError();
+    emitErrorOccurred(error.message);
+    return Res::err(std::move(error));
 }
 
 void UdpSocket::close()
@@ -337,20 +299,28 @@ std::size_t UdpSocket::sendDatagram(Span<const std::byte> data,
         }
     }
 
-    std::vector<sockaddr_storage> candidates;
-    std::string resolveError;
-    if (!destAddress.resolve(destPort, HostResolveMode::Connect, candidates, resolveError)) {
-        failWithErrno("Failed to resolve destination address", EHOSTUNREACH);
+    auto resolved = destAddress.resolve(destPort, HostResolveMode::Connect);
+    if (resolved.isErr()) {
+        transitionToError();
+        emitErrorOccurred("Failed to resolve destination address: " + resolved.error().message);
         return 0;
     }
+    const std::vector<sockaddr_storage> candidates = std::move(resolved).value();
 
+    NetworkError lastError{NetworkError::Code::SendFailed, "No address candidates", 0};
     for (const sockaddr_storage& candidate : candidates) {
-        if (sendDatagramToAddress(data, candidate)) {
+        auto sent = sendDatagramToAddress(data, candidate);
+        if (sent.isOk()) {
             return data.size();
         }
+        lastError = sent.error();
     }
 
-    failWithErrno("sendto() failed on all candidates", errno);
+    // A full send buffer is momentary: the datagram is lost but the socket stays usable.
+    if (lastError.code != NetworkError::Code::WouldBlock) {
+        transitionToError();
+    }
+    emitErrorOccurred("sendto() failed on all candidates: " + lastError.message);
     return 0;
 }
 
@@ -381,7 +351,7 @@ NetworkDatagram UdpSocket::pendingDatagram()
 bool UdpSocket::joinMulticastGroup(const HostAddress& groupAddress, const HostAddress& interfaceAddress)
 {
     if (Executor* owner = ownerExecutor(); owner && !owner->isCurrent()) {
-        return invokeOnOwnerThreadAndWait(
+        return detail::invokeOnOwnerThreadAndWait(
             owner,
             [self = NodePtr<UdpSocket>(this), groupAddress, interfaceAddress]() {
                 return self ? self->joinMulticastGroup(groupAddress, interfaceAddress) : false;
@@ -391,24 +361,24 @@ bool UdpSocket::joinMulticastGroup(const HostAddress& groupAddress, const HostAd
 
     const int fd = descriptor();
     if (fd < 0) {
+        emitErrorOccurred("Cannot change a multicast group: the socket is not bound");
         return false;
     }
 
-    std::vector<sockaddr_storage> groupCandidates;
-    std::vector<sockaddr_storage> interfaceCandidates;
-    std::string unused;
-
-    if (!groupAddress.resolve(0, HostResolveMode::Connect, groupCandidates, unused)) {
+    auto groupResolved = groupAddress.resolve(0, HostResolveMode::Connect);
+    if (groupResolved.isErr()) {
+        emitErrorOccurred("Failed to resolve multicast group: " + groupResolved.error().message);
         return false;
     }
 
-    if (!interfaceAddress.resolve(0, HostResolveMode::Bind, interfaceCandidates, unused)) {
+    auto interfaceResolved = interfaceAddress.resolve(0, HostResolveMode::Bind);
+    if (interfaceResolved.isErr()) {
+        emitErrorOccurred("Failed to resolve multicast interface: " + interfaceResolved.error().message);
         return false;
     }
 
-    if (groupCandidates.empty() || interfaceCandidates.empty()) {
-        return false;
-    }
+    const std::vector<sockaddr_storage>& groupCandidates = groupResolved.value();
+    const std::vector<sockaddr_storage>& interfaceCandidates = interfaceResolved.value();
 
     const sockaddr_storage& group = groupCandidates[0];
     const sockaddr_storage& iface = interfaceCandidates[0];
@@ -422,6 +392,7 @@ bool UdpSocket::joinMulticastGroup(const HostAddress& groupAddress, const HostAd
         mreq.imr_interface = iface_in->sin_addr;
 
         if (::setsockopt(fd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq)) < 0) {
+            emitErrorOccurred(NetworkError::fromErrno(errno, "IP_ADD_MEMBERSHIP").message);
             return false;
         }
         return true;
@@ -436,18 +407,20 @@ bool UdpSocket::joinMulticastGroup(const HostAddress& groupAddress, const HostAd
         mreq6.ipv6mr_interface = iface_in6->sin6_scope_id;
 
         if (::setsockopt(fd, IPPROTO_IPV6, IPV6_ADD_MEMBERSHIP, &mreq6, sizeof(mreq6)) < 0) {
+            emitErrorOccurred(NetworkError::fromErrno(errno, "IPV6_ADD_MEMBERSHIP").message);
             return false;
         }
         return true;
     }
 
+    emitErrorOccurred("Multicast group and interface must both be IPv4 or both IPv6");
     return false;
 }
 
 bool UdpSocket::leaveMulticastGroup(const HostAddress& groupAddress, const HostAddress& interfaceAddress)
 {
     if (Executor* owner = ownerExecutor(); owner && !owner->isCurrent()) {
-        return invokeOnOwnerThreadAndWait(
+        return detail::invokeOnOwnerThreadAndWait(
             owner,
             [self = NodePtr<UdpSocket>(this), groupAddress, interfaceAddress]() {
                 return self ? self->leaveMulticastGroup(groupAddress, interfaceAddress) : false;
@@ -457,24 +430,24 @@ bool UdpSocket::leaveMulticastGroup(const HostAddress& groupAddress, const HostA
 
     const int fd = descriptor();
     if (fd < 0) {
+        emitErrorOccurred("Cannot change a multicast group: the socket is not bound");
         return false;
     }
 
-    std::vector<sockaddr_storage> groupCandidates;
-    std::vector<sockaddr_storage> interfaceCandidates;
-    std::string unused;
-
-    if (!groupAddress.resolve(0, HostResolveMode::Connect, groupCandidates, unused)) {
+    auto groupResolved = groupAddress.resolve(0, HostResolveMode::Connect);
+    if (groupResolved.isErr()) {
+        emitErrorOccurred("Failed to resolve multicast group: " + groupResolved.error().message);
         return false;
     }
 
-    if (!interfaceAddress.resolve(0, HostResolveMode::Bind, interfaceCandidates, unused)) {
+    auto interfaceResolved = interfaceAddress.resolve(0, HostResolveMode::Bind);
+    if (interfaceResolved.isErr()) {
+        emitErrorOccurred("Failed to resolve multicast interface: " + interfaceResolved.error().message);
         return false;
     }
 
-    if (groupCandidates.empty() || interfaceCandidates.empty()) {
-        return false;
-    }
+    const std::vector<sockaddr_storage>& groupCandidates = groupResolved.value();
+    const std::vector<sockaddr_storage>& interfaceCandidates = interfaceResolved.value();
 
     const sockaddr_storage& group = groupCandidates[0];
     const sockaddr_storage& iface = interfaceCandidates[0];
@@ -488,6 +461,7 @@ bool UdpSocket::leaveMulticastGroup(const HostAddress& groupAddress, const HostA
         mreq.imr_interface = iface_in->sin_addr;
 
         if (::setsockopt(fd, IPPROTO_IP, IP_DROP_MEMBERSHIP, &mreq, sizeof(mreq)) < 0) {
+            emitErrorOccurred(NetworkError::fromErrno(errno, "IP_DROP_MEMBERSHIP").message);
             return false;
         }
         return true;
@@ -502,11 +476,13 @@ bool UdpSocket::leaveMulticastGroup(const HostAddress& groupAddress, const HostA
         mreq6.ipv6mr_interface = iface_in6->sin6_scope_id;
 
         if (::setsockopt(fd, IPPROTO_IPV6, IPV6_DROP_MEMBERSHIP, &mreq6, sizeof(mreq6)) < 0) {
+            emitErrorOccurred(NetworkError::fromErrno(errno, "IPV6_DROP_MEMBERSHIP").message);
             return false;
         }
         return true;
     }
 
+    emitErrorOccurred("Multicast group and interface must both be IPv4 or both IPv6");
     return false;
 }
 
@@ -535,11 +511,13 @@ void UdpSocket::handleEvents(std::uint32_t nativeEvents)
     }
 }
 
-bool UdpSocket::sendDatagramToAddress(Span<const std::byte> data, const sockaddr_storage& destAddress)
+Result<void, NetworkError> UdpSocket::sendDatagramToAddress(Span<const std::byte> data,
+                                                            const sockaddr_storage& destAddress)
 {
+    using Res = Result<void, NetworkError>;
     const int fd = descriptor();
     if (fd < 0) {
-        return false;
+        return Res::err({NetworkError::Code::NotConnected, "The socket is not bound", 0});
     }
 
     const socklen_t addrLen = socketAddressLength(destAddress);
@@ -549,14 +527,14 @@ bool UdpSocket::sendDatagramToAddress(Span<const std::byte> data, const sockaddr
 
     if (sent > 0) {
         emitBytesWritten(static_cast<std::size_t>(sent));
-        return true;
+        return Res::ok();
     }
 
-    if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
-        return false;
+    if (sent < 0) {
+        return Res::err(NetworkError::fromErrno(errno, "sendto() failed"));
     }
 
-    return false;
+    return Res::err({NetworkError::Code::SendFailed, "sendto() sent no bytes", 0});
 }
 
 void UdpSocket::handleReadable()
@@ -664,17 +642,14 @@ void UdpSocket::emitReadyRead()
             std::lock_guard<std::mutex> lock(m_mutex);
             generation = m_generation;
         }
-        owner->post([self = NodePtr<UdpSocket>(this), generation]() {
-            if (! self) {
-                return;
-            }
+        detail::postToNodeOwner(NodePtr<UdpSocket>(this), [generation](UdpSocket& self) {
             {
-                std::lock_guard<std::mutex> lock(self->m_mutex);
-                if (self->m_generation != generation) {
+                std::lock_guard<std::mutex> lock(self.m_mutex);
+                if (self.m_generation != generation) {
                     return;
                 }
             }
-            self->readyRead.emit();
+            self.readyRead.emit();
         });
         return;
     }
@@ -685,11 +660,8 @@ void UdpSocket::emitReadyRead()
 void UdpSocket::emitBytesWritten(std::size_t written)
 {
     if (Executor* owner = ownerExecutor()) {
-        owner->post([self = NodePtr<UdpSocket>(this), written]() {
-            if (self) {
-                self->bytesWritten.emit(written);
-            }
-        });
+        detail::postToNodeOwner(NodePtr<UdpSocket>(this),
+                                [written](UdpSocket& self) { self.bytesWritten.emit(written); });
         return;
     }
 
@@ -699,11 +671,8 @@ void UdpSocket::emitBytesWritten(std::size_t written)
 void UdpSocket::emitErrorOccurred(std::string message)
 {
     if (Executor* owner = ownerExecutor()) {
-        owner->post([self = NodePtr<UdpSocket>(this), message = std::move(message)]() {
-            if (self) {
-                self->errorOccurred.emit(message);
-            }
-        });
+        detail::postToNodeOwner(NodePtr<UdpSocket>(this),
+                                [message = std::move(message)](UdpSocket& self) { self.errorOccurred.emit(message); });
         return;
     }
 

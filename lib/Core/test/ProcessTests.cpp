@@ -7,6 +7,7 @@
 #include "SNFCore/Application.h"
 #include "SNFCore/EventLoop.h"
 #include "SNFCore/File.h"
+#include "SNFCore/IODevice.h"
 #include "SNFCore/NodePtr.h"
 #include "SNFCore/Process.h"
 #include "SNFCore/TempFile.h"
@@ -231,13 +232,57 @@ TEST_F(ProcessFixture, waitForFinishedReturnsTrueOnNaturalExit)
     EXPECT_EQ(process.state(), ProcessState::NotRunning);
 }
 
-TEST_F(ProcessFixture, waitForFinishedReturnsFalseOnTimeout)
+TEST_F(ProcessFixture, waitForFinishedReportsATimeout)
 {
     Process process;
 
     ASSERT_TRUE(process.start("/bin/sh", {"-c", "sleep 1"}));
-    EXPECT_FALSE(process.waitForFinished(20));
+    const auto timedOut = process.waitForFinished(20);
+    ASSERT_TRUE(timedOut.isErr());
+    EXPECT_EQ(timedOut.error().code, ProcessError::Timeout);
 
+    process.kill();
+    EXPECT_TRUE(process.waitForFinished(2000));
+}
+
+TEST_F(ProcessFixture, waitForFinishedFromForeignThreadReportsATimeout)
+{
+    Process process;
+    ASSERT_TRUE(process.start("/bin/sh", {"-c", "sleep 1"}));
+
+    ProcessError code = ProcessError::EmptyProgram;
+    std::thread worker([&]() {
+        const auto result = process.waitForFinished(50);
+        if (result.isErr()) {
+            code = result.error().code;
+        }
+    });
+    worker.join();  // The owner loop does not run: the request is never picked up.
+
+    EXPECT_EQ(code, ProcessError::Timeout);
+    process.kill();
+    EXPECT_TRUE(process.waitForFinished(2000));
+}
+
+TEST_F(ProcessFixture, aTimedOutForeignWaitDoesNotBlockTheOwnerLaterOn)
+{
+    Process process;
+    ASSERT_TRUE(process.start("/bin/sh", {"-c", "sleep 2"}));
+
+    std::thread worker([&]() { EXPECT_TRUE(process.waitForFinished(300).isErr()); });
+    worker.join();  // Timed out: the request is still queued on the owner loop.
+
+    Timer::singleShot(50ms, [&]() {
+        if (EventLoop* loop = process.ownerEventLoop()) {
+            loop->stop();
+        }
+    }, &process);
+
+    const auto before = std::chrono::steady_clock::now();
+    app->run();
+    const auto elapsed = std::chrono::steady_clock::now() - before;
+
+    EXPECT_LT(elapsed, 200ms);  // the stale request must not wait 300 ms more
     process.kill();
     EXPECT_TRUE(process.waitForFinished(2000));
 }
@@ -249,7 +294,7 @@ TEST_F(ProcessFixture, waitForFinishedCanBeCalledFromForeignThread)
     ASSERT_TRUE(process.start("/bin/sh", {"-c", "sleep 0.05"}));
 
     bool result = false;
-    std::thread worker([&]() { result = process.waitForFinished(2000); });
+    std::thread worker([&]() { result = process.waitForFinished(2000).isOk(); });
 
     // The owner loop must run to process the marshaled wait request.
     Timer::singleShot(300ms, [&]() {
@@ -414,4 +459,126 @@ TEST_F(ProcessFixture, canBeDeletedFromItsOutputSlot)
         }
         EXPECT_FALSE(watch) << "fromExit=" << fromExit;
     }
+}
+
+TEST_F(ProcessFixture, StartReportsAProgramThatDoesNotExist)
+{
+    Process process;
+    std::string reported;
+    bool started = false;
+    process.errorOccurred.connect([&](const std::string& message) { reported = message; });
+    process.started.connect([&]() { started = true; });
+
+    const auto result = process.start("/nonexistent/snf-program");
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, ProcessError::ExecFailed);
+    EXPECT_NE(result.error().message.find("/nonexistent/snf-program"), std::string::npos);
+    EXPECT_EQ(reported, result.error().message);
+    EXPECT_EQ(process.state(), ProcessState::NotRunning);
+    EXPECT_EQ(process.processId(), -1);
+    EXPECT_FALSE(started);
+}
+
+TEST_F(ProcessFixture, StartReportsAnEmptyProgram)
+{
+    Process process;
+
+    const auto result = process.start("");
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, ProcessError::EmptyProgram);
+    EXPECT_EQ(process.state(), ProcessState::NotRunning);
+}
+
+TEST_F(ProcessFixture, StartReportsAProcessThatIsAlreadyRunning)
+{
+    Process process;
+    ASSERT_TRUE(process.start("/bin/sh", {"-c", "sleep 5"}).isOk());
+
+    const auto result = process.start("/bin/sh", {"-c", "true"});
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, ProcessError::AlreadyRunning);
+    EXPECT_EQ(process.state(), ProcessState::Running);
+
+    process.kill();
+    EXPECT_TRUE(process.waitForFinished(2000));
+}
+
+TEST_F(ProcessFixture, ProcessCanStartAgainAfterAFailedStart)
+{
+    Process process;
+    ASSERT_TRUE(process.start("/nonexistent/snf-program").isErr());
+
+    EXPECT_TRUE(process.start("/bin/sh", {"-c", "true"}).isOk());
+    EXPECT_TRUE(process.waitForFinished(2000));
+}
+
+TEST_F(ProcessFixture, OutputIsStillReadableThroughTheDeviceAfterFinished)
+{
+    Process process;
+    process.finished.connect([&](int, ProcessExitStatus) {
+        if (EventLoop* loop = process.ownerEventLoop()) {
+            loop->stop();
+        }
+    });
+
+    ASSERT_TRUE(process.start("/bin/sh", {"-c", "printf out; printf err 1>&2"}).isOk());
+    ASSERT_TRUE(runWithTimeout(2s));
+
+    // Nothing read the data while the process ran: closing the pipes at exit must keep it.
+    IODevice* output = process.standardOutput();
+    IODevice* error = process.standardError();
+    EXPECT_EQ(output->bytesAvailable(), 3u);
+    EXPECT_EQ(output->readAll().toString(), "out");
+    EXPECT_EQ(error->readAll().toString(), "err");
+    EXPECT_FALSE(output->isOpen());
+}
+
+TEST_F(ProcessFixture, ReadAllStandardOutputIsTheDeviceBuffer)
+{
+    Process process;
+    process.finished.connect([&](int, ProcessExitStatus) {
+        if (EventLoop* loop = process.ownerEventLoop()) {
+            loop->stop();
+        }
+    });
+
+    ASSERT_TRUE(process.start("/bin/sh", {"-c", "printf hello"}).isOk());
+    ASSERT_TRUE(runWithTimeout(2s));
+
+    EXPECT_EQ(process.readAllStandardOutput().toString(), "hello");
+    EXPECT_TRUE(process.standardOutput()->readAll().empty());
+}
+
+TEST_F(ProcessFixture, StandardInputIsAWritableDevice)
+{
+    Process process;
+    process.finished.connect([&](int, ProcessExitStatus) {
+        if (EventLoop* loop = process.ownerEventLoop()) {
+            loop->stop();
+        }
+    });
+
+    ASSERT_TRUE(process.start("/bin/cat").isOk());
+    IODevice* input = process.standardInput();
+    EXPECT_TRUE(input->isOpen());
+    EXPECT_EQ(input->write(ByteArray(std::string("ping"))), 4u);
+    process.closeWriteChannel();
+    ASSERT_TRUE(runWithTimeout(2s));
+
+    EXPECT_EQ(process.standardOutput()->readAll().toString(), "ping");
+}
+
+TEST_F(ProcessFixture, OutputOfThePreviousRunIsDroppedOnStart)
+{
+    Process process;
+    ASSERT_TRUE(process.start("/bin/sh", {"-c", "printf first"}).isOk());
+    ASSERT_TRUE(process.waitForFinished(2000));
+
+    ASSERT_TRUE(process.start("/bin/sh", {"-c", "printf second"}).isOk());
+    ASSERT_TRUE(process.waitForFinished(2000));
+
+    EXPECT_EQ(process.readAllStandardOutput().toString(), "second");
 }

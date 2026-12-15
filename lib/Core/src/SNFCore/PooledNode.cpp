@@ -27,13 +27,12 @@ bool PooledNode::moveToTaskPool(TaskPool* pool)
     }
 
     Executor* owner = ownerExecutor();
-    if (owner->isCurrent()) {
+    if (owner->isCurrent() && ! lifetimeBlock()->departing.load(std::memory_order_acquire)) {
         return applyMoveToTaskPool(*pool);
     }
 
-    postMoveToOwner(this, m_lifetimeBlock, owner, [pool](Node* node) {
-        static_cast<PooledNode*>(node)->applyMoveToTaskPool(*pool);
-    });
+    postMoveToOwner(
+        this, m_lifetimeBlock, [pool](Node* node) { static_cast<PooledNode*>(node)->applyMoveToTaskPool(*pool); });
     return true;
 }
 

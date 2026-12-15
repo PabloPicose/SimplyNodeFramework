@@ -1,4 +1,5 @@
 add_executable(SNFNetworkTests
+    "${CMAKE_CURRENT_SOURCE_DIR}/NetworkErrorTests.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/HostAddressTests.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/TcpSocketTests.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/TcpServerTests.cpp"
@@ -6,6 +7,7 @@ add_executable(SNFNetworkTests
     "${CMAKE_CURRENT_SOURCE_DIR}/LocalServerTests.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/UdpSocketTests.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/PooledSocketTests.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/PostedSignalTests.cpp"
 )
 
 target_link_libraries(SNFNetworkTests

@@ -13,6 +13,7 @@ add_executable(SNFCoreTests
     RunnableTests.cpp
     ThreadPoolTests.cpp
     TaskPoolTests.cpp
+    AsyncTaskSequenceTests.cpp
     PooledNodeTests.cpp
     FileTests.cpp
     TempFileTests.cpp
@@ -27,6 +28,10 @@ add_executable(SNFCoreTests
     TimeLapseTests.cpp
     EventLoopTests.cpp
     UnixSignalTests.cpp
+    DeferredDeleteTests.cpp
+    ReparentTests.cpp
+    HandoffTests.cpp
+    IODeviceTests.cpp
 )
 
 target_link_libraries(SNFCoreTests

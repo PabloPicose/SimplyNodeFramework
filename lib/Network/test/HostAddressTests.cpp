@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <SNFNetwork/HostAddress.h>
+#include <SNFNetwork/NetworkError.h>
 
 #include <sys/socket.h>
 
@@ -103,23 +104,21 @@ TEST(HostAddressTests, instanceValidationUsesStoredHost)
 TEST(HostAddressTests, resolveConnectRejectsEmptyHost)
 {
     const HostAddress address;
-    std::vector<sockaddr_storage> addresses;
-    std::string error;
 
-    EXPECT_FALSE(address.resolve(80, HostResolveMode::Connect, addresses, error));
-    EXPECT_TRUE(addresses.empty());
-    EXPECT_EQ(error, "Host is empty");
+    const auto result = address.resolve(80, HostResolveMode::Connect);
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, NetworkError::Code::InvalidAddress);
+    EXPECT_EQ(result.error().message, "Host is empty");
 }
 
 TEST(HostAddressTests, resolveLocalhostForConnect)
 {
-    std::vector<sockaddr_storage> addresses;
-    std::string error;
+    const auto result = HostAddress::LocalHost.resolve(80, HostResolveMode::Connect);
 
-    ASSERT_TRUE(HostAddress::LocalHost.resolve(80, HostResolveMode::Connect, addresses, error))
-        << error;
-    EXPECT_FALSE(addresses.empty());
-    for (const sockaddr_storage& address : addresses) {
+    ASSERT_TRUE(result.isOk()) << result.error().message;
+    EXPECT_FALSE(result.value().empty());
+    for (const sockaddr_storage& address : result.value()) {
         EXPECT_TRUE(address.ss_family == AF_INET || address.ss_family == AF_INET6);
     }
 }
@@ -127,12 +126,23 @@ TEST(HostAddressTests, resolveLocalhostForConnect)
 TEST(HostAddressTests, resolveEmptyHostForBind)
 {
     const HostAddress address;
-    std::vector<sockaddr_storage> addresses;
-    std::string error;
 
-    ASSERT_TRUE(address.resolve(0, HostResolveMode::Bind, addresses, error)) << error;
-    EXPECT_FALSE(addresses.empty());
-    for (const sockaddr_storage& resolved : addresses) {
+    const auto result = address.resolve(0, HostResolveMode::Bind);
+
+    ASSERT_TRUE(result.isOk()) << result.error().message;
+    EXPECT_FALSE(result.value().empty());
+    for (const sockaddr_storage& resolved : result.value()) {
         EXPECT_TRUE(resolved.ss_family == AF_INET || resolved.ss_family == AF_INET6);
     }
+}
+
+TEST(HostAddressTests, resolveUnknownHostReportsTheResolverError)
+{
+    // The ".invalid" TLD is reserved (RFC 2606) and never resolves.
+    const auto result = HostAddress("no-such-host.invalid").resolve(80, HostResolveMode::Connect);
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, NetworkError::Code::ResolveFailed);
+    EXPECT_NE(result.error().sysError, 0);
+    EXPECT_FALSE(result.error().message.empty());
 }

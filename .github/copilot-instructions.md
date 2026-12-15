@@ -8,7 +8,7 @@ cmake --preset native-debug
 cmake --build --preset native-debug
 ```
 
-Available presets: `native-debug`, `native-release`, `native-debug-experimental`, `web-debug`, `web-release`.
+Available presets: `native-debug`, `native-release`, `web-debug`, `web-release`.
 
 **Run all tests:**
 ```bash
@@ -80,10 +80,9 @@ Each module lives under `lib/<ModuleName>/` with its own `CMakeLists.txt`, `src/
 - List every new public header in `docs/AI.md`; CI checks it.
 - Use `deleteLater()` for deferred, safe node deletion; never `delete` a node directly from a signal handler.
 - The `SNF_PLATFORM_WEB` compile definition is set only for SNFCore's own TUs in WebAssembly mode; downstream code should use the standard `__EMSCRIPTEN__` macro.
-- Optional features are controlled by CMake options: `SNF_ENABLE_SQLITE`, `SNF_ENABLE_SNMP`, `SNF_EXPERIMENTAL`, `SNF_ENABLE_PROFILING`. These default `OFF`; the `native-debug` preset enables SQLite.
+- Optional features are controlled by CMake options: `SNF_ENABLE_SQLITE`, `SNF_ENABLE_SNMP`, `SNF_ENABLE_PROFILING`. These default `OFF`; the `native-debug` preset enables SQLite.
 - `SNF_ENABLE_PROFILING=ON` builds `SNFProfiler` and auto-wires it into `Application` via `__attribute__((weak))` symbols. Executables that don't link `SNFProfiler` are unaffected (weak no-ops). Profiler macros: `TRACE_EVENT("cat")`, `TRACE_EVENT("cat","name")`, `TRACE_EVENT_BEGIN/END`, `TRACE_MEMORY_ALLOC/FREE` — all zero-cost no-ops when profiling is off.
 - The React profiler dashboard lives in `lib/Profiler/ProfilerTool/` (React 19 + TypeScript + Vite). It has no charting library dependencies — all charts are raw SVG.
-- `SNF_EXPERIMENTAL` gates `lib/experimental/` (e.g., `AsyncTask`, `AsyncTaskSequence`).
 - clang-format style: Google-based, 4-space indent, 120-column limit, left pointer alignment (`int* p`). Run `clang-format` before committing.
 - GoogleTest is fetched automatically via `FetchContent` when `SNF_ENABLE_TESTS=ON`.
 - Branch naming: `feature/`, `fix/`, `docs/`, `refactor/` prefixes.

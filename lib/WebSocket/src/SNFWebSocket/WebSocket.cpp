@@ -64,19 +64,26 @@ void WebSocket::connectToCurrentHost(std::uint16_t port, const std::string& path
 }
 #endif
 
-bool WebSocket::sendTextMessage(const std::string& message)
+namespace {
+Result<void, NetworkError> noBackend()
 {
-    return m_backend->sendTextMessage(message);
+    return Result<void, NetworkError>::err({NetworkError::Code::NotConnected, "The WebSocket has no backend", 0});
+}
+}  // namespace
+
+Result<void, NetworkError> WebSocket::sendTextMessage(const std::string& message)
+{
+    return m_backend ? m_backend->sendTextMessage(message) : noBackend();
 }
 
-bool WebSocket::sendBinaryMessage(const std::vector<std::uint8_t>& data)
+Result<void, NetworkError> WebSocket::sendBinaryMessage(const std::vector<std::uint8_t>& data)
 {
-    return m_backend->sendBinaryMessage(data);
+    return m_backend ? m_backend->sendBinaryMessage(data) : noBackend();
 }
 
-bool WebSocket::ping(const std::vector<std::uint8_t>& payload)
+Result<void, NetworkError> WebSocket::ping(const std::vector<std::uint8_t>& payload)
 {
-    return m_backend->ping(payload);
+    return m_backend ? m_backend->ping(payload) : noBackend();
 }
 
 void WebSocket::close()

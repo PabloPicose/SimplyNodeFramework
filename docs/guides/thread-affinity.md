@@ -34,7 +34,7 @@ have already registered its `EventLoop` by calling:
 app.getOrCreateCurrentThreadEventLoop();
 ```
 
-If it has not, `moveToThread` cannot find the target loop and will return `false`.
+If it has not, `moveToThread` cannot find the target loop and returns `MoveError::NoTargetLoop`.
 
 ---
 
@@ -108,7 +108,9 @@ int main(int argc, char** argv)
 
     // Blocks until the worker's EventLoop is ready.
     const auto workerThreadId = ready.get_future().get();
-    receiver->moveToThread(workerThreadId);
+    if (const auto moved = receiver->moveToThread(workerThreadId); moved.isErr()) {
+        // moved.error() says why: no EventLoop yet, retired worker, parent elsewhere...
+    }
 
     // ── Connect signal using NodePtr (lifetime tracking) ─────────────
     NodePtr<Receiver> ptr(receiver);
@@ -220,7 +222,9 @@ The `Application` owns two pools with different jobs:
 // Heavy work off the main thread; the result comes back as a signal.
 auto job = std::make_shared<ParseJob>(data);
 job->finished.connect(NodePtr<Ui>(ui), &Ui::onParsed);  // Auto: runs on ui's thread
-snf::TaskPool::globalInstance()->start(job);
+if (auto started = snf::TaskPool::globalInstance()->start(job); started.isErr()) {
+    // snf::PoolError::Stopped once the pool has shut down
+}
 ```
 
 A `TaskPool` worker cannot host ordinary nodes: constructing a root `Node`
@@ -341,11 +345,15 @@ thread-safe. Connections to a lambda without a receiver node are always
 **Calling `moveToThread` before the worker registers its EventLoop**
 `moveToThread` looks up the target EventLoop by thread ID at call time. If the
 worker hasn't called `getOrCreateCurrentThreadEventLoop()` yet, the call fails
-silently (returns `false`).
+with `MoveError::NoTargetLoop`. Check the returned `Result`. Its codes are `NoApplication`,
+`NoTargetLoop`, `TargetRetired`, `NoOwner`, `ParentOwnedElsewhere` and `NoWorker`.
+Called off the owner thread, `Ok` only means "enqueued": the request can still be dropped
+later, with no signal, if the target is retired or the node is re-parented first.
 
 **Moving a node to a worker of a pool that has shut down**
 After `ThreadPool::shutdown()` its worker loops are retired: they never run
-again. `moveToThread` to one of those workers returns `false`, and an
+again. `moveToThread` to one of those workers returns `MoveError::TargetRetired`,
+`moveToThreadPool` on that pool returns `MoveError::NoWorker`, and an
 asynchronous request whose target is retired before it applies is dropped, so
 the node stays where it was.
 
@@ -353,17 +361,21 @@ the node stays where it was.
 It picks one worker when called (by default the one hosting fewer nodes) and
 the node stays there. Call it from the node's owner thread when moving many
 nodes in a row: called from another thread, the migration applies later and
-consecutive calls may pick the same worker.
+consecutive calls may pick the same worker. In that case `Ok` only means "enqueued".
 
 **Changing the tree from another thread**
 `setParent()` and constructing a node with a parent mutate the parent's list of
 children, so they must run on the owner thread of the nodes involved. In Debug
 builds a warning is printed when this happens from another thread while the
-owner loop is running (the same check as for destruction).
+owner loop is running (the same check as for destruction). To give a node a parent that
+lives on another owner, call `setParent()` from inside the node's own owner: it is
+asynchronous (the node becomes a root at once and is attached later) and it throws
+`std::logic_error` if the caller is not inside that owner.
 
 **Moving a node that has a parent on a different thread**
 `moveToThread` only allows moving root nodes or complete subtrees. Moving a child
-whose parent lives on a different thread is rejected.
+whose parent lives on a different thread returns `MoveError::ParentOwnedElsewhere`.
+To change its owner, re-parent it with `setParent()` (see above).
 
 **Deleting a migrated node from the thread that created it**
 After `moveToThread`/`moveToThreadPool` the owner is the target thread. A

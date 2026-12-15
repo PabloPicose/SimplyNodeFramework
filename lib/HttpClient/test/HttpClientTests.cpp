@@ -1,10 +1,16 @@
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
+#include <future>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "SNFCore/Application.h"
+#include "SNFCore/EventLoop.h"
+#include "SNFCore/Executor.h"
+#include "SNFCore/ThreadPool.h"
 #include "SNFCore/Timer.h"
 #include "SNFHttpClient/HttpClient.h"
 #include "SNFHttpClient/HttpResponseParser.h"
@@ -324,7 +330,10 @@ TEST_F(HttpClientTest, NextRequestFromTheFinishedSlot)
     });
     Timer::singleShot(5000ms, [this]() { app->quit(); });
     ASSERT_TRUE(client.send(request));
-    EXPECT_FALSE(client.send(request)); // Busy.
+    const auto busy = client.send(request);
+    ASSERT_TRUE(busy.isErr());
+    EXPECT_EQ(busy.error(), HttpClientError::Busy);
+    EXPECT_EQ(client.error(), HttpClientError::None);  // The running request is not touched.
     app->run();
 
     EXPECT_EQ(count, 3);
@@ -348,4 +357,54 @@ TEST(HttpResponseParserTest, InvalidChunkSize)
     HttpResponseParser parser;
     parser.feed("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n");
     EXPECT_TRUE(parser.hasError());
+}
+
+// The client builds its own children in the constructor: it must not be handed
+// over to another thread before that is done.
+TEST_F(HttpClientTest, aClientBuiltWithAParentOnAnotherThreadIsItsChildAtOnce)
+{
+    ThreadPool pool(1);
+    auto* parent = new TcpServer();
+    ASSERT_TRUE(parent->moveToThread(pool.workerThreadIds().at(0)));
+
+    // Stopped, so that the worker does not touch the parent while it gets a child.
+    EventLoop* loop = parent->ownerEventLoop();
+    std::promise<void> moved;
+    loop->post([&moved]() { moved.set_value(); });
+    moved.get_future().wait();
+    loop->stop();
+    while (loop->isRunning()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+
+    auto* client = new HttpClient(parent);
+
+    EXPECT_EQ(client->parent(), parent);
+    EXPECT_EQ(client->ownerExecutor(), parent->ownerExecutor());
+}
+
+// send() starts the request in a later turn, on whatever owns the client then.
+TEST_F(HttpClientTest, aRequestSentJustBeforeMovingRunsOnTheNewThread)
+{
+    ThreadPool pool(1);
+    const std::thread::id worker = pool.workerThreadIds().at(0);
+    auto* client = new HttpClient();
+    std::atomic<bool> failed{false};
+    std::atomic<bool> failedOnWorker{false};
+    client->errorOccurred.connect([&](const std::string&) {
+        failedOnWorker.store(std::this_thread::get_id() == worker);
+        failed.store(true);
+    });
+
+    ASSERT_TRUE(client->send(HttpClientRequest{}));  // invalid: fails when it starts
+    ASSERT_TRUE(client->moveToThread(worker));
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (! failed.load() && std::chrono::steady_clock::now() < deadline) {
+        app->loopOnce();
+    }
+    ASSERT_TRUE(failed.load());
+    EXPECT_TRUE(failedOnWorker.load());
+    client->deleteLater();
+    pool.shutdown();
 }

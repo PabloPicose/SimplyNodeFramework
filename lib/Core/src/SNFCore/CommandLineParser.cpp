@@ -26,7 +26,7 @@ void CommandLineParser::setApplicationVersion(const std::string& version) { m_ve
 
 const std::string& CommandLineParser::applicationVersion() const { return m_version; }
 
-bool CommandLineParser::parse(int argc, char** argv)
+Result<void, CommandLineError> CommandLineParser::parse(int argc, char** argv)
 {
     m_errorText.clear();
 
@@ -65,21 +65,18 @@ bool CommandLineParser::parse(int argc, char** argv)
 
             auto* opt = findOption(optName);
             if (!opt) {
-                m_errorText = "Unknown option: --" + optName;
-                return false;
+                return fail(CommandLineError::Code::UnknownOption, "Unknown option: --" + optName, optName);
             }
 
             if (opt->isFlag()) {
                 if (!optValue.empty()) {
-                    m_errorText = "Option --" + optName + " does not take a value";
-                    return false;
+                    return fail(CommandLineError::Code::UnexpectedValue, "Option --" + optName + " does not take a value", optName);
                 }
                 opt->setIsSet(true);
             } else {
                 if (optValue.empty()) {
                     if (i + 1 >= argc) {
-                        m_errorText = "Option --" + optName + " requires a value";
-                        return false;
+                        return fail(CommandLineError::Code::MissingValue, "Option --" + optName + " requires a value", optName);
                     }
                     optValue = argv[++i];
                 }
@@ -100,13 +97,11 @@ bool CommandLineParser::parse(int argc, char** argv)
 
                 auto* opt = findOption(optName);
                 if (!opt) {
-                    m_errorText = "Unknown option: -" + optName;
-                    return false;
+                    return fail(CommandLineError::Code::UnknownOption, "Unknown option: -" + optName, optName);
                 }
 
                 if (opt->isFlag()) {
-                    m_errorText = "Option -" + optName + " does not take a value";
-                    return false;
+                    return fail(CommandLineError::Code::UnexpectedValue, "Option -" + optName + " does not take a value", optName);
                 }
                 opt->setValue(optValue);
                 continue;
@@ -117,16 +112,14 @@ bool CommandLineParser::parse(int argc, char** argv)
                 // Single short option: -o
                 auto* opt = findOption(shortNames);
                 if (!opt) {
-                    m_errorText = "Unknown option: -" + shortNames;
-                    return false;
+                    return fail(CommandLineError::Code::UnknownOption, "Unknown option: -" + shortNames, shortNames);
                 }
 
                 if (opt->isFlag()) {
                     opt->setIsSet(true);
                 } else {
                     if (i + 1 >= argc) {
-                        m_errorText = "Option -" + shortNames + " requires a value";
-                        return false;
+                        return fail(CommandLineError::Code::MissingValue, "Option -" + shortNames + " requires a value", shortNames);
                     }
                     opt->setValue(argv[++i]);
                 }
@@ -136,12 +129,10 @@ bool CommandLineParser::parse(int argc, char** argv)
                     std::string singleName(1, c);
                     auto* opt = findOption(singleName);
                     if (!opt) {
-                        m_errorText = "Unknown option: -" + singleName;
-                        return false;
+                        return fail(CommandLineError::Code::UnknownOption, "Unknown option: -" + singleName, singleName);
                     }
                     if (!opt->isFlag()) {
-                        m_errorText = "Option -" + singleName + " requires a value and cannot be combined";
-                        return false;
+                        return fail(CommandLineError::Code::MissingValue, "Option -" + singleName + " requires a value and cannot be combined", singleName);
                     }
                     opt->setIsSet(true);
                 }
@@ -150,11 +141,17 @@ bool CommandLineParser::parse(int argc, char** argv)
         }
 
         // Positional argument or unknown format
-        m_errorText = "Unknown argument: " + arg;
-        return false;
+        return fail(CommandLineError::Code::UnknownArgument, "Unknown argument: " + arg, arg);
     }
 
-    return true;
+    return Result<void, CommandLineError>::ok();
+}
+
+Result<void, CommandLineError> CommandLineParser::fail(CommandLineError::Code code, std::string message,
+                                                       std::string option)
+{
+    m_errorText = message;
+    return Result<void, CommandLineError>::err({code, std::move(message), std::move(option)});
 }
 
 std::string CommandLineParser::value(const std::string& name) const

@@ -11,6 +11,7 @@
 #include "SNFCore/Application.h"
 #include "SNFCore/EventLoop.h"
 #include "SNFCore/Timer.h"
+#include "SNFNetwork/NetworkError.h"
 #include "SNFNetwork/TcpSocket.h"
 #include "SNFHttpServer/HttpServer.h"
 #include "SNFHttpServer/HttpRequest.h"
@@ -251,6 +252,49 @@ TEST_F(HttpServerComponentTest, ServerRegistersRoutes)
     // (We can't easily test route matching without socket communication,
     // but we can ensure registration doesn't crash)
     EXPECT_TRUE(true); // Routes registered successfully
+}
+
+TEST_F(HttpServerComponentTest, ListenOnABusyPortReportsTheCauseAndEmitsOneError)
+{
+    HttpServer holder;
+    ASSERT_TRUE(holder.listen(HostAddress::LocalHost, 0));
+
+    HttpServer server;
+    int errors = 0;
+    server.on_error.connect([&](const std::string&) { ++errors; });
+
+    const auto result = server.listen(HostAddress::LocalHost, holder.serverPort());
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, NetworkError::Code::AddressInUse);
+
+    // TcpServer's errorOccurred is queued: let it arrive, and check nothing else follows.
+    Timer drain;
+    drain.setSingleShot(true);
+    drain.timeout.connect([&]() { app->quit(); });
+    drain.start(std::chrono::milliseconds(200));
+    app->run();
+    EXPECT_EQ(errors, 1);
+}
+
+TEST_F(HttpServerComponentTest, ListeningAgainDoesNotDuplicateTheErrorSignal)
+{
+    HttpServer holder;
+    ASSERT_TRUE(holder.listen(HostAddress::LocalHost, 0));
+
+    HttpServer server;
+    int errors = 0;
+    server.on_error.connect([&](const std::string&) { ++errors; });
+
+    ASSERT_TRUE(server.listen(HostAddress::LocalHost, holder.serverPort()).isErr());
+    ASSERT_TRUE(server.listen(HostAddress::LocalHost, holder.serverPort()).isErr());
+
+    Timer drain;
+    drain.setSingleShot(true);
+    drain.timeout.connect([&]() { app->quit(); });
+    drain.start(std::chrono::milliseconds(200));
+    app->run();
+    EXPECT_EQ(errors, 2);  // One per failed listen().
 }
 
 TEST_F(HttpServerComponentTest, ServerStartsListening)

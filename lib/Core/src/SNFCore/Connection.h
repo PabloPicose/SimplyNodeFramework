@@ -58,26 +58,6 @@ bool canInvokeReceiver(const NodePtr<Receiver>& receiver)
     return static_cast<bool>(receiver) && ! receiver.isMarkedToDelete();
 }
 
-// Posts @p task to @p executor. When it runs, if the receiver has migrated
-// to another owner in the meantime, it is forwarded to the current owner, so
-// the slot always runs inside the receiver's owner. Outside the owner only
-// the receiver's control block is read, never the node itself.
-template <typename Receiver>
-void postToReceiverOwner(Executor* executor, NodePtr<Receiver> receiver, std::shared_ptr<std::function<void()>> task)
-{
-    executor->post([executor, receiver = std::move(receiver), task = std::move(task)]() {
-        if (! canInvokeReceiver(receiver)) {
-            return;
-        }
-        Executor* owner = receiver.ownerExecutor();
-        if (owner && owner != executor) {
-            postToReceiverOwner(owner, receiver, task);
-            return;
-        }
-        (*task)();
-    });
-}
-
 }  // namespace detail
 
 /**
@@ -222,6 +202,10 @@ public:
                 if (! state->connected.load() || ! detail::canInvokeReceiver(receiver)) {
                     return;
                 }
+                // A task of the owner even if no dispatch is running: should the
+                // slot move the node, the new owner waits for it to return.
+                Executor* const current = receiver.ownerExecutor();
+                const detail::TaskScope task(current && current->isCurrent() ? current : nullptr);
                 (*callable)(*receiver, std::forward<Args>(forwardedArgs)...);
             };
 
@@ -232,8 +216,12 @@ public:
             // Auto: deliver directly when already inside the owner. The
             // owner only changes from inside itself, so it stays the owner
             // for the whole direct call.
-            const bool queue = type == ConnectionType::Queued
-                || (type == ConnectionType::Auto && owner && ! owner->isCurrent());
+            // A receiver still in transit is queued too: its previous owner has
+            // not finished with it.
+            const bool queue =
+                type == ConnectionType::Queued ||
+                (type == ConnectionType::Auto && owner &&
+                 (! owner->isCurrent() || receiver.lifetimeBlock()->departing.load(std::memory_order_acquire)));
 
             if (queue) {
                 if (! owner) {
@@ -242,7 +230,8 @@ public:
                 }
 
                 auto copiedArgs = std::make_tuple(std::decay_t<Args>(std::forward<Args>(args))...);
-                auto task = std::make_shared<std::function<void()>>(
+                detail::deliverToNode(
+                    receiver.lifetimeBlock(),
                     [receiver, callable, state, copiedArgs = std::move(copiedArgs)]() mutable {
                         if (! state->connected.load() || ! detail::canInvokeReceiver(receiver)) {
                             return;
@@ -253,7 +242,6 @@ public:
                             },
                             std::move(copiedArgs));
                     });
-                detail::postToReceiverOwner(owner, receiver, std::move(task));
                 return;
             }
 

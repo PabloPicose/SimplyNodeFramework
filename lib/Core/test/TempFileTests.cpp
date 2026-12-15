@@ -4,6 +4,7 @@
 #include "SNFCore/TempFile.h"
 
 #include <cstddef>
+#include <cstdlib>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -53,6 +54,32 @@ TEST_F(TempFileFixture, OpenCreatesValidTemporaryFile)
     EXPECT_TRUE(File::exists(file.filePath()));
 }
 
+TEST_F(TempFileFixture, OpenReportsWhyTheTemporaryFileCannotBeCreated)
+{
+    const char* previous = std::getenv("TMPDIR");
+    const std::string saved = previous != nullptr ? previous : "";
+    ::setenv("TMPDIR", "/no/such/temp/directory", 1);
+
+    TempFile file;
+    std::string emitted;
+    file.errorOccurred.connect([&](const std::string& message) { emitted = message; });
+    const auto result = file.open();
+
+    if (previous != nullptr) {
+        ::setenv("TMPDIR", saved.c_str(), 1);
+    } else {
+        ::unsetenv("TMPDIR");
+    }
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, File::FileError::OpenFailed);
+    EXPECT_NE(result.error().message.find("/no/such/temp/directory"), std::string::npos);
+    EXPECT_NE(result.error().message.find("No such file or directory"), std::string::npos);
+    EXPECT_EQ(emitted, result.error().message);
+    EXPECT_EQ(file.lastError(), File::FileError::OpenFailed);
+    EXPECT_FALSE(file.isOpen());
+}
+
 TEST_F(TempFileFixture, WriteAndReadWork)
 {
     TempFile file;
@@ -61,10 +88,10 @@ TEST_F(TempFileFixture, WriteAndReadWork)
     ASSERT_TRUE(file.write(ByteArray(std::string("temporary")))) << file.errorString();
     ASSERT_TRUE(file.flush()) << file.errorString();
 
-    const auto content = file.readAll();
+    const auto content = file.tryReadAll();
 
-    ASSERT_TRUE(content.has_value()) << file.errorString();
-    EXPECT_EQ(std::string(reinterpret_cast<const char*>(content->data()), content->size()), "temporary");
+    ASSERT_TRUE(content.isOk()) << file.errorString();
+    EXPECT_EQ(std::string(reinterpret_cast<const char*>(content.value().data()), content.value().size()), "temporary");
 }
 
 TEST_F(TempFileFixture, FileExistsWhileObjectIsAlive)
@@ -135,8 +162,8 @@ TEST_F(TempFileFixture, BinaryByteArrayRoundTrips)
     ASSERT_TRUE(file.write(ByteArray(expected))) << file.errorString();
     ASSERT_TRUE(file.flush()) << file.errorString();
 
-    const auto content = file.readAll();
+    const auto content = file.tryReadAll();
 
-    ASSERT_TRUE(content.has_value()) << file.errorString();
-    EXPECT_EQ(toUInt8Vector(*content), expected);
+    ASSERT_TRUE(content.isOk()) << file.errorString();
+    EXPECT_EQ(toUInt8Vector(content.value()), expected);
 }

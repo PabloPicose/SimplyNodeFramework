@@ -11,7 +11,15 @@ file works on desktop Linux and in the browser.**
 > **Package requirements:**
 > - `SNFWidgets` — widget tree, ImGui integration, GLFW, main loop abstraction.
 > - `SNFCore` — pulled in transitively by `SNFWidgets`.
-> - `SNFNetwork` / `SNFWebSocket` — optional; only add them if you need networking.
+> - `SNFNetwork` / `SNFWebSocket` — optional; only add them if you need networking (targets
+>   `SNFNetwork::SNFNetwork` and `SNFWebSocket::SNFWebSocket`). `SNFHttpServer` and
+>   `SNFHttpClient` are not built for the web, and neither is `WebSocketServer`.
+>
+> **Networking limits in the browser:** `WebSocket::ping()` returns `NetworkError::Unsupported`
+> (a page cannot send pings). `HostAddress::resolve()` only converts numeric IPv4/IPv6 literals;
+> a hostname gives `Unsupported` (`WebSocket` lets the browser resolve it). With a
+> single thread, `ThreadPool::start()` and `TaskPool::start()` return `PoolError::NoWorkers`. These
+> calls return a `[[nodiscard]]` `Result`: check it.
 
 ---
 
@@ -130,7 +138,11 @@ project(MyWebApp LANGUAGES CXX)
 # ── Pull in SimplyNodeFramework ───────────────────────────────────────────────
 set(SNF_ENABLE_TESTS    OFF CACHE BOOL "" FORCE)
 set(SNF_ENABLE_EXAMPLES OFF CACHE BOOL "" FORCE)
-set(SNF_WEB_ASSEMBLY    ON  CACHE BOOL "" FORCE)  # set OFF for a native build
+if(EMSCRIPTEN)
+    set(SNF_WEB_ASSEMBLY ON  CACHE BOOL "" FORCE)
+else()
+    set(SNF_WEB_ASSEMBLY OFF CACHE BOOL "" FORCE)  # a native build
+endif()
 
 add_subdirectory(deps/SimplyNodeFramework)
 
@@ -196,7 +208,7 @@ Timer and signal output appears in the terminal.
 ## Native build (same source, no Emscripten)
 
 ```bash
-# No emcmake — plain cmake. SNF_WEB_ASSEMBLY defaults to OFF.
+# No emcmake — plain cmake. The CMakeLists.txt above sets SNF_WEB_ASSEMBLY to OFF.
 cmake -S . -B build-native
 cmake --build build-native
 ./build-native/app
@@ -243,10 +255,12 @@ appNode.frame.connect([&]() {
 ## Troubleshooting
 
 **`EMSCRIPTEN toolchain detected but SNF_WEB_ASSEMBLY is OFF`**  
-Always run `emcmake cmake …` (not plain `cmake`) when targeting WebAssembly.
+You configured with the Emscripten toolchain (for example `emcmake`) and the option is OFF. Pass
+`-DSNF_WEB_ASSEMBLY=ON`, or set it from `EMSCRIPTEN` in your `CMakeLists.txt` as above.
 
 **`SNF_WEB_ASSEMBLY=ON but the Emscripten toolchain is not active`**  
-You set the flag but forgot `emcmake`. Use `emcmake cmake …`.
+You set the flag without the Emscripten toolchain. Use `emcmake cmake …`, or set
+`SNF_WEB_ASSEMBLY=OFF` for a native build.
 
 **Timers or signals don't fire**  
 Make sure you create an `ApplicationNode` before calling `Application::run()`.

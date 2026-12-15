@@ -1,6 +1,7 @@
 add_executable(SNFHttpServerTests
     HttpRequestParserTests.cpp
     HttpServerTests.cpp
+    HttpServerOwnershipTests.cpp
 )
 
 target_link_libraries(SNFHttpServerTests

@@ -16,7 +16,7 @@
 
 #include "SNFCore/ByteArray.h"
 #include "SNFCore/Connection.h"
-#include "SNFCore/Node.h"
+#include "SNFCore/IODevice.h"
 
 namespace snf {
 
@@ -31,7 +31,7 @@ class IOEvent;
  * Calls made from outside the owner of the node are posted to it. Signals are delivered in a later
  * turn of the owner, unless the subclass calls setDirectSignals().
  */
-class StreamDevice : public Node
+class StreamDevice : public IODevice
 {
 public:
     ~StreamDevice() override;
@@ -44,13 +44,21 @@ public:
     int descriptor() const;
 
     /** @brief Sends what the peer accepts without waiting, then closes. */
-    void close();
+    void close() override;
+
+    /** @brief Whether the device is connected. */
+    bool isOpen() const override;
+
+    std::size_t bytesAvailable() const override;
+
+    /** @brief The message of the last `errorOccurred`, or empty. */
+    std::string errorString() const override;
 
     /**
      * @brief Queues @p data to be written.
      * @return The accepted bytes: all of them, or 0 if the device is not connected or connecting.
      */
-    std::size_t write(ByteArray data);
+    std::size_t write(ByteArray data) override;
 
     std::size_t write(const std::vector<std::uint8_t>& data);
 
@@ -59,13 +67,10 @@ public:
     std::size_t bytesToWrite() const;
 
     /** @brief Takes the received bytes. */
-    ByteArray readAll();
+    ByteArray readAll() override;
 
     Signal<> connected;                 ///< Emitted when the connection is established.
     Signal<> disconnected;              ///< Emitted when the connection is closed.
-    Signal<> readyRead;                 ///< Emitted when data is available in the read buffer.
-    Signal<std::size_t> bytesWritten;   ///< Emitted with the number of bytes successfully sent.
-    Signal<std::string> errorOccurred;  ///< Emitted with a message when an error occurs.
 
 protected:
     enum class StreamState {
@@ -171,6 +176,7 @@ private:
     std::uint64_t m_descriptorChanges = 0;  ///< Owner thread only.
     bool m_flushing = false;                ///< Owner thread only: reporting sent bytes.
     StreamState m_state = StreamState::Disconnected;
+    std::string m_errorString;
     ByteArray::Storage m_readBuffer;
     std::deque<ByteArray> m_writeQueue;
 };

@@ -95,7 +95,7 @@ TEST_F(SslProtocolFixture, webSocketExchangesMessagesOverTls)
     std::unique_ptr<WebSocket> peer;
     server.newConnection.connect([&]() {
         peer.reset(server.nextPendingConnection());
-        peer->textMessageReceived.connect([&](const std::string& text) { peer->sendTextMessage(text); });
+        peer->textMessageReceived.connect([&](const std::string& text) { EXPECT_TRUE(peer->sendTextMessage(text)); });
     });
     ASSERT_TRUE(server.listen(HostAddress("127.0.0.1"), 0));
 
@@ -103,7 +103,7 @@ TEST_F(SslProtocolFixture, webSocketExchangesMessagesOverTls)
     client.setSslConfiguration(trustingTestCa());
     std::string received;
     std::string error;
-    client.connected.connect([&]() { client.sendTextMessage("hello"); });
+    client.connected.connect([&]() { EXPECT_TRUE(client.sendTextMessage("hello")); });
     client.textMessageReceived.connect([&](const std::string& text) { received = text; });
     client.errorOccurred.connect([&](const std::string& message) { error = message; });
     client.connectToHostEncrypted(HostAddress("127.0.0.1"), server.serverPort(), "/", "localhost");
