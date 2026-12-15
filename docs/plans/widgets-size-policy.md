@@ -1,6 +1,6 @@
 # Plan: política de tamaño en SNFWidgets (`QSizePolicy`)
 
-Estado: las 7 fases hechas. La 5 se hizo antes que la 3: con todas las políticas en `Preferred`, los layouts con el motor descuadrarían las pantallas. Sigue a [../guides/qt-parity.md](../guides/qt-parity.md): los tamaños mínimos ya están hechos y esto completa el resto del modelo de tamaño de Qt.
+Estado: las 7 fases hechas. Las pantallas de `examples/widgets` se revisaron después con `checkLayout` (`ExampleScreenTests.cpp`); salió un fallo real, `Label` con saltos de línea, ya corregido. La 5 se hizo antes que la 3: con todas las políticas en `Preferred`, los layouts con el motor descuadrarían las pantallas. Sigue a [../guides/qt-parity.md](../guides/qt-parity.md): los tamaños mínimos ya están hechos y esto completa el resto del modelo de tamaño de Qt.
 
 ## Objetivo
 

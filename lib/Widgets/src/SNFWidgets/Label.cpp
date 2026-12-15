@@ -1,5 +1,7 @@
 #include "SNFWidgets/Label.h"
 
+#include <algorithm>
+
 #include "../private/Fitting.h"
 #include "imgui.h"
 
@@ -29,7 +31,8 @@ Size Label::sizeHint() const
     }
 
     const ImVec2 textSize = ImGui::CalcTextSize(m_text.c_str(), nullptr, false);
-    return Size{textSize.x, ImGui::GetFrameHeight()};
+    // A single line takes a frame; a text with line breaks takes all its lines.
+    return Size{textSize.x, std::max(ImGui::GetFrameHeight(), textSize.y)};
 }
 
 Size Label::minimumSizeHint() const { return sizeHint(); }

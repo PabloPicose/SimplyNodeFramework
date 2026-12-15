@@ -266,6 +266,27 @@ endif()
 
 add_library(SNFWidgets::SNFWidgets ALIAS SNFWidgets)
 
+# The screens of the examples, without a window or an event loop around them.
+# The examples run them in the application loop, and the tests check them
+# with checkLayout(), so they need no GLFW or display.
+if(SNF_ENABLE_EXAMPLES OR SNF_ENABLE_TESTS)
+    set(SNF_EXAMPLE_SCREENS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../examples/widgets/screens")
+    if(EXISTS "${SNF_EXAMPLE_SCREENS_DIR}/ExampleScreens.h")
+        add_library(SNFWidgetsExampleScreens STATIC
+            ${SNF_EXAMPLE_SCREENS_DIR}/echo_client_screen.cpp
+            ${SNF_EXAMPLE_SCREENS_DIR}/layouts_screen.cpp
+            ${SNF_EXAMPLE_SCREENS_DIR}/scroll_area_screen.cpp
+            ${SNF_EXAMPLE_SCREENS_DIR}/splitter_screen.cpp
+            ${SNF_EXAMPLE_SCREENS_DIR}/stacked_widget_screen.cpp
+            ${SNF_EXAMPLE_SCREENS_DIR}/table_model_screen.cpp
+            ${SNF_EXAMPLE_SCREENS_DIR}/tabs_screen.cpp
+        )
+        target_include_directories(SNFWidgetsExampleScreens PUBLIC ${SNF_EXAMPLE_SCREENS_DIR})
+        target_link_libraries(SNFWidgetsExampleScreens PUBLIC SNFWidgets SNFNetwork)
+        target_compile_options(SNFWidgetsExampleScreens PRIVATE -Wall -Wextra)
+    endif()
+endif()
+
 # ── Examples ─────────────────────────────────────────────────────────────────
 # Examples are only built when SimplyNodeFramework is the top-level project.
 # When this file is consumed as a subdirectory (e.g. from standalone/ or via

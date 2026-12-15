@@ -31,6 +31,10 @@ target_link_libraries(SNFWidgetsTests
         SNFWidgets
         GTest::gtest_main
 )
+if(TARGET SNFWidgetsExampleScreens)
+    target_link_libraries(SNFWidgetsTests PRIVATE SNFWidgetsExampleScreens)
+    target_sources(SNFWidgetsTests PRIVATE ExampleScreenTests.cpp)
+endif()
 
 target_compile_definitions(SNFWidgetsTests
     PRIVATE

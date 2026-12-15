@@ -134,6 +134,23 @@ The shape of the distribution itself is tested without widgets in
 `LayoutEngineTests.cpp`, and with real boxes in `LayoutPolicyTests.cpp`. The
 rules that follow Qt are listed in `docs/guides/qt-parity.md`.
 
+## Example screens
+
+The screens of the examples in `examples/widgets` are checked too. Each example
+keeps only a `main()` that creates the application and its window node. The
+windows are built by `run<Name>Screen()` in `examples/widgets/screens`, which
+builds them under a parent node and then calls a function in place of the event
+loop, so every local and every signal the screen needs stays alive. The examples
+pass the loop of the application. `ExampleScreenTests.cpp` passes a function
+that runs `checkLayout()` on each window at the size it opens with, at 1600x1000,
+at half its size and at 1x1 (where the window stops at its minimum), and expects
+no issue. The library `SNFWidgetsExampleScreens` needs no GLFW, so the headless
+build runs these tests.
+
+To add an example, put its screen in `screens/`, declare it in
+`ExampleScreens.h`, list it in `lib/Widgets/CMakeLists.txt` and in `screens()`
+in `ExampleScreenTests.cpp`.
+
 ## Limits
 
 - The checker runs in one ImGui context per call, so it cannot drag or click.

@@ -12,6 +12,7 @@ function(snf_add_widget_example target source)
     target_link_libraries(${target}
         PRIVATE
             SNFWidgets
+            SNFWidgetsExampleScreens
             ${ARGN}
     )
 
