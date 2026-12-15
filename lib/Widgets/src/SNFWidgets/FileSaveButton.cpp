@@ -1,5 +1,7 @@
 #include "SNFWidgets/FileSaveButton.h"
 
+#include <algorithm>
+
 #include "imgui.h"
 
 #ifdef __EMSCRIPTEN__
@@ -111,7 +113,12 @@ void FileSaveButton::renderImGui()
 
 void FileSaveButton::renderImGuiConstrained(float width, float height)
 {
-    const ImVec2 size(width > 0.0f ? width : 0.0f, height > 0.0f ? height : 0.0f);
+    // Without a given width, shrink only if the natural size does not fit.
+    float buttonWidth = width > 0.0f ? width : 0.0f;
+    if (buttonWidth <= 0.0f && sizeHint().width > ImGui::GetContentRegionAvail().x) {
+        buttonWidth = std::max(1.0f, ImGui::GetContentRegionAvail().x);
+    }
+    const ImVec2 size(buttonWidth, height > 0.0f ? height : 0.0f);
     const bool   noData = m_data.empty();
     if (noData) {
         ImGui::BeginDisabled();

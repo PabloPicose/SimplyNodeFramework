@@ -290,7 +290,11 @@ void VBoxLayout::renderImGui()
     float fixedHeight = 0.0f;
     for (const auto& item : active) {
         if (item.type == LayoutItemType::Widget) {
-            fixedHeight += item.widget ? item.widget->sizeHint().height : 0.0f;
+            // A widget with stretch shares the free space; its hint is not
+            // reserved, or a tall widget such as a table could never shrink.
+            if (item.stretch <= 0) {
+                fixedHeight += item.widget ? item.widget->sizeHint().height : 0.0f;
+            }
             totalStretch += item.stretch;
         } else if (item.type == LayoutItemType::FixedSpacer) {
             fixedHeight += item.fixedSize;
@@ -319,11 +323,12 @@ void VBoxLayout::renderImGui()
 
         Widget* widget = item.widget.get();
         const Size hint = widget ? widget->sizeHint() : Size{};
-        const float extraHeight = (totalStretch > 0 && item.stretch > 0)
-            ? stretchHeight * static_cast<float>(item.stretch) / static_cast<float>(totalStretch)
-            : 0.0f;
-        const float height = hint.height > 0.0f || extraHeight > 0.0f ? hint.height + extraHeight : -1.0f;
-        renderWidget(widget, -1.0f, height);
+        if (totalStretch > 0 && item.stretch > 0) {
+            const float share = stretchHeight * static_cast<float>(item.stretch) / static_cast<float>(totalStretch);
+            renderWidget(widget, -1.0f, std::max(1.0f, share));
+            continue;
+        }
+        renderWidget(widget, -1.0f, hint.height > 0.0f ? hint.height : -1.0f);
     }
 
     if (spacing() >= 0.0f) {
@@ -488,9 +493,11 @@ Size FormLayout::sizeHint() const
     float fieldWidth = 0.0f;
     float height = 0.0f;
 
-    const float rowSpacing = defaultVerticalSpacing();
     const float columnSpacing = defaultHorizontalSpacing();
     const float rowHeight = ImGui::GetCurrentContext() ? ImGui::GetFrameHeight() : 0.0f;
+    // The rows are table rows: ImGui pads each one above and below with the
+    // cell padding and adds no item spacing between them.
+    const float rowPadding = ImGui::GetCurrentContext() ? ImGui::GetStyle().CellPadding.y * 2.0f : 0.0f;
 
     for (const auto& row : m_rows) {
         if (ImGui::GetCurrentContext() && ! row.label.empty()) {
@@ -499,10 +506,9 @@ Size FormLayout::sizeHint() const
 
         const Size hint = row.widget ? row.widget->sizeHint() : Size{};
         fieldWidth = std::max(fieldWidth, hint.width);
-        height += std::max(rowHeight, hint.height);
+        height += std::max(rowHeight, hint.height) + rowPadding;
     }
 
-    height += rowSpacing * static_cast<float>(m_rows.size() > 1 ? m_rows.size() - 1 : 0);
     return Size{labelWidth + columnSpacing + fieldWidth, height};
 }
 

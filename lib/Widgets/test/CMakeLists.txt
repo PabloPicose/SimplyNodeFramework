@@ -27,6 +27,11 @@ target_link_libraries(SNFWidgetsTests
         GTest::gtest_main
 )
 
+target_compile_definitions(SNFWidgetsTests
+    PRIVATE
+        SNF_WIDGETS_SRC_DIR="${SRC_DIR}/SNFWidgets"
+)
+
 target_include_directories(SNFWidgetsTests
     PRIVATE
         ${snf_imgui_SOURCE_DIR}

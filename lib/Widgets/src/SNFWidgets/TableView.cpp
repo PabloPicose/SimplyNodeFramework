@@ -779,6 +779,11 @@ void TableView::renderTable(float width, float height)
     if (m_showGrid) {
         flags |= ImGuiTableFlags_Borders;
     }
+    // Without ScrollY, ImGui reads the outer height as a minimum and the table
+    // grows to show every row. With a height from the layout, scroll instead.
+    if (height > 0.0f) {
+        flags |= ImGuiTableFlags_ScrollY;
+    }
 
     const std::vector<float> columnWidths = naturalColumnWidths();
     float naturalWidth = tableBorderWidth(m_showGrid, visibleCount);
@@ -786,9 +791,18 @@ void TableView::renderTable(float width, float height)
         naturalWidth += columnWidth;
     }
 
-    const ImVec2 outerSize(
-        constrainedWidth ? width : 0.0f,
-        height > 0.0f ? height : 0.0f);
+    // The grid border is drawn on the edge of the table and bleeds a pixel
+    // outside it. Keep it inside the slot the layout gave, so it does not
+    // touch the widget next to it.
+    const float inset = m_showGrid ? 1.0f : 0.0f;
+    if (inset > 0.0f) {
+        const ImVec2 cursor = ImGui::GetCursorScreenPos();
+        ImGui::SetCursorScreenPos(ImVec2(cursor.x + inset, cursor.y + inset));
+    }
+    const float availableWidth = ImGui::GetContentRegionAvail().x;
+    const ImVec2 outerSize(constrainedWidth ? std::max(1.0f, width - 2.0f * inset)
+                                            : (inset > 0.0f ? std::max(1.0f, availableWidth - inset) : 0.0f),
+                           height > 0.0f ? std::max(1.0f, height - 2.0f * inset) : 0.0f);
 
     ImGui::PushID(this);
     if (ImGui::BeginTable("TableView", visibleCount, flags, outerSize)) {

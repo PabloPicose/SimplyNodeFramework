@@ -1,12 +1,18 @@
+#include <SNFCore/AbstractTableModel.h>
 #include <SNFCore/Application.h>
 #include <gtest/gtest.h>
 
+#include <filesystem>
 #include <functional>
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "SNFWidgets/CheckBox.h"
 #include "SNFWidgets/ComboBox.h"
+#include "SNFWidgets/FileOpenButton.h"
+#include "SNFWidgets/FileSaveButton.h"
 #include "SNFWidgets/Label.h"
 #include "SNFWidgets/Layout.h"
 #include "SNFWidgets/LayoutCheck.h"
@@ -19,6 +25,7 @@
 #include "SNFWidgets/SpinBox.h"
 #include "SNFWidgets/Splitter.h"
 #include "SNFWidgets/StackedWidget.h"
+#include "SNFWidgets/TableView.h"
 #include "SNFWidgets/Tabs.h"
 #include "SNFWidgets/TextEdit.h"
 #include "SNFWidgets/Window.h"
@@ -28,6 +35,25 @@ using namespace snf::widgets;
 // Every widget, in every container, at several widths. No expected positions:
 // checkLayout() only verifies rules that any screen must follow.
 namespace {
+
+// A model with enough rows and columns to need scrolling at the small sizes.
+class GridModel final : public snf::AbstractTableModel
+{
+public:
+    int rowCount() const override { return 20; }
+    int columnCount() const override { return 4; }
+    std::string data(int row, int column) const override
+    {
+        return "r" + std::to_string(row) + "c" + std::to_string(column) + " some text";
+    }
+    std::string headerData(int section) const override { return "Column " + std::to_string(section); }
+};
+
+GridModel& sharedGridModel()
+{
+    static GridModel model;
+    return model;
+}
 
 struct Factory {
     const char* name;
@@ -52,6 +78,14 @@ const std::vector<Factory>& factories()
         {"Slider", [](const std::string& l) -> Widget* { return new Slider(l); }},
         {"ProgressBar", [](const std::string&) -> Widget* { return new ProgressBar(); }},
         {"TextEdit", [](const std::string& l) -> Widget* { return new TextEdit(l); }},
+        {"TableView",
+         [](const std::string&) -> Widget* {
+             auto* table = new TableView();
+             table->setModel(&sharedGridModel());
+             return table;
+         }},
+        {"FileOpenButton", [](const std::string& l) -> Widget* { return new FileOpenButton(l); }},
+        {"FileSaveButton", [](const std::string& l) -> Widget* { return new FileSaveButton(l); }},
     };
     return all;
 }
@@ -70,9 +104,9 @@ public:
     }
 
     // Reports only the first failing cases, to keep the log readable.
-    void check(Widget& screen, float width, const std::string& name)
+    void check(Widget& screen, float width, const std::string& name, float height = 900.0f)
     {
-        const auto issues = checkLayout(screen, {width, 900.0f});
+        const auto issues = checkLayout(screen, {width, height});
         if (issues.empty()) {
             return;
         }
@@ -81,7 +115,7 @@ public:
             for (const auto& issue : issues) {
                 report += "\n  " + issue.message;
             }
-            ADD_FAILURE() << name << " at width " << width << ":" << report;
+            ADD_FAILURE() << name << " at " << width << "x" << height << ":" << report;
         }
     }
 
@@ -259,6 +293,142 @@ TEST_F(LayoutCheckFixture, splitterWithMinimumsAtEveryRatio)
         }
     }
     EXPECT_EQ(failures, 0);
+}
+
+namespace {
+
+// Two tabs that each hold a TableView next to other widgets, the way an
+// application would put them.
+Tabs* makeTabsWithTables(snf::Node* parent)
+{
+    auto* tabs = new Tabs(parent);
+
+    auto* first = new VBoxLayout(tabs);
+    auto* firstTable = new TableView(first);
+    firstTable->setModel(&sharedGridModel());
+    first->addWidget(firstTable, 1);
+    auto* buttons = new HBoxLayout(first);
+    buttons->addWidget(new Label("Rows", buttons));
+    buttons->addStretch();
+    buttons->addWidget(new PushButton("Add", buttons));
+    buttons->addWidget(new PushButton("Remove", buttons));
+    first->addWidget(buttons);
+    tabs->addTab("People", first);
+
+    auto* second = new VBoxLayout(tabs);
+    auto* form = new FormLayout(second);
+    form->addRow("Name", new LineEdit("##name"));
+    auto* mode = new ComboBox("##mode");
+    mode->addItems({"Fast", "Slow"});
+    form->addRow("Mode", mode);
+    second->addWidget(form);
+    auto* secondTable = new TableView(second);
+    secondTable->setModel(&sharedGridModel());
+    second->addWidget(secondTable, 1);
+    tabs->addTab("Details", second);
+    return tabs;
+}
+
+const std::vector<float> k_resizeHeights = {900.0f, 500.0f, 300.0f, 200.0f};
+
+}  // namespace
+
+// Resizing is modelled as one check per window size: checkLayout renders in a
+// context of its own, so each size starts from a clean state.
+TEST_F(LayoutCheckFixture, tabsWithTableViewInALayoutAtSeveralSizes)
+{
+    for (const int tab : {0, 1}) {
+        for (const float width : k_widths) {
+            for (const float height : k_resizeHeights) {
+                VBoxLayout root;
+                root.addWidget(new Label("Title", &root));
+                Tabs* tabs = makeTabsWithTables(&root);
+                tabs->setCurrentIndex(tab);
+                root.addWidget(tabs, 1);
+                check(root, width, "Tabs+TableView in VBox, tab " + std::to_string(tab), height);
+            }
+        }
+    }
+    EXPECT_EQ(failures, 0);
+}
+
+TEST_F(LayoutCheckFixture, tabsWithTableViewInASplitterAtSeveralSizes)
+{
+    for (const int tab : {0, 1}) {
+        for (const float ratio : {0.2f, 0.5f, 0.8f}) {
+            for (const float width : k_widths) {
+                for (const float height : k_resizeHeights) {
+                    Splitter splitter(Splitter::Orientation::Horizontal);
+                    auto* left = new TableView(&splitter);
+                    left->setModel(&sharedGridModel());
+                    splitter.setPrimaryWidget(left);
+                    Tabs* tabs = makeTabsWithTables(&splitter);
+                    tabs->setCurrentIndex(tab);
+                    splitter.setSecondaryWidget(tabs);
+                    splitter.setMinimumSizes(100.0f, 100.0f);
+                    splitter.setRatio(ratio);
+                    check(splitter,
+                          width,
+                          "TableView | Tabs+TableView in Splitter, tab " + std::to_string(tab) + " ratio " +
+                              std::to_string(ratio),
+                          height);
+                }
+            }
+        }
+    }
+    EXPECT_EQ(failures, 0);
+}
+
+// Every widget header must say how it is checked inside layouts. A new widget
+// that is in none of the three groups fails here, so a gap cannot go unnoticed.
+// The list is written up in docs/guides/widget-layout-testing.md.
+TEST(WidgetLayoutCoverage, everyHeaderIsCheckedOrExcludedWithAReason)
+{
+    // Containers that are checked with a column of every factory widget inside.
+    const std::set<std::string> containers = {"Layout", "ScrollArea", "Splitter", "Tabs", "StackedWidget"};
+
+    // Not checked in layouts, and why.
+    const std::map<std::string, std::string> excluded = {
+        {"ApplicationNode", "owns the window; it is not a widget"},
+        {"WebApplicationNode", "alias of ApplicationNode"},
+        {"Widget", "base class"},
+        {"Window", "top-level, sizes itself; see WindowTests"},
+        {"MessageBox", "modal popup, never placed in a layout"},
+        {"ImGuiDemoWindow", "the Dear ImGui demo window"},
+        {"DataWidgetMapper", "maps a model to widgets; not a widget"},
+        {"LayoutCheck", "the checker itself"},
+    };
+
+    std::set<std::string> checked;
+    for (const auto& factory : factories()) {
+        checked.insert(factory.name);
+    }
+
+    std::set<std::string> headers;
+    for (const auto& entry : std::filesystem::directory_iterator(SNF_WIDGETS_SRC_DIR)) {
+        if (entry.path().extension() == ".h") {
+            headers.insert(entry.path().stem().string());
+        }
+    }
+    ASSERT_FALSE(headers.empty()) << "no headers found in " << SNF_WIDGETS_SRC_DIR;
+
+    for (const auto& header : headers) {
+        const int groups = static_cast<int>(checked.count(header)) + static_cast<int>(containers.count(header)) +
+                           static_cast<int>(excluded.count(header));
+        EXPECT_EQ(groups, 1) << header << ".h must be in exactly one of: factories() in LayoutCheckTests.cpp, "
+                             << "the containers set, or the excluded map with a reason.";
+    }
+
+    // A name with no header is a leftover of a renamed or removed widget.
+    for (const auto& name : checked) {
+        EXPECT_EQ(headers.count(name), 1u) << name << " is in factories() but has no header.";
+    }
+    for (const auto& name : containers) {
+        EXPECT_EQ(headers.count(name), 1u) << name << " is a container here but has no header.";
+    }
+    for (const auto& entry : excluded) {
+        EXPECT_EQ(headers.count(entry.first), 1u) << entry.first << " is excluded but has no header.";
+    }
 }
 
 TEST_F(LayoutCheckFixture, reportsAnOverlap)
