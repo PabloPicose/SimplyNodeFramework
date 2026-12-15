@@ -70,7 +70,14 @@ AsyncTask::~AsyncTask() = default;
 
 AsyncTaskContext AsyncTask::execute(const AsyncTaskContext& input)
 {
+    std::exception_ptr error;
+    return execute(input, error);
+}
+
+AsyncTaskContext AsyncTask::execute(const AsyncTaskContext& input, std::exception_ptr& error)
+{
     AsyncTaskContext output;
+    error = nullptr;
     {
         std::lock_guard<std::mutex> lock(m_exceptionMutex);
         m_exception = nullptr;
@@ -79,11 +86,16 @@ AsyncTaskContext AsyncTask::execute(const AsyncTaskContext& input)
     try {
         run(input, output);
     } catch (...) {
+        error = std::current_exception();
         std::lock_guard<std::mutex> lock(m_exceptionMutex);
-        m_exception = std::current_exception();
+        m_exception = error;
     }
 
-    finished.emit();
+    // A handler that throws must not stop the caller from learning that the task is over.
+    try {
+        finished.emit();
+    } catch (...) {
+    }
     return output;
 }
 

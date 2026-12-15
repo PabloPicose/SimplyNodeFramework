@@ -82,9 +82,18 @@ public:
      */
     AsyncTaskContext execute(const AsyncTaskContext& input);
 
+    /**
+     * @brief Like execute(const AsyncTaskContext&), and also reports this run's own exception in @p error.
+     *
+     * @p error is empty when run() did not throw. Use it when one AsyncTask object may run more than
+     * once at the same time: exception() holds only the last run's exception, @p error is never shared.
+     */
+    AsyncTaskContext execute(const AsyncTaskContext& input, std::exception_ptr& error);
+
     bool hasException() const;
     std::exception_ptr exception() const;
 
+    /** @brief Emitted when a run is over, failed or not. An exception thrown by a handler is discarded. */
     Signal<> finished;
 
 protected:

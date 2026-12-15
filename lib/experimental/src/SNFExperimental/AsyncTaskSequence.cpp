@@ -13,7 +13,7 @@ class SequenceRunnable final : public Runnable
 public:
     SequenceRunnable(std::shared_ptr<AsyncTask> task,
                      AsyncTaskContext input,
-                     std::function<void(AsyncTaskContext)> onFinished)
+                     std::function<void(AsyncTaskContext, std::exception_ptr)> onFinished)
         : m_task(std::move(task)), m_input(std::move(input)), m_onFinished(std::move(onFinished))
     {
     }
@@ -22,18 +22,19 @@ protected:
     void run() override
     {
         AsyncTaskContext output;
+        std::exception_ptr error;
         if (m_task) {
-            output = m_task->execute(m_input);
+            output = m_task->execute(m_input, error);
         }
         if (m_onFinished) {
-            m_onFinished(std::move(output));
+            m_onFinished(std::move(output), std::move(error));
         }
     }
 
 private:
     std::shared_ptr<AsyncTask> m_task;
     AsyncTaskContext m_input;
-    std::function<void(AsyncTaskContext)> m_onFinished;
+    std::function<void(AsyncTaskContext, std::exception_ptr)> m_onFinished;
 };
 
 }  // namespace
@@ -114,12 +115,14 @@ Result<void, SequenceError> AsyncTaskSequence::start(ThreadPool* pool)
         m_finished = false;
         m_remainingTasks = m_tasks.size();
         m_finishedTasks = 0;
+        m_failedTasks = 0;
 
         for (TaskId id = 0; id < m_tasks.size(); ++id) {
             TaskNode& node = m_tasks[id];
             node.pendingDependencies = node.dependencies.size();
             node.scheduled = false;
             node.done = false;
+            node.error = nullptr;
             node.output = AsyncTaskContext();
             if (node.pendingDependencies == 0) {
                 node.scheduled = true;
@@ -137,7 +140,7 @@ Result<void, SequenceError> AsyncTaskSequence::start(ThreadPool* pool)
 void AsyncTaskSequence::wait()
 {
     std::unique_lock<std::mutex> lock(m_mutex);
-    m_done.wait(lock, [this]() { return ! m_running; });
+    m_done.wait(lock, [this]() { return ! m_running && m_activeCallbacks == 0; });
 }
 
 bool AsyncTaskSequence::isRunning() const
@@ -162,6 +165,18 @@ std::size_t AsyncTaskSequence::finishedTaskCount() const
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     return m_finishedTasks;
+}
+
+std::size_t AsyncTaskSequence::failedTaskCount() const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_failedTasks;
+}
+
+std::exception_ptr AsyncTaskSequence::taskError(TaskId taskId) const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return isValidTaskId(taskId) ? m_tasks[taskId].error : nullptr;
 }
 
 AsyncTaskContext AsyncTaskSequence::output(TaskId taskId) const
@@ -249,16 +264,53 @@ void AsyncTaskSequence::scheduleTask(TaskId id)
     auto runnable = std::make_shared<SequenceRunnable>(
         std::move(task),
         std::move(input),
-        [this, id](AsyncTaskContext output) { onTaskFinished(id, std::move(output)); });
+        [this, id](AsyncTaskContext output, std::exception_ptr error) {
+            onTaskFinished(id, std::move(output), std::move(error));
+        });
 
-    if (! pool || ! pool->start(std::move(runnable))) {
-        onTaskFinished(id, AsyncTaskContext());
+    // The pool refusing the task is a failure of that task, not an empty success.
+    PoolError refusal = PoolError::Stopped;
+    bool refused = ! pool;
+    if (pool) {
+        const auto started = pool->start(std::move(runnable));
+        if (started.isErr()) {
+            refused = true;
+            refusal = started.error();
+        }
+    }
+    if (refused) {
+        onTaskFinished(id, AsyncTaskContext(), std::make_exception_ptr(refusal));
     }
 }
 
-void AsyncTaskSequence::onTaskFinished(TaskId id, AsyncTaskContext output)
+void AsyncTaskSequence::collectCancelledLocked(TaskId origin, std::vector<TaskId>& cancelled)
+{
+    const std::exception_ptr cancelError = std::make_exception_ptr(DependencyFailedError{origin});
+
+    std::queue<TaskId> pending;
+    pending.push(origin);
+    while (! pending.empty()) {
+        const TaskId current = pending.front();
+        pending.pop();
+        for (const TaskId dependent : m_tasks[current].dependents) {
+            TaskNode& node = m_tasks[dependent];
+            if (node.done) {
+                continue;
+            }
+            node.done = true;
+            node.error = cancelError;
+            ++m_failedTasks;
+            --m_remainingTasks;
+            cancelled.push_back(dependent);
+            pending.push(dependent);
+        }
+    }
+}
+
+void AsyncTaskSequence::onTaskFinished(TaskId id, AsyncTaskContext output, std::exception_ptr error)
 {
     std::vector<TaskId> readyTasks;
+    std::vector<TaskId> cancelledTasks;
     bool graphFinished = false;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -266,19 +318,30 @@ void AsyncTaskSequence::onTaskFinished(TaskId id, AsyncTaskContext output)
             return;
         }
 
-        m_tasks[id].output = std::move(output);
+        ++m_activeCallbacks;
         m_tasks[id].done = true;
-        ++m_finishedTasks;
         --m_remainingTasks;
 
-        for (const TaskId dependent : m_tasks[id].dependents) {
-            TaskNode& node = m_tasks[dependent];
-            if (node.pendingDependencies > 0) {
-                --node.pendingDependencies;
-            }
-            if (node.pendingDependencies == 0 && ! node.scheduled) {
-                node.scheduled = true;
-                readyTasks.push_back(dependent);
+        if (error) {
+            m_tasks[id].error = error;
+            ++m_failedTasks;
+            collectCancelledLocked(id, cancelledTasks);
+        } else {
+            m_tasks[id].output = std::move(output);
+            ++m_finishedTasks;
+
+            for (const TaskId dependent : m_tasks[id].dependents) {
+                TaskNode& node = m_tasks[dependent];
+                if (node.done) {
+                    continue;  // Cancelled by another dependency that failed.
+                }
+                if (node.pendingDependencies > 0) {
+                    --node.pendingDependencies;
+                }
+                if (node.pendingDependencies == 0 && ! node.scheduled) {
+                    node.scheduled = true;
+                    readyTasks.push_back(dependent);
+                }
             }
         }
 
@@ -289,16 +352,36 @@ void AsyncTaskSequence::onTaskFinished(TaskId id, AsyncTaskContext output)
         }
     }
 
-    taskFinished.emit(id);
+    // A handler that throws must not break the bookkeeping below: the next tasks still have to be
+    // scheduled and wait() still has to return. Its exception is discarded.
+    const auto emitSafely = [](const auto& emit) {
+        try {
+            emit();
+        } catch (...) {
+        }
+    };
+
+    if (error) {
+        emitSafely([&]() { taskFailed.emit(id); });
+        for (const TaskId cancelled : cancelledTasks) {
+            emitSafely([&]() { taskFailed.emit(cancelled); });
+        }
+    } else {
+        emitSafely([&]() { taskFinished.emit(id); });
+    }
 
     for (const TaskId readyTask : readyTasks) {
         scheduleTask(readyTask);
     }
 
     if (graphFinished) {
-        m_done.notify_all();
-        finished.emit();
+        emitSafely([&]() { finished.emit(); });
     }
+
+    // Last use of this object: wait() cannot return before this lock is released.
+    std::lock_guard<std::mutex> lock(m_mutex);
+    --m_activeCallbacks;
+    m_done.notify_all();
 }
 
 }  // namespace snf

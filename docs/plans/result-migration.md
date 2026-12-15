@@ -1,6 +1,6 @@
 # Plan: migrar el resto de APIs síncronas a `Result`
 
-Estado: pendiente. Rama `fix/pooled-node-bugs`. Objetivo: cerrarlo antes de etiquetar `v1.0`.
+Estado: fases 0 a 3 hechas y documentación de la fase 4 hecha. Quedan la pasada de Doxygen, el modelo de fallo de `AsyncTaskSequence` y el merge (ver "Pendiente antes de `v1.0`"). Rama `fix/pooled-node-bugs`. Objetivo: cerrarlo antes de etiquetar `v1.0`.
 
 ## Objetivo
 
@@ -83,7 +83,7 @@ Orden: `NetworkError` y `HostAddress::resolve` primero, el resto depende de ello
 - [x] `PoolError` + `ThreadPool::start` y `TaskPool::start` (las dos sobrecargas) → `Result<void, PoolError>`. Tests: `NullTask`, `Stopped` tras `shutdown`, `NoWorkers`. 41 llamadores: 1 en `src` (`AsyncTaskSequence.cpp:238`), `README.md:426`, `docs/guides/thread-affinity.md:223`, 5 de `ThreadPool` y 35 de `TaskPool` en tests.
 - [x] `Process::waitForFinished` → `Result<void, Process::Error>` (se reutiliza `Error`; `ProcessError` gana `Timeout`, `WaitFailed` y `Gone`). Hoy no distingue timeout, error de `waitpid`, objeto destruido y estado no válido. 12 llamadores: `Process.cpp:152` y 11 en `ProcessTests.cpp`.
 - [ ] (aplazado a `1.x`, no entra en `v1.0`) `SnmpTrapReceiver::start` → `Result<void, SnmpError>`. Arreglar que los usuarios USM ya añadidos no se eliminen si un paso posterior falla. 18 llamadores: `examples/snmp_trap_concurrent/main.cpp:152` y 17 en `SnmpTrapReceiverTests.cpp`.
-- [x] `AsyncTaskSequence::start` y `addDependency` → `Result<void, SequenceError>` (`AlreadyRunning`, `NullPool`, `InvalidGraph`, `UnknownTask`, `SelfDependency`). **Entra en `v1.0`, pero su modelo de fallo de tarea se hace más adelante, antes de la etiqueta.** Pendiente: un fallo de `ThreadPool::start` dentro de `scheduleTask` hoy se traga y termina la tarea con salida vacía: pasa a propagarse como fallo de la tarea. 10 llamadores, todos en `AsyncTaskSequenceTests.cpp`.
+- [x] `AsyncTaskSequence::start` y `addDependency` → `Result<void, SequenceError>` (`AlreadyRunning`, `NullPool`, `InvalidGraph`, `UnknownTask`, `SelfDependency`). **Entra en `v1.0`.** El fallo de `ThreadPool::start` dentro de `scheduleTask` ya se propaga como fallo de la tarea. 10 llamadores, todos en `AsyncTaskSequenceTests.cpp`.
 - [x] `Node::moveToThread` y `moveToThreadPool` → `Result<void, MoveError>` (`NoApplication`, `NoTargetLoop`, `TargetRetired`, `NoOwner`, `ParentOwnedElsewhere`, `NoWorker`). Se hace el último: 96 llamadores, 92 en tests (`CoreTests` 38, `PooledNodeTests`, `HandoffTests`, `MySqlDatabaseTests`...), más `examples/core/thread_affinity_conn.cpp:58`, `README.md:336` y `docs/guides/thread-affinity.md:111`. La ruta asíncrona devuelve `Ok` antes de mover y puede fallar después sin avisar: se documenta, no se cambia en este plan.
 
 ### 4. Documentación
@@ -103,29 +103,29 @@ Orden: `NetworkError` y `HostAddress::resolve` primero, el resto depende de ello
 
 ## Notas y pendientes encontrados durante la migración
 
-- **Warnings de `[[nodiscard]]` ya existentes en `lib/Database`** (25, del commit de `SqlDatabase`/`SqlQuery`): `MySqlDatabase.cpp` (2), `MySqlDatabaseTests.cpp` (4), `SqlConnectionPoolTests.cpp` (12), `SqliteCoreIntegrationTests.cpp` (4) y `SqliteDatabaseTests.cpp` (3). Hay que resolver cada uno: comprobar el resultado o ignorarlo con `(void)` y un comentario.
-- **Test intermitente:** `PooledSocketFixture.pooledServerMovedBackToMainKeepsServing` falló una vez en una ejecución completa con `ctest -j`. No se reprodujo en 20 repeticiones sueltas ni en 7 ejecuciones completas. Si reaparece, mirar primero si lo provoca la espera de `TcpServer::listen` al dueño.
+- **Warnings de `[[nodiscard]]` en `lib/Database`** (25): resueltos. Los tests comprueban el resultado; `MySqlDatabase::onPingTimeout` y `handleConnectionLost` ignoran con `(void)` porque el fallo sale por `errorOccurred`.
+- **Test intermitente:** `PooledSocketFixture.pooledServerMovedBackToMainKeepsServing` falló una vez en una ejecución completa con `ctest -j`. No se reprodujo en 20 repeticiones sueltas ni en 7 ejecuciones completas. Si reaparece, mirar primero si lo provoca la espera de `TcpServer::listen` al dueño. Reapareció 1 vez en 6 ejecuciones completas de `build/experimental` (2026-12-15), sin relación con `AsyncTaskSequence`.
 - **Sin verificar por falta de build:** `WebSocketImplEmscripten.cpp` y `test/WebAssemblySmokeTests.cpp` (revisados solo leyendo) y `lib/WebSocket/conformance/` (desactivado en este build).
 - **Heredado de la fase 1, sin decidir:** los errores de `sendto` por datagrama (`EMSGSIZE`, `ENETUNREACH`) siguen llevando `UdpSocket` al estado `Error`; probablemente no deberían. `joinMulticastGroup` y `leaveMulticastGroup` siguen devolviendo `bool` aunque ya emiten su causa.
 - **Decisiones de la fase 2:**
   - `JsonDocument::fromFile` lanza `JsonParseError` también en fallos de apertura y lectura (sigue siendo un `std::runtime_error`).
   - `TempFile::open` emite `errorOccurred` al fallar, como `File::open`.
   - `File::writeAll` pasó a `Result` y no estaba en el plan inicial.
-- **Pendiente de la fase 4 (documentación):** `docs/AI.md`, `README.md` y las guías aún muestran las firmas con `bool` y los `try*` de `File`.
+- **Fase 4 (documentación):** `docs/AI.md`, `README.md` y las guías ya están actualizados. Solo falta la pasada de Doxygen.
 
 ### Estado de la fase 3
 
 - `SnmpTrapReceiver::start` sigue pendiente: `net-snmp` no está instalado aquí y `SNF_ENABLE_SNMP` está apagado, así que no se puede compilar ni probar.
-- `AsyncTaskSequence` se compila con `-DSNF_EXPERIMENTAL=ON` en `build/experimental` (1249 tests en verde). Un fallo de `ThreadPool::start` dentro de `scheduleTask` sigue terminando la tarea con salida vacía: no se propaga todavía.
+- `AsyncTaskSequence` se compila con `-DSNF_EXPERIMENTAL=ON` en `build/experimental` (1249 tests en verde). Un fallo de `ThreadPool::start` dentro de `scheduleTask` ya se propaga como fallo de la tarea.
 - `Node::moveToThread` fuera del hilo del dueño devuelve `Ok` al encolar; si el destino se retira antes o el nodo cambia de padre, la petición se descarta sin aviso.
 - Los constructores de `ProfilerNode` y `SysMonitor` ignoran el resultado de `moveToThreadPool()` a propósito: sin worker el nodo sigue en su hilo.
 - `Process::waitForFinished` desde otro hilo: la petición ya no bloquea al dueño si el llamador agotó el tiempo, y si el bucle del dueño se destruye con la petición en cola el llamador recibe `Gone` en vez de colgarse. `Gone` y `WaitFailed` no tienen test: hacen falta un bucle destruido a mano y un fallo real de `waitpid`.
 - `TaskPool::start` con `NoWorkers` solo ocurre en el build WebAssembly de un hilo: sin test nativo.
-- `AsyncTaskSequence` sale en `v1.0`. Antes de la etiqueta hay que decidir cómo se expresa el fallo de una tarea (hoy solo existe `AsyncTask::exception()`) y propagar ahí el `PoolError` de `ThreadPool::start`. Mientras tanto, `scheduleTask` debería al menos registrar un aviso cuando el pool rechaza la tarea.
+- `AsyncTaskSequence` sale en `v1.0`. Su modelo de fallo está hecho (ver su sección).
 
 ## Cómo retomar (tras un `/clear`)
 
-Estado: rama `fix/pooled-node-bugs`, fases 0 a 4 hechas y commiteadas, árbol limpio, sin push. Quedan solo los pendientes de abajo.
+Estado: rama `fix/pooled-node-bugs`, fases 0 a 3 hechas y fase 4 (docs) hecha salvo Doxygen; todo commiteado, árbol limpio, sin push. Quedan solo los pendientes de abajo.
 
 - Build normal: `cd build/debug && cmake --build . -j$(nproc)`, con `SNF_ENABLE_SSL=ON`. Tests: `timeout 58 ctest -j$(nproc)` (1476 en verde).
 - MySQL de pruebas: `docker start snf-mysql-test` (`127.0.0.1:3307`). Sin él fallan 27 tests de MySQL.
@@ -137,10 +137,45 @@ Estado: rama `fix/pooled-node-bugs`, fases 0 a 4 hechas y commiteadas, árbol li
 
 ## Pendiente antes de `v1.0`
 
-- [ ] `AsyncTaskSequence`: decidir el modelo de fallo de tarea y propagar el `PoolError` de `ThreadPool::start` (ver arriba).
+- [x] `AsyncTaskSequence`: modelo de fallo de tarea y propagación del `PoolError` de `ThreadPool::start` (ver "Modelo de fallo de `AsyncTaskSequence`"). 1259 tests en verde en `build/experimental`.
 - [ ] Pasada de Doxygen `@return` por los métodos migrados: códigos posibles y contrato fuera del hilo del dueño.
 - [x] Los 25 warnings `[[nodiscard]]` de `lib/Database`: resueltos (los tests comprueban el resultado; `MySqlDatabase::onPingTimeout` y `handleConnectionLost` ignoran con `(void)` porque el fallo sale por `errorOccurred`).
 - [ ] Mergear la rama a `main` y etiquetar `v1.0`.
+
+## Modelo de fallo de `AsyncTaskSequence`
+
+Decidido antes de la etiqueta `v1.0`. Un fallo de tarea es asíncrono, así que no se devuelve como `Result`: se guarda en la tarea y la secuencia lo expone.
+
+### Contrato
+
+- Una tarea falla si `run()` lanza una excepción o si el pool rechaza la tarea (`PoolError` de `ThreadPool::start`). La causa se consulta con `AsyncTaskSequence::taskError(id)` (un `std::exception_ptr`); `AsyncTask::exception()` sigue guardando solo la excepción de `run()`.
+- Las dependientes, directas y transitivas, de una tarea fallida no se ejecutan. Quedan fallidas por dependencia y su `taskError` contiene un `DependencyFailedError { origin }` con la primera tarea que falló.
+- La salida de una tarea fallida no se pasa a nadie.
+- `finished` de la secuencia se emite siempre, también con fallos. Nunca se cuelga.
+- Una tarea fallida emite `taskFailed(TaskId)` y no emite `taskFinished`.
+- API de consulta: `failedTaskCount()` (cuenta origen y canceladas por dependencia) y `taskError(TaskId)`, además de la señal `taskFailed`.
+
+### Hitos (cada uno empieza con el test en rojo)
+
+- [x] 1. Una tarea lanza una excepción: la secuencia termina, la tarea queda fallida y `exception()` conserva la excepción original.
+- [x] 2. Cadena A→B→C con A fallida: B y C no se ejecutan (contador de ejecuciones a 0), ambas quedan fallidas y `finished` se emite una vez.
+- [x] 3. Diamante A→(B,C)→D con B fallida: C se ejecuta, D no, y D queda fallida por B.
+- [x] 4. Ramas independientes: una fallida no frena a la otra.
+- [x] 5. El pool rechaza la tarea (`ThreadPool` detenido, `Stopped`): la tarea queda fallida con el `PoolError`, no con salida vacía, y la secuencia termina.
+- [x] 6. Todas las tareas bien: nada cambia. Los 10 tests existentes siguen en verde.
+- [x] 7. `taskFinished` y `taskFailed` se emiten una vez por tarea y nunca las dos.
+- [x] 8. Contadores coherentes: `finishedTaskCount()` más `failedTaskCount()` suman el total al terminar.
+- [x] 9. Reiniciar la secuencia limpia el estado de fallo.
+
+Corregido de paso: `wait()` volvía antes de que terminaran los handlers de `finished`, `taskFinished` y `taskFailed`, así que se podía destruir la secuencia mientras emitía. Ahora cuenta los callbacks en curso (`m_activeCallbacks`) y `wait()` espera a que terminen. Consecuencia: `wait()` no se puede llamar desde un handler de la propia secuencia (se esperaría a sí misma); está documentado en `AsyncTaskSequence.h`. Tests en `AsyncTaskSequenceEdgeTests`.
+
+Corregidos también, cada uno con su test en `AsyncTaskSequenceHandlerTests`:
+
+- Un handler de `finished`, `taskFinished`, `taskFailed` o de `AsyncTask::finished` que lanza una excepción ya no cuelga `wait()` ni deja sin programar las tareas siguientes. La excepción se descarta y está documentado.
+- Un mismo `AsyncTask` añadido como varios nodos ya no pierde ni confunde errores: `AsyncTask::execute(input, error)` devuelve el error de esa ejecución en vez de leer `exception()`, que es compartido.
+- Sin carreras con ThreadSanitizer: `cmake --preset tsan -B build/tsan-experimental -DSNF_EXPERIMENTAL=ON -DSNF_ENABLE_SSL=ON`, `TSAN_OPTIONS="halt_on_error=1 suppressions=cmake/tsan.supp"`, 20 repeticiones de `AsyncTask*` sin avisos.
+
+Verificación: la de siempre, en `build/experimental` (`-DSNF_EXPERIMENTAL=ON`, `SNF_ENABLE_SSL=ON`), sin warnings nuevos y `ctest` en menos de 1 minuto. No usa MySQL.
 
 ## Aplazado a `1.x`
 
