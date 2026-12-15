@@ -1,6 +1,6 @@
 # Plan: política de tamaño en SNFWidgets (`QSizePolicy`)
 
-Estado: fase 1 hecha. Sigue a [../guides/qt-parity.md](../guides/qt-parity.md): los tamaños mínimos ya están hechos y esto completa el resto del modelo de tamaño de Qt.
+Estado: fases 1 y 2 hechas. Sigue a [../guides/qt-parity.md](../guides/qt-parity.md): los tamaños mínimos ya están hechos y esto completa el resto del modelo de tamaño de Qt.
 
 ## Objetivo
 
@@ -31,10 +31,23 @@ Lo de esta sección sale de la documentación de Qt 6.12 (`qsizepolicy.html` y `
   4. Un widget con menos que su mínimo recibe su mínimo, y uno con más que su máximo recibe su máximo.
 - Un widget con tamaño mínimo explícito usa ese; si no, usa `minimumSizeHint()`. Con el máximo pasa igual.
 
-Lo que sigue **no** está en la documentación leída y sale de mi conocimiento del código de Qt. Hay que comprobarlo en el código fuente antes de la fase 2:
+Lo siguiente sale del código fuente de Qt (`qlayoutengine.cpp`, `qlayoutengine_p.h`, `qlayoutitem.cpp` y `qboxlayout.cpp`, rama `dev` de qtbase), leído para este plan:
 
-- El algoritmo exacto de reparto, `qGeomCalc` en `qlayoutengine.cpp`. Resumen que uso aquí: si el espacio no llega a la suma de los mínimos, cada uno recibe su mínimo; entre la suma de mínimos y la de preferidos, cada uno cede en proporción a `sizeHint - mínimo`; si hay más espacio, el sobrante va a los que pueden crecer, primero por stretch, luego a los `Expanding`, y si no hay ninguno, a todos los que pueden crecer a partes iguales.
-- Las políticas por defecto de cada widget, que están en el constructor de cada clase y no en la documentación de `QSizePolicy`.
+- **La política no entra en el reparto de forma directa.** `QBoxLayout::setupGeom` convierte cada elemento en un `QLayoutStruct` con preferido, mínimo, máximo, `expansive` y stretch, y solo después llama a `qGeomCalc`.
+  - El **mínimo** (`qSmartMinSize`) es 0 si la política es `Ignored`. Si la política puede encogerse, es `minimumSizeHint()`; si no, el mayor de `sizeHint()` y `minimumSizeHint()`. Se acota por el máximo explícito, y un mínimo explícito mayor que 0 lo sustituye.
+  - El **máximo** (`qSmartMaxSize`) es el explícito. Si no hay explícito y la política no puede crecer, es el mayor de `sizeHint()` y `minimumSizeHint()`.
+  - `expansive` es verdadero si la política tiene `ExpandFlag` o si el stretch es mayor que 0.
+  - El stretch es el del layout; si es 0, el de la política.
+  - Un widget oculto es un elemento vacío: tamaño 0 y sin separación.
+  - `smartSizeHint()` vale el mínimo cuando el stretch es mayor que 0, y el preferido en otro caso. Por eso un elemento con stretch no reserva su tamaño preferido.
+- **`qGeomCalc` tiene tres casos**, y la separación entra en los dos umbrales:
+  1. **Espacio menor que la suma de mínimos.** La separación se encoge en proporción. Después se calcula un tope común, empezando por los mínimos más grandes, y cada elemento recibe el menor entre su mínimo y ese tope.
+  2. **Espacio entre la suma de mínimos y la de preferidos.** Los elementos con mínimo mayor o igual que su preferido se quedan en el preferido. El resto cede el déficit **a partes iguales**, y el que baja de su mínimo se fija ahí y se repite.
+  3. **Espacio mayor que la suma de preferidos.** Los elementos con máximo menor o igual que su preferido se quedan en el preferido. El resto se reparte el sobrante por stretch; si no hay stretch, entre los `expansive`; si tampoco, a partes iguales. Después se repite: los que quedan por debajo de su preferido se fijan en él, y los que pasan de su máximo se fijan en el máximo.
+- **El espacio que sobra al final no queda vacío al final.** Se reparte a partes iguales entre los huecos entre elementos y los dos extremos de la cadena. Tres botones `Fixed` en un `QVBoxLayout` alto quedan separados y centrados, no pegados arriba.
+- El algoritmo trabaja con enteros y redondea. SNF trabaja con `float` y no redondea.
+
+Las políticas por defecto de cada widget (tabla más abajo) siguen sin estar comprobadas: están en el constructor de cada clase de Qt y se verifican en la fase 5.
 
 ## Qué hay hoy en SNF
 
@@ -67,15 +80,22 @@ Las banderas se consultan con funciones libres (`canGrow`, `canShrink`, `wantsEx
 
 ### Motor de reparto
 
-Una función pura, sin ImGui, que recibe los elementos de un eje y el espacio, y devuelve los tamaños. Cada elemento lleva preferido, mínimo, máximo, banderas y stretch. Los separadores fijos y los `addStretch()` entran como elementos con mínimo 0, y el segundo con stretch.
+Una función pura, sin ImGui, que es un port de `qGeomCalc` a `float`. Recibe los elementos de un eje, el espacio y la separación, y devuelve el tamaño de cada elemento, la separación efectiva y el hueco extra que va entre elementos y en los extremos.
 
-1. Se acotan los límites: el preferido se encaja en [mínimo, máximo], y `Fixed` fija mínimo y máximo al preferido.
-2. Espacio menor o igual que la suma de mínimos: cada elemento recibe su mínimo.
-3. Espacio menor que la suma de preferidos: cada elemento que puede encogerse cede en proporción a `preferido - mínimo`, sin bajar del mínimo.
-4. Espacio mayor que la suma de preferidos: el sobrante va a los que pueden crecer. Si alguno tiene stretch, solo los que tienen stretch lo reparten en proporción. Si no, lo reparten los `Expanding`. Si no hay ninguno, todos los que pueden crecer a partes iguales. Un elemento que llega a su máximo se fija ahí y el resto reparte lo que queda, como ya hace `VBoxLayout` con los mínimos.
-5. Lo que sobre después de los máximos queda vacío al final.
+```cpp
+struct AxisItem {
+    float hint = 0, minimum = 0, maximum = kNoSizeLimit;
+    bool expansive = false;
+    int stretch = 0;
+    bool empty = false;
+};
+struct Distribution { std::vector<float> sizes; float spacing; float extraGap; };
+Distribution distributeSpace(const std::vector<AxisItem>& items, float space, float spacing);
+```
 
-Al ser una función pura, se prueba con tablas de casos calculados a mano, sin abrir ImGui.
+Una segunda función, `axisItemFor(widget, eje, stretchDelLayout)`, traduce un widget a un `AxisItem` con las reglas de `qSmartMinSize` y `qSmartMaxSize` de la sección anterior. Los separadores fijos y `addStretch()` son elementos con mínimo 0; el segundo con stretch.
+
+Al ser puras, las dos se prueban con tablas de casos calculados a mano con las reglas de Qt, sin abrir ImGui.
 
 ### Dónde se usa
 
@@ -84,6 +104,7 @@ Al ser una función pura, se prueba con tablas de casos calculados a mano, sin a
 - `Window::setMaximumSize()` y el máximo del layout pasan a `SetNextWindowSizeConstraints`.
 - `ScrollArea` limita el contenido por el máximo del widget.
 - `Splitter`, `Tabs` y `StackedWidget` son `Expanding` en los dos ejes. Un panel de `Splitter` ignora la política de su contenido, como en Qt.
+- Los layouts colocan los elementos con el hueco extra del motor, así que el sobrante se reparte como en Qt (ver la decisión 4).
 
 ### Políticas por defecto
 
@@ -104,6 +125,7 @@ Las de Qt salen de mi conocimiento del código, no de la documentación leída. 
 1. **`Label` vertical.** En Qt es `Preferred` y el texto queda centrado en el hueco. En SNF el texto se pinta arriba, así que una etiqueta que crece se ve igual pero separa más las filas. Propongo `Fixed` vertical, que es una diferencia consciente con Qt.
 2. **Cambio de comportamiento visible.** Hoy el sobrante sin stretch queda vacío. Con las políticas de Qt, una pantalla sin stretch reparte el sobrante entre los widgets que pueden crecer. Propongo aceptarlo, y que la fase 5 revise las pantallas y los ejemplos.
 3. **Fuera de alcance:** `heightForWidth` (etiquetas con salto de línea) y `retainSizeWhenHidden`.
+4. **Sobrante repartido en huecos (nueva, por el código de Qt).** Si ningún elemento puede crecer, Qt reparte el sobrante entre los huecos y los extremos, así que los widgets quedan separados y centrados. Hoy en SNF quedan pegados arriba. Se implementa como Qt; quien quiera alinear arriba usa `addStretch()`, igual que en Qt. Pendiente de que lo confirmes.
 
 ## Fases
 
@@ -116,9 +138,9 @@ Cada fase empieza con el test que falla. Los tests de reglas de Qt van en `QtPar
 
 ### 2. Motor de reparto
 
-- [ ] Verificar el algoritmo de Qt contra el código fuente y anotar la diferencia, si la hay.
-- [ ] Tests de la función pura, por tabla: espacio menor que los mínimos, entre mínimos y preferidos, con sobrante por stretch, por `Expanding`, a partes iguales, con máximos que se alcanzan, `Fixed`, `Ignored`, y separadores.
-- [ ] Código: `distributeSpace` en un archivo propio dentro de `SNFWidgets`.
+- [x] Verificar el algoritmo de Qt contra el código fuente (hecho, ver la sección de Qt).
+- [x] Tests de la función pura, por tabla: espacio menor que los mínimos, entre mínimos y preferidos, con sobrante por stretch, por `Expanding`, a partes iguales, con máximos que se alcanzan, `Fixed`, `Ignored`, y separadores.
+- [x] Código: `distributeSpace` y `axisItemFor` en un archivo propio dentro de `SNFWidgets`.
 
 ### 3. `VBoxLayout` y `HBoxLayout`
 

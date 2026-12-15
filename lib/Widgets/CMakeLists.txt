@@ -161,6 +161,7 @@ target_sources(SNFWidgets
     PRIVATE
         "${SNFWIDGETS_DIR}/Widget.cpp"
         "${SNFWIDGETS_DIR}/Layout.cpp"
+        "${SNFWIDGETS_DIR}/LayoutEngine.cpp"
         "${SNFWIDGETS_DIR}/LayoutCheck.cpp"
         "${SNFWIDGETS_DIR}/Tabs.cpp"
         "${SNFWIDGETS_DIR}/ScrollArea.cpp"
@@ -190,6 +191,7 @@ target_sources(SNFWidgets
             "${SNFWIDGETS_DIR}/Widget.h"
             "${SNFWIDGETS_DIR}/Layout.h"
             "${SNFWIDGETS_DIR}/LayoutCheck.h"
+            "${SNFWIDGETS_DIR}/LayoutEngine.h"
             "${SNFWIDGETS_DIR}/Tabs.h"
             "${SNFWIDGETS_DIR}/ScrollArea.h"
             "${SNFWIDGETS_DIR}/Splitter.h"

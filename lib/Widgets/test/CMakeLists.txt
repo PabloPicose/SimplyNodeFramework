@@ -11,6 +11,7 @@ add_executable(SNFWidgetsTests
     MinimumSizeTests.cpp
     QtParityTests.cpp
     SizePolicyTests.cpp
+    LayoutEngineTests.cpp
     MessageBoxTests.cpp
     CheckBoxTests.cpp
     RadioButtonTests.cpp
