@@ -71,7 +71,7 @@ TempFile::~TempFile()
     close();
 
     if (m_autoRemove && ! path.empty()) {
-        (void)File::remove(path);  // Nothing to do if the file is already gone.
+        (void) File::remove(path);  // Nothing to do if the file is already gone.
     }
 }
 

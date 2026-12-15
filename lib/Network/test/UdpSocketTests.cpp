@@ -1,3 +1,8 @@
+#include <SNFCore/Application.h>
+#include <SNFCore/EventLoop.h>
+#include <SNFCore/Timer.h>
+#include <SNFNetwork/NetworkError.h>
+#include <SNFNetwork/UdpSocket.h>
 #include <gtest/gtest.h>
 
 #include <atomic>
@@ -5,12 +10,6 @@
 #include <string>
 #include <thread>
 #include <vector>
-
-#include <SNFCore/Application.h>
-#include <SNFCore/EventLoop.h>
-#include <SNFCore/Timer.h>
-#include <SNFNetwork/NetworkError.h>
-#include <SNFNetwork/UdpSocket.h>
 
 using namespace snf;
 using namespace std::chrono_literals;

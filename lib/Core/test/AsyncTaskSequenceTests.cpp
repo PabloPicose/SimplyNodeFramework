@@ -1,7 +1,5 @@
 #include <gtest/gtest.h>
 
-#include "SNFCore/AsyncTaskSequence.h"
-
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -14,6 +12,8 @@
 #include <thread>
 #include <vector>
 
+#include "SNFCore/AsyncTaskSequence.h"
+
 namespace {
 
 class LambdaAsyncTask final : public snf::AsyncTask
@@ -21,10 +21,7 @@ class LambdaAsyncTask final : public snf::AsyncTask
 public:
     using Body = std::function<void(const snf::AsyncTaskContext&, snf::AsyncTaskContext&)>;
 
-    explicit LambdaAsyncTask(Body body)
-        : m_body(std::move(body))
-    {
-    }
+    explicit LambdaAsyncTask(Body body) : m_body(std::move(body)) {}
 
 protected:
     void run(const snf::AsyncTaskContext& input, snf::AsyncTaskContext& output) override
@@ -52,8 +49,8 @@ TEST(AsyncTaskSequenceTests, fanInTwentyTasksIntoOneExitOnBoundedThreadPool)
     std::vector<snf::AsyncTaskSequence::TaskId> leaves;
 
     for (int i = 0; i < 20; ++i) {
-        const auto id = sequence.addTask(std::make_shared<LambdaAsyncTask>(
-            [&](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {
+        const auto id = sequence.addTask(
+            std::make_shared<LambdaAsyncTask>([&](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {
                 {
                     std::lock_guard<std::mutex> lock(threadsMutex);
                     workerThreads.insert(std::this_thread::get_id());
@@ -65,8 +62,8 @@ TEST(AsyncTaskSequenceTests, fanInTwentyTasksIntoOneExitOnBoundedThreadPool)
         leaves.push_back(id);
     }
 
-    const auto exitId = sequence.addTask(std::make_shared<LambdaAsyncTask>(
-        [&](const snf::AsyncTaskContext& input, snf::AsyncTaskContext& output) {
+    const auto exitId = sequence.addTask(
+        std::make_shared<LambdaAsyncTask>([&](const snf::AsyncTaskContext& input, snf::AsyncTaskContext& output) {
             {
                 std::lock_guard<std::mutex> lock(threadsMutex);
                 workerThreads.insert(std::this_thread::get_id());
@@ -106,15 +103,13 @@ TEST(AsyncTaskSequenceTests, fanOutOneTaskIntoManyTerminalTasks)
     std::atomic<int> finishedSignals{0};
 
     const auto root = sequence.addTask(std::make_shared<LambdaAsyncTask>(
-        [](const snf::AsyncTaskContext&, snf::AsyncTaskContext& output) {
-            output.set("base", 7);
-        }));
+        [](const snf::AsyncTaskContext&, snf::AsyncTaskContext& output) { output.set("base", 7); }));
     ASSERT_NE(root, snf::AsyncTaskSequence::invalidTaskId);
 
     std::vector<snf::AsyncTaskSequence::TaskId> terminals;
     for (int i = 0; i < 20; ++i) {
-        const auto id = sequence.addTask(std::make_shared<LambdaAsyncTask>(
-            [&](const snf::AsyncTaskContext& input, snf::AsyncTaskContext& output) {
+        const auto id = sequence.addTask(
+            std::make_shared<LambdaAsyncTask>([&](const snf::AsyncTaskContext& input, snf::AsyncTaskContext& output) {
                 EXPECT_EQ(input.valueOr<int>("base", 0), 7);
                 output.set("result", input.valueOr<int>("base", 0) + 1);
                 ++terminalRuns;
@@ -146,9 +141,7 @@ TEST(AsyncTaskSequenceTests, outputContextCanPassDataThroughDependencies)
     snf::AsyncTaskSequence sequence;
 
     const auto producer = sequence.addTask(std::make_shared<LambdaAsyncTask>(
-        [](const snf::AsyncTaskContext&, snf::AsyncTaskContext& output) {
-            output.set("number", 41);
-        }));
+        [](const snf::AsyncTaskContext&, snf::AsyncTaskContext& output) { output.set("number", 41); }));
     const auto consumer = sequence.addTask(std::make_shared<LambdaAsyncTask>(
         [producer](const snf::AsyncTaskContext& input, snf::AsyncTaskContext& output) {
             const snf::AsyncTaskContext* producerOutput = input.dependencyOutput(producer);
@@ -205,14 +198,14 @@ TEST(AsyncTaskSequenceTests, aRunningSequenceRejectsStartAndNewDependencies)
 {
     std::atomic<bool> release{false};
     snf::AsyncTaskSequence sequence;
-    const auto first = sequence.addTask(std::make_shared<LambdaAsyncTask>(
-        [&](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {
-            while (!release.load()) {
+    const auto first =
+        sequence.addTask(std::make_shared<LambdaAsyncTask>([&](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {
+            while (! release.load()) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
         }));
-    const auto second = sequence.addTask(std::make_shared<LambdaAsyncTask>(
-        [](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {}));
+    const auto second = sequence.addTask(
+        std::make_shared<LambdaAsyncTask>([](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {}));
 
     snf::ThreadPool pool(1);
     ASSERT_TRUE(sequence.start(&pool));
@@ -235,22 +228,22 @@ TEST(AsyncTaskSequenceTests, aRunningSequenceRejectsStartAndNewDependencies)
 TEST(AsyncTaskSequenceTests, multipleTerminalTasksAreValidButCyclesAreRejected)
 {
     snf::AsyncTaskSequence multipleTerminals;
-    const auto root = multipleTerminals.addTask(std::make_shared<LambdaAsyncTask>(
-        [](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {}));
-    const auto first = multipleTerminals.addTask(std::make_shared<LambdaAsyncTask>(
-        [](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {}));
-    const auto second = multipleTerminals.addTask(std::make_shared<LambdaAsyncTask>(
-        [](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {}));
+    const auto root = multipleTerminals.addTask(
+        std::make_shared<LambdaAsyncTask>([](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {}));
+    const auto first = multipleTerminals.addTask(
+        std::make_shared<LambdaAsyncTask>([](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {}));
+    const auto second = multipleTerminals.addTask(
+        std::make_shared<LambdaAsyncTask>([](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {}));
 
     ASSERT_TRUE(multipleTerminals.addDependency(root, first));
     ASSERT_TRUE(multipleTerminals.addDependency(root, second));
     EXPECT_TRUE(multipleTerminals.hasValidGraph());
 
     snf::AsyncTaskSequence cycle;
-    const auto a = cycle.addTask(std::make_shared<LambdaAsyncTask>(
-        [](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {}));
-    const auto b = cycle.addTask(std::make_shared<LambdaAsyncTask>(
-        [](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {}));
+    const auto a =
+        cycle.addTask(std::make_shared<LambdaAsyncTask>([](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {}));
+    const auto b =
+        cycle.addTask(std::make_shared<LambdaAsyncTask>([](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {}));
     ASSERT_TRUE(cycle.addDependency(a, b));
     ASSERT_TRUE(cycle.addDependency(b, a));
     EXPECT_FALSE(cycle.hasValidGraph());
@@ -266,17 +259,15 @@ const auto okBody = [](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {};
 
 std::shared_ptr<LambdaAsyncTask> countingTask(std::atomic<int>& runs)
 {
-    return std::make_shared<LambdaAsyncTask>(
-        [&runs](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) { ++runs; });
+    return std::make_shared<LambdaAsyncTask>([&runs](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) { ++runs; });
 }
 
 std::shared_ptr<LambdaAsyncTask> throwingTask(std::atomic<int>& runs)
 {
-    return std::make_shared<LambdaAsyncTask>(
-        [&runs](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {
-            ++runs;
-            throw std::runtime_error("boom");
-        });
+    return std::make_shared<LambdaAsyncTask>([&runs](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {
+        ++runs;
+        throw std::runtime_error("boom");
+    });
 }
 
 // Origin of a dependency failure, or invalidTaskId when @p error is something else.
@@ -492,8 +483,8 @@ TEST(AsyncTaskSequenceFailureTests, startingAgainClearsTheFailureState)
     snf::ThreadPool pool(2);
     snf::AsyncTaskSequence sequence;
     std::atomic<bool> shouldThrow{true};
-    const auto a = sequence.addTask(std::make_shared<LambdaAsyncTask>(
-        [&](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {
+    const auto a =
+        sequence.addTask(std::make_shared<LambdaAsyncTask>([&](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {
             if (shouldThrow.load()) {
                 throw std::runtime_error("first run fails");
             }
@@ -531,7 +522,7 @@ protected:
 bool waitUntil(const std::atomic<bool>& flag, std::chrono::milliseconds limit = std::chrono::seconds(5))
 {
     const auto deadline = std::chrono::steady_clock::now() + limit;
-    while (!flag.load()) {
+    while (! flag.load()) {
         if (std::chrono::steady_clock::now() > deadline) {
             return false;
         }
@@ -609,9 +600,9 @@ TEST(AsyncTaskSequenceEdgeTests, aCancelledTaskWaitsForItsSlowSiblingBeforeFinis
     std::atomic<bool> slowDone{false};
 
     const auto bad = sequence.addTask(throwingTask(failingRuns));
-    const auto slow = sequence.addTask(std::make_shared<LambdaAsyncTask>(
-        [&](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {
-            while (!releaseSlow.load()) {
+    const auto slow =
+        sequence.addTask(std::make_shared<LambdaAsyncTask>([&](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {
+            while (! releaseSlow.load()) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
             slowDone = true;
@@ -668,8 +659,8 @@ TEST(AsyncTaskSequenceEdgeTests, aTaskThatThrowsAfterWritingOutputLeavesNoOutput
 {
     snf::ThreadPool pool(2);
     snf::AsyncTaskSequence sequence;
-    const auto a = sequence.addTask(std::make_shared<LambdaAsyncTask>(
-        [](const snf::AsyncTaskContext&, snf::AsyncTaskContext& output) {
+    const auto a = sequence.addTask(
+        std::make_shared<LambdaAsyncTask>([](const snf::AsyncTaskContext&, snf::AsyncTaskContext& output) {
             output.set("partial", 1);
             throw std::runtime_error("late failure");
         }));
@@ -684,8 +675,8 @@ TEST(AsyncTaskSequenceEdgeTests, anExceptionThatIsNotAStdExceptionIsKept)
 {
     snf::ThreadPool pool(1);
     snf::AsyncTaskSequence sequence;
-    const auto a = sequence.addTask(std::make_shared<LambdaAsyncTask>(
-        [](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) { throw 42; }));
+    const auto a = sequence.addTask(
+        std::make_shared<LambdaAsyncTask>([](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) { throw 42; }));
 
     ASSERT_TRUE(sequence.start(&pool));
     sequence.wait();
@@ -730,20 +721,18 @@ TEST(AsyncTaskSequenceEdgeTests, addTaskIsRefusedWhileRunning)
     snf::ThreadPool pool(1);
     snf::AsyncTaskSequence sequence;
     std::atomic<bool> release{false};
-    sequence.addTask(std::make_shared<LambdaAsyncTask>(
-        [&](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {
-            while (!release.load()) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
-        }));
+    sequence.addTask(std::make_shared<LambdaAsyncTask>([&](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {
+        while (! release.load()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }));
     ASSERT_TRUE(sequence.start(&pool));
     struct Release {
         std::atomic<bool>& flag;
         ~Release() { flag = true; }
     } releaseOnExit{release};
 
-    EXPECT_EQ(sequence.addTask(std::make_shared<LambdaAsyncTask>(okBody)),
-              snf::AsyncTaskSequence::invalidTaskId);
+    EXPECT_EQ(sequence.addTask(std::make_shared<LambdaAsyncTask>(okBody)), snf::AsyncTaskSequence::invalidTaskId);
     EXPECT_EQ(sequence.taskCount(), 1U);
     release = true;
     sequence.wait();
@@ -756,10 +745,10 @@ TEST(AsyncTaskSequenceEdgeTests, aPoolShuttingDownMidRunFailsTheTasksItRefuses)
     std::atomic<bool> release{false};
     std::atomic<bool> started{false};
     std::atomic<int> runs{0};
-    const auto a = sequence.addTask(std::make_shared<LambdaAsyncTask>(
-        [&](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {
+    const auto a =
+        sequence.addTask(std::make_shared<LambdaAsyncTask>([&](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {
             started = true;
-            while (!release.load()) {
+            while (! release.load()) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
         }));
@@ -872,8 +861,7 @@ TEST(AsyncTaskSequenceEdgeTests, randomGraphsWithFailuresKeepTheirInvariants)
 
         EXPECT_EQ(finishedSignals.load(), 1);
         EXPECT_EQ(taskSignals.load(), taskTotal);
-        EXPECT_EQ(sequence.finishedTaskCount() + sequence.failedTaskCount(),
-                  static_cast<std::size_t>(taskTotal));
+        EXPECT_EQ(sequence.finishedTaskCount() + sequence.failedTaskCount(), static_cast<std::size_t>(taskTotal));
 
         // Expected outcome, computed in topological order (ids are already ordered).
         std::vector<char> failed(taskTotal, 0);
@@ -909,7 +897,7 @@ bool waitsWithin(std::unique_ptr<snf::AsyncTaskSequence>& sequence, std::chrono:
     if (future.wait_for(limit) == std::future_status::ready) {
         return true;
     }
-    (void)sequence.release();
+    (void) sequence.release();
     return false;
 }
 
@@ -979,13 +967,12 @@ TEST(AsyncTaskSequenceHandlerTests, theSameTaskObjectInManyNodesKeepsEachRunsOwn
     for (int round = 0; round < 30; ++round) {
         std::atomic<int> calls{0};
         std::atomic<int> throws{0};
-        auto shared = std::make_shared<LambdaAsyncTask>(
-            [&](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {
-                if (calls++ % 2 == 1) {
-                    ++throws;
-                    throw std::runtime_error("odd call");
-                }
-            });
+        auto shared = std::make_shared<LambdaAsyncTask>([&](const snf::AsyncTaskContext&, snf::AsyncTaskContext&) {
+            if (calls++ % 2 == 1) {
+                ++throws;
+                throw std::runtime_error("odd call");
+            }
+        });
 
         snf::AsyncTaskSequence sequence;
         constexpr int nodes = 40;

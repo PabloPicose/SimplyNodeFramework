@@ -1,8 +1,6 @@
-#include <gtest/gtest.h>
-
 #include <SNFNetwork/HostAddress.h>
 #include <SNFNetwork/NetworkError.h>
-
+#include <gtest/gtest.h>
 #include <sys/socket.h>
 
 #include <cstdint>

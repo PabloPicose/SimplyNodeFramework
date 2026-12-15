@@ -73,7 +73,8 @@ public:
         sqlite3_stmt* statement = nullptr;
         const int prepareResult = sqlite3_prepare_v2(database, sql.c_str(), -1, &statement, nullptr);
         if (prepareResult != SQLITE_OK) {
-            setError(SqlDatabase::DatabaseError::QueryFailed, sqlite3_errmsg(database), sqlite3_extended_errcode(database));
+            setError(
+                SqlDatabase::DatabaseError::QueryFailed, sqlite3_errmsg(database), sqlite3_extended_errcode(database));
             return false;
         }
 
@@ -98,7 +99,8 @@ public:
 
         sqlite3_stmt* statement = nullptr;
         if (sqlite3_prepare_v2(database, sql.c_str(), -1, &statement, nullptr) != SQLITE_OK) {
-            setError(SqlDatabase::DatabaseError::QueryFailed, sqlite3_errmsg(database), sqlite3_extended_errcode(database));
+            setError(
+                SqlDatabase::DatabaseError::QueryFailed, sqlite3_errmsg(database), sqlite3_extended_errcode(database));
             return false;
         }
 
@@ -159,7 +161,9 @@ public:
             }
 
             if (bindParameter(m_statement, static_cast<int>(i) + 1, *m_bindings[i]) != SQLITE_OK) {
-                setError(SqlDatabase::DatabaseError::QueryFailed, sqlite3_errmsg(database), sqlite3_extended_errcode(database));
+                setError(SqlDatabase::DatabaseError::QueryFailed,
+                         sqlite3_errmsg(database),
+                         sqlite3_extended_errcode(database));
                 return false;
             }
         }
@@ -185,7 +189,9 @@ public:
             return false;
         }
 
-        setError(SqlDatabase::DatabaseError::QueryFailed, sqlite3_errmsg(sqlite3_db_handle(m_statement)), sqlite3_extended_errcode(sqlite3_db_handle(m_statement)));
+        setError(SqlDatabase::DatabaseError::QueryFailed,
+                 sqlite3_errmsg(sqlite3_db_handle(m_statement)),
+                 sqlite3_extended_errcode(sqlite3_db_handle(m_statement)));
         finish();
         return false;
     }
@@ -270,10 +276,7 @@ public:
         return m_errorString;
     }
 
-    int nativeError() const noexcept override
-    {
-        return m_nativeError;
-    }
+    int nativeError() const noexcept override { return m_nativeError; }
 
 private:
     sqlite3_stmt* activeStatement() const
@@ -294,7 +297,8 @@ private:
         }
 
         if (stepResult != SQLITE_DONE) {
-            setError(SqlDatabase::DatabaseError::QueryFailed, sqlite3_errmsg(database), sqlite3_extended_errcode(database));
+            setError(
+                SqlDatabase::DatabaseError::QueryFailed, sqlite3_errmsg(database), sqlite3_extended_errcode(database));
             finish();
             return false;
         }

@@ -23,18 +23,18 @@ namespace snf {
  */
 struct NetworkError {
     enum class Code {
-        InvalidAddress,        ///< The host, path or port is empty or malformed.
-        ResolveFailed,         ///< Name resolution failed or returned no address.
-        AddressInUse,          ///< The address or port is already bound.
-        AddressNotAvailable,   ///< The address does not belong to this machine.
-        PermissionDenied,      ///< Not allowed to bind or send (for example a privileged port).
-        PathTooLong,           ///< The local socket path does not fit in `sockaddr_un`.
-        SocketFailed,          ///< `socket()`, `listen()` or another call failed.
-        NotConnected,          ///< The socket is not connected or the connection is closed.
-        MessageTooLarge,       ///< The message exceeds what the protocol or socket accepts.
-        WouldBlock,            ///< Temporary failure: try again later.
-        Unsupported,           ///< Not available on this platform or build.
-        SendFailed,            ///< The data could not be sent.
+        InvalidAddress,       ///< The host, path or port is empty or malformed.
+        ResolveFailed,        ///< Name resolution failed or returned no address.
+        AddressInUse,         ///< The address or port is already bound.
+        AddressNotAvailable,  ///< The address does not belong to this machine.
+        PermissionDenied,     ///< Not allowed to bind or send (for example a privileged port).
+        PathTooLong,          ///< The local socket path does not fit in `sockaddr_un`.
+        SocketFailed,         ///< `socket()`, `listen()` or another call failed.
+        NotConnected,         ///< The socket is not connected or the connection is closed.
+        MessageTooLarge,      ///< The message exceeds what the protocol or socket accepts.
+        WouldBlock,           ///< Temporary failure: try again later.
+        Unsupported,          ///< Not available on this platform or build.
+        SendFailed,           ///< The data could not be sent.
         Unknown,
     };
 

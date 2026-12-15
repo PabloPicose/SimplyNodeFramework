@@ -86,7 +86,7 @@ void testHostAddress()
 void testFileApiSurface()
 {
     const std::string path = "/snf_wasm_file_test.bin";
-    (void)File::remove(path);  // The file may not exist yet.
+    (void) File::remove(path);  // The file may not exist yet.
 
     expect(! File::exists(path), "WebAssembly File starts with a missing virtual path");
     expect(File::writeAll(path, ByteArray(std::string("wasm"))).isOk(), "WebAssembly File writes virtual FS data");

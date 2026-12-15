@@ -324,10 +324,7 @@ public:
         return m_errorString;
     }
 
-    int nativeError() const noexcept override
-    {
-        return m_nativeError;
-    }
+    int nativeError() const noexcept override { return m_nativeError; }
 
 private:
     static void bindParameter(const Variant& value, MYSQL_BIND& bind, ParameterBuffer& buffer)
@@ -864,7 +861,7 @@ void MySqlDatabase::onPingTimeout()
         return;
     }
 
-    (void)ping();  // a failure is reported through errorOccurred
+    (void) ping();  // a failure is reported through errorOccurred
 }
 
 void MySqlDatabase::handleConnectionLost(std::string errorString)
@@ -880,7 +877,7 @@ void MySqlDatabase::handleConnectionLost(std::string errorString)
 
     // A slot may have deleted the database: never touch `this` without checking.
     if (reconnect && self) {
-        (void)open();  // a failure is reported through errorOccurred
+        (void) open();  // a failure is reported through errorOccurred
     }
 }
 

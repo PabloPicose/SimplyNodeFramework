@@ -6,14 +6,14 @@
  * @internal
  */
 
-#include "SNFCore/Executor.h"
-
 #include <chrono>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <utility>
+
+#include "SNFCore/Executor.h"
 
 namespace snf::detail {
 

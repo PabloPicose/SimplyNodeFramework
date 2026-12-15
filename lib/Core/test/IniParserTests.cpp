@@ -305,8 +305,7 @@ TEST_F(IniParserTest, LoadFromADirectoryReportsReadFailed)
 
 TEST_F(IniParserTest, ParseErrorsReportTheCodeAndTheLine)
 {
-    struct Case
-    {
+    struct Case {
         const char* content;
         std::size_t line;
     };

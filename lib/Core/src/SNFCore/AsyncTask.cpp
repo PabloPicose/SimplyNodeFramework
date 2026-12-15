@@ -13,10 +13,7 @@ void AsyncTaskContext::setValue(const std::string& key, std::any value)
     m_values[key] = std::move(value);
 }
 
-bool AsyncTaskContext::contains(const std::string& key) const
-{
-    return m_values.find(key) != m_values.end();
-}
+bool AsyncTaskContext::contains(const std::string& key) const { return m_values.find(key) != m_values.end(); }
 
 const std::any* AsyncTaskContext::value(const std::string& key) const
 {
@@ -29,7 +26,7 @@ std::vector<std::string> AsyncTaskContext::keys() const
     std::vector<std::string> result;
     result.reserve(m_values.size());
     for (const auto& [key, value] : m_values) {
-        (void)value;
+        (void) value;
         result.push_back(key);
     }
     std::sort(result.begin(), result.end());
@@ -59,7 +56,7 @@ std::vector<std::size_t> AsyncTaskContext::dependencyTaskIds() const
     std::vector<std::size_t> result;
     result.reserve(m_dependencyOutputs.size());
     for (const auto& [taskId, output] : m_dependencyOutputs) {
-        (void)output;
+        (void) output;
         result.push_back(taskId);
     }
     std::sort(result.begin(), result.end());

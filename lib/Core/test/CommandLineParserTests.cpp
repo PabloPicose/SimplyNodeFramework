@@ -121,8 +121,7 @@ TEST_F(CommandLineOptionTest, ParseCombinedShortFlags)
 // Test CommandLineParser: each failure reports its cause and the offending option
 TEST_F(CommandLineOptionTest, ParseErrorsReportTheCodeAndTheOption)
 {
-    struct Case
-    {
+    struct Case {
         std::vector<const char*> args;
         CommandLineError::Code code;
         const char* option;

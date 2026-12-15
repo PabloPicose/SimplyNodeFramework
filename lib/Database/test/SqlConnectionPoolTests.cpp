@@ -255,13 +255,15 @@ TEST_F(SqlConnectionPoolTest, ReportsConnectionsThatCannotBeCreatedOrOpened)
 TEST_F(SqlConnectionPoolTest, RollsBackTransactionsLeftOpen)
 {
     SqlConnectionPool pool(factory(), {1, 0});
-    ASSERT_TRUE(run(pool, [](SqlDatabase& database) { EXPECT_TRUE(database.execute("CREATE TABLE items (value INTEGER)")); }).isOk());
+    ASSERT_TRUE(run(pool, [](SqlDatabase& database) {
+                    EXPECT_TRUE(database.execute("CREATE TABLE items (value INTEGER)"));
+                }).isOk());
 
     EXPECT_TRUE(run(pool, [](SqlDatabase& database) {
         EXPECT_TRUE(database.execute("BEGIN"));
         EXPECT_TRUE(database.execute("INSERT INTO items VALUES (1)"));
     }));
-    (void)run(pool, [](SqlDatabase& database) {  // throws on purpose: the job reports an error
+    (void) run(pool, [](SqlDatabase& database) {  // throws on purpose: the job reports an error
         EXPECT_TRUE(database.execute("BEGIN"));
         EXPECT_TRUE(database.execute("INSERT INTO items VALUES (2)"));
         throw std::runtime_error("abandoned");
@@ -453,7 +455,9 @@ TEST_F(SqlConnectionPoolTest, ClosesAConnectionWhoseTransactionCannotBeRolledBac
     };
 
     SqlConnectionPool pool([this]() { return std::make_unique<FailingRollback>(path); }, {1, 0});
-    ASSERT_TRUE(run(pool, [](SqlDatabase& database) { EXPECT_TRUE(database.execute("CREATE TEMP TABLE session (value)")); }).isOk());
+    ASSERT_TRUE(run(pool, [](SqlDatabase& database) {
+                    EXPECT_TRUE(database.execute("CREATE TEMP TABLE session (value)"));
+                }).isOk());
 
     // A temporary table lives as long as the connection: gone means it was reopened.
     const auto count = run(pool, [](SqlDatabase& database) {
@@ -632,7 +636,9 @@ TEST_F(SqlConnectionPoolTest, TimedShutdownDropsQueuedJobsWithAnError)
     std::atomic<bool> started{false};
     std::atomic<int> ran{0};
     std::vector<std::string> errors;
-    const auto collect = [&](SqlPoolResult<void> result) { errors.push_back(result.isOk() ? std::string() : result.error()); };
+    const auto collect = [&](SqlPoolResult<void> result) {
+        errors.push_back(result.isOk() ? std::string() : result.error());
+    };
     ASSERT_TRUE(pool.submit(
         "a",
         receiver,

@@ -42,7 +42,7 @@ ProfilerNode::ProfilerNode(snf::Node* parent)
     timer->timeout.connect([this]() { drainAndProcess(); });
     timer->start(std::chrono::milliseconds(PROFILER_FLUSH_INTERVAL_MS));
     // Placement only: if no worker is available the node keeps working on its current thread.
-    (void)moveToThreadPool();
+    (void) moveToThreadPool();
 }
 
 ProfilerNode::~ProfilerNode() {

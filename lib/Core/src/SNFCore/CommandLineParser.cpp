@@ -70,13 +70,16 @@ Result<void, CommandLineError> CommandLineParser::parse(int argc, char** argv)
 
             if (opt->isFlag()) {
                 if (!optValue.empty()) {
-                    return fail(CommandLineError::Code::UnexpectedValue, "Option --" + optName + " does not take a value", optName);
+                    return fail(CommandLineError::Code::UnexpectedValue,
+                                "Option --" + optName + " does not take a value",
+                                optName);
                 }
                 opt->setIsSet(true);
             } else {
                 if (optValue.empty()) {
                     if (i + 1 >= argc) {
-                        return fail(CommandLineError::Code::MissingValue, "Option --" + optName + " requires a value", optName);
+                        return fail(
+                            CommandLineError::Code::MissingValue, "Option --" + optName + " requires a value", optName);
                     }
                     optValue = argv[++i];
                 }
@@ -101,7 +104,9 @@ Result<void, CommandLineError> CommandLineParser::parse(int argc, char** argv)
                 }
 
                 if (opt->isFlag()) {
-                    return fail(CommandLineError::Code::UnexpectedValue, "Option -" + optName + " does not take a value", optName);
+                    return fail(CommandLineError::Code::UnexpectedValue,
+                                "Option -" + optName + " does not take a value",
+                                optName);
                 }
                 opt->setValue(optValue);
                 continue;
@@ -119,7 +124,9 @@ Result<void, CommandLineError> CommandLineParser::parse(int argc, char** argv)
                     opt->setIsSet(true);
                 } else {
                     if (i + 1 >= argc) {
-                        return fail(CommandLineError::Code::MissingValue, "Option -" + shortNames + " requires a value", shortNames);
+                        return fail(CommandLineError::Code::MissingValue,
+                                    "Option -" + shortNames + " requires a value",
+                                    shortNames);
                     }
                     opt->setValue(argv[++i]);
                 }
@@ -129,10 +136,13 @@ Result<void, CommandLineError> CommandLineParser::parse(int argc, char** argv)
                     std::string singleName(1, c);
                     auto* opt = findOption(singleName);
                     if (!opt) {
-                        return fail(CommandLineError::Code::UnknownOption, "Unknown option: -" + singleName, singleName);
+                        return fail(
+                            CommandLineError::Code::UnknownOption, "Unknown option: -" + singleName, singleName);
                     }
                     if (!opt->isFlag()) {
-                        return fail(CommandLineError::Code::MissingValue, "Option -" + singleName + " requires a value and cannot be combined", singleName);
+                        return fail(CommandLineError::Code::MissingValue,
+                                    "Option -" + singleName + " requires a value and cannot be combined",
+                                    singleName);
                     }
                     opt->setIsSet(true);
                 }
@@ -147,7 +157,8 @@ Result<void, CommandLineError> CommandLineParser::parse(int argc, char** argv)
     return Result<void, CommandLineError>::ok();
 }
 
-Result<void, CommandLineError> CommandLineParser::fail(CommandLineError::Code code, std::string message,
+Result<void, CommandLineError> CommandLineParser::fail(CommandLineError::Code code,
+                                                       std::string message,
                                                        std::string option)
 {
     m_errorText = message;

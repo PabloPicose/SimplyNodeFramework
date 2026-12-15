@@ -42,10 +42,7 @@ const std::string& SqlDatabase::errorString() const noexcept
     return m_errorString;
 }
 
-int SqlDatabase::nativeError() const noexcept
-{
-    return m_nativeError;
-}
+int SqlDatabase::nativeError() const noexcept { return m_nativeError; }
 
 void SqlDatabase::update()
 {

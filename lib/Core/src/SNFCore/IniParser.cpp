@@ -1,15 +1,15 @@
 #include "SNFCore/IniParser.h"
 
-#include "SNFCore/File.h"
-
 #include <algorithm>
-#include <cstring>
 #include <cctype>
 #include <cerrno>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <limits>
 #include <sstream>
+
+#include "SNFCore/File.h"
 
 namespace snf {
 
@@ -142,12 +142,16 @@ Result<void, IniError> IniParser::loadFromString(const std::string& content)
 
         if (trimmedLine.front() == '[') {
             if (trimmedLine.back() != ']') {
-                return fail({IniError::Code::ParseFailed, "Invalid section header on line " + std::to_string(lineNumber), lineNumber});
+                return fail({IniError::Code::ParseFailed,
+                             "Invalid section header on line " + std::to_string(lineNumber),
+                             lineNumber});
             }
 
             currentSection = trim(trimmedLine.substr(1, trimmedLine.size() - 2));
             if (currentSection.empty()) {
-                return fail({IniError::Code::ParseFailed, "Empty section name on line " + std::to_string(lineNumber), lineNumber});
+                return fail({IniError::Code::ParseFailed,
+                             "Empty section name on line " + std::to_string(lineNumber),
+                             lineNumber});
             }
 
             if (parsedData.find(currentSection) == parsedData.end()) {
@@ -159,7 +163,9 @@ Result<void, IniError> IniParser::loadFromString(const std::string& content)
 
         const std::string::size_type equalsPosition = trimmedLine.find('=');
         if (equalsPosition == std::string::npos) {
-            return fail({IniError::Code::ParseFailed, "Invalid key/value entry on line " + std::to_string(lineNumber), lineNumber});
+            return fail({IniError::Code::ParseFailed,
+                         "Invalid key/value entry on line " + std::to_string(lineNumber),
+                         lineNumber});
         }
 
         const std::string key = trim(trimmedLine.substr(0, equalsPosition));

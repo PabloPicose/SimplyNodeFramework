@@ -6,15 +6,15 @@
  * @ingroup SNFNetwork_Unix
  */
 
-#include "SNFCore/Result.h"
-#include "SNFNetwork/IOEvent.h"
-#include "SNFNetwork/NetworkError.h"
-#include "SNFNetwork/LocalSocket.h"
-
 #include <cstddef>
 #include <deque>
 #include <mutex>
 #include <string>
+
+#include "SNFCore/Result.h"
+#include "SNFNetwork/IOEvent.h"
+#include "SNFNetwork/LocalSocket.h"
+#include "SNFNetwork/NetworkError.h"
 
 namespace snf {
 

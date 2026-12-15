@@ -6,10 +6,10 @@
  * @ingroup SNFCore
  */
 
+#include <SNFCore/AsyncTask.h>
 #include <SNFCore/Connection.h>
 #include <SNFCore/Result.h>
 #include <SNFCore/ThreadPool.h>
-#include <SNFCore/AsyncTask.h>
 
 #include <condition_variable>
 #include <cstddef>
@@ -25,8 +25,7 @@ namespace snf {
  * @ingroup SNFCore
  * @brief Why AsyncTaskSequence::start() or addDependency() refused.
  */
-enum class SequenceError
-{
+enum class SequenceError {
     AlreadyRunning,  ///< The sequence is running: neither the graph nor start() can change.
     NullPool,        ///< start() got no pool.
     InvalidGraph,    ///< The graph is empty or has a cycle.
@@ -41,8 +40,7 @@ enum class SequenceError
  *
  * It is the value held by AsyncTaskSequence::taskError() of a cancelled task.
  */
-struct DependencyFailedError
-{
+struct DependencyFailedError {
     std::size_t origin;  ///< The task that failed first. It is not itself a cancelled task.
 };
 
@@ -105,7 +103,8 @@ public:
     std::size_t taskCount() const;
     /** @brief Tasks that completed without failing. */
     std::size_t finishedTaskCount() const;
-    /** @brief Tasks that failed, cancelled ones included. finishedTaskCount() plus this is taskCount() once finished. */
+    /** @brief Tasks that failed, cancelled ones included. finishedTaskCount() plus this is taskCount() once finished.
+     */
     std::size_t failedTaskCount() const;
 
     /**
@@ -124,8 +123,7 @@ public:
     Signal<TaskId> taskFailed;    ///< A task failed or was cancelled. Never together with taskFinished.
 
 private:
-    struct TaskNode
-    {
+    struct TaskNode {
         std::shared_ptr<AsyncTask> task;
         std::vector<TaskId> dependents;
         std::vector<TaskId> dependencies;

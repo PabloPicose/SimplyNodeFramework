@@ -1,8 +1,5 @@
 #include "SNFJson/JsonDocument.h"
 
-#include "SNFCore/File.h"
-#include "SNFJson/JsonStorage.h"
-
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
@@ -10,6 +7,9 @@
 #include <sstream>
 #include <stdexcept>
 #include <utility>
+
+#include "SNFCore/File.h"
+#include "SNFJson/JsonStorage.h"
 
 namespace snf {
 
@@ -57,16 +57,13 @@ std::string readFile(const std::string& filePath)
     auto content = File::tryReadAll(filePath);
     if (content.isErr()) {
         const auto code = content.error().code == File::FileError::ReadFailed ? JsonParseError::Code::ReadFailed
-                                                                               : JsonParseError::Code::OpenFailed;
+                                                                              : JsonParseError::Code::OpenFailed;
         throw JsonParseError(content.error().message, 0, 0, 0, code);
     }
     return content.value().toString();
 }
 
-std::string systemError()
-{
-    return errno != 0 ? std::string(" (") + std::strerror(errno) + ")" : std::string();
-}
+std::string systemError() { return errno != 0 ? std::string(" (") + std::strerror(errno) + ")" : std::string(); }
 
 }  // namespace
 
@@ -146,7 +143,10 @@ Result<void, JsonParseError> JsonDocument::save(const std::string& filePath, int
     errno = 0;
     std::ofstream output(filePath, std::ios::trunc);
     if (! output.is_open()) {
-        return Res::err(JsonParseError("Failed to open JSON file for writing: " + filePath + systemError(), 0, 0, 0,
+        return Res::err(JsonParseError("Failed to open JSON file for writing: " + filePath + systemError(),
+                                       0,
+                                       0,
+                                       0,
                                        JsonParseError::Code::OpenFailed));
     }
 
@@ -154,8 +154,8 @@ Result<void, JsonParseError> JsonDocument::save(const std::string& filePath, int
     output << formatted(indent);
     output.flush();
     if (! output.good()) {
-        return Res::err(JsonParseError("Failed to write JSON file: " + filePath + systemError(), 0, 0, 0,
-                                       JsonParseError::Code::WriteFailed));
+        return Res::err(JsonParseError(
+            "Failed to write JSON file: " + filePath + systemError(), 0, 0, 0, JsonParseError::Code::WriteFailed));
     }
     return Res::ok();
 }

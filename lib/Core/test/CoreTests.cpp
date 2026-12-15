@@ -2199,7 +2199,7 @@ TEST_F(CoreFixture, nodeMigratedAfterForeignDeleteLaterIsDestroyedOnItsOwnerThre
 
     // The node is migrated (or the migration is refused) before main
     // processes that posted delete.
-    (void)node->moveToThread(workerId);  // either outcome is fine here
+    (void) node->moveToThread(workerId);  // either outcome is fine here
     mainLoop->runPendingWork();
 
     std::unique_lock<std::mutex> lock(record->mutex);

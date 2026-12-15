@@ -1,22 +1,20 @@
-#include <gtest/gtest.h>
-
-#include <atomic>
-#include <thread>
-#include <chrono>
-#include <cstddef>
-#include <csignal>
-#include <string>
-#include <vector>
-
 #include <SNFCore/Application.h>
 #include <SNFCore/EventLoop.h>
 #include <SNFCore/Timer.h>
 #include <SNFNetwork/LocalServer.h>
-#include <SNFNetwork/NetworkError.h>
 #include <SNFNetwork/LocalSocket.h>
-
+#include <SNFNetwork/NetworkError.h>
+#include <gtest/gtest.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+#include <atomic>
+#include <chrono>
+#include <csignal>
+#include <cstddef>
+#include <string>
+#include <thread>
+#include <vector>
 
 using namespace snf;
 using namespace std::chrono_literals;

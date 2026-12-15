@@ -21,16 +21,15 @@ namespace snf {
 class JsonParseError : public std::runtime_error
 {
 public:
-    enum class Code
-    {
+    enum class Code {
         ParseFailed,  ///< The text is not valid JSON.
         OpenFailed,   ///< The file could not be opened, for reading or for writing.
         ReadFailed,   ///< The file was opened but could not be read.
         WriteFailed,  ///< The document could not be written to the file.
     };
 
-    JsonParseError(std::string message, std::size_t byte, std::size_t line, std::size_t column,
-                   Code code = Code::ParseFailed);
+    JsonParseError(
+        std::string message, std::size_t byte, std::size_t line, std::size_t column, Code code = Code::ParseFailed);
 
     Code code() const noexcept;
 

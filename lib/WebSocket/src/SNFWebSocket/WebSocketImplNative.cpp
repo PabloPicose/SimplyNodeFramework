@@ -286,7 +286,8 @@ Result<void, NetworkError> WebSocketImplNative::ping(const std::vector<std::uint
 void WebSocketImplNative::close()
 {
     if (m_socket && m_state == WebSocketState::Open && !m_closeFrameSent) {
-        (void)sendFrame(websocket::detail::OpCode::Close, closePayload(Normal), false);  // Best effort: closing anyway.
+        (void) sendFrame(
+            websocket::detail::OpCode::Close, closePayload(Normal), false);  // Best effort: closing anyway.
         m_closeFrameSent = true;
         setState(WebSocketState::Closing);
         // RFC 6455 §7.1.2: after initiating the close handshake the TCP
@@ -542,7 +543,7 @@ void WebSocketImplNative::processFrame(const websocket::detail::WebSocketFrame& 
         return;
 
     case OpCode::Ping:
-        (void)sendFrame(OpCode::Pong, frame.payload);  // Best effort: a lost pong is not an error.
+        (void) sendFrame(OpCode::Pong, frame.payload);  // Best effort: a lost pong is not an error.
         return;
 
     case OpCode::Pong:
@@ -642,7 +643,7 @@ void WebSocketImplNative::processCloseFrame(const websocket::detail::WebSocketFr
 
     m_closeFrameReceived = true;
     if (!m_closeFrameSent) {
-        (void)sendFrame(OpCode::Close, reply, false);  // Best effort: closing anyway.
+        (void) sendFrame(OpCode::Close, reply, false);  // Best effort: closing anyway.
         m_closeFrameSent = true;
     }
     setState(WebSocketState::Closing);
@@ -689,7 +690,9 @@ void WebSocketImplNative::failConnection(std::uint16_t code, std::string errorMe
 
     // RFC 6455 §7.1.7: send a Close frame with the reason, then drop TCP.
     if (m_socket && m_handshakeComplete && !m_closeFrameSent) {
-        (void)sendFrame(websocket::detail::OpCode::Close, closePayload(code), false);  // Best effort: dropping the connection anyway.
+        (void) sendFrame(websocket::detail::OpCode::Close,
+                         closePayload(code),
+                         false);  // Best effort: dropping the connection anyway.
         m_closeFrameSent = true;
     }
     m_frameParser->reset();

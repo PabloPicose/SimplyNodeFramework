@@ -89,10 +89,7 @@ inline const MySqlDatabase& MySqlDatabaseManager::database() const
     return currentDatabase();
 }
 
-inline Result<void, SqlDatabase::Error> MySqlDatabaseManager::open()
-{
-    return currentDatabase().open();
-}
+inline Result<void, SqlDatabase::Error> MySqlDatabaseManager::open() { return currentDatabase().open(); }
 
 inline void MySqlDatabaseManager::close()
 {

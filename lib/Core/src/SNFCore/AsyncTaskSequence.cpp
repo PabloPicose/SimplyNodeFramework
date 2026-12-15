@@ -41,10 +41,7 @@ private:
 
 AsyncTaskSequence::AsyncTaskSequence() = default;
 
-AsyncTaskSequence::~AsyncTaskSequence()
-{
-    wait();
-}
+AsyncTaskSequence::~AsyncTaskSequence() { wait(); }
 
 AsyncTaskSequence::TaskId AsyncTaskSequence::addTask(std::shared_ptr<AsyncTask> task)
 {
@@ -185,10 +182,7 @@ AsyncTaskContext AsyncTaskSequence::output(TaskId taskId) const
     return isValidTaskId(taskId) ? m_tasks[taskId].output : AsyncTaskContext();
 }
 
-bool AsyncTaskSequence::isValidTaskId(TaskId id) const
-{
-    return id < m_tasks.size();
-}
+bool AsyncTaskSequence::isValidTaskId(TaskId id) const { return id < m_tasks.size(); }
 
 bool AsyncTaskSequence::hasValidGraphLocked() const
 {
@@ -262,9 +256,7 @@ void AsyncTaskSequence::scheduleTask(TaskId id)
     }
 
     auto runnable = std::make_shared<SequenceRunnable>(
-        std::move(task),
-        std::move(input),
-        [this, id](AsyncTaskContext output, std::exception_ptr error) {
+        std::move(task), std::move(input), [this, id](AsyncTaskContext output, std::exception_ptr error) {
             onTaskFinished(id, std::move(output), std::move(error));
         });
 

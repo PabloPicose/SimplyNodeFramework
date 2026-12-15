@@ -6,18 +6,18 @@
  * @ingroup SNFHttpClient
  */
 
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
 #include "SNFCore/Connection.h"
 #include "SNFCore/Node.h"
 #include "SNFCore/Result.h"
 #include "SNFCore/Timer.h"
 #include "SNFHttpClient/HttpResponseParser.h"
 #include "SNFHttpServer/HttpResponse.h"
-
-#include <cstddef>
-#include <cstdint>
-#include <map>
-#include <string>
-#include <vector>
 
 namespace snf {
 

@@ -31,7 +31,7 @@ public:
         }
     }
 
-    std::string log;  // only touched inside the owner
+    std::string log;                    // only touched inside the owner
     std::atomic<int> hooksOffOwner{0};  // onMovedToThread() calls made outside the current owner
     std::atomic<int> hooks{0};
 

@@ -83,7 +83,8 @@ public:
     /** @brief `true`: it watches the child's pipes through the owner EventLoop, so it cannot live in a TaskPool. */
     bool requiresEventLoop() const override { return true; }
 
-    /** @brief Cause of a failed start() or waitForFinished(). A start failure is also emitted through `errorOccurred`. */
+    /** @brief Cause of a failed start() or waitForFinished(). A start failure is also emitted through `errorOccurred`.
+     */
     struct Error {
         ProcessError code = ProcessError::ExecFailed;
         std::string message;

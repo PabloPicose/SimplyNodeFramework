@@ -34,9 +34,9 @@ int main(int argc, char** argv)
     server.errorOccurred.connect([](const std::string& e) { std::fprintf(stderr, "server: %s\n", e.c_str()); });
     server.newConnection.connect([&server]() {
         while (WebSocket* peer = server.nextPendingConnection()) {
-            peer->textMessageReceived.connect([peer](const std::string& m) { (void)peer->sendTextMessage(m); });
+            peer->textMessageReceived.connect([peer](const std::string& m) { (void) peer->sendTextMessage(m); });
             peer->binaryMessageReceived.connect(
-                [peer](const std::vector<std::uint8_t>& m) { (void)peer->sendBinaryMessage(m); });
+                [peer](const std::vector<std::uint8_t>& m) { (void) peer->sendBinaryMessage(m); });
             peer->disconnected.connect([peer]() { peer->deleteLater(); });
             peer->errorOccurred.connect([peer](const std::string&) { peer->deleteLater(); });
         }

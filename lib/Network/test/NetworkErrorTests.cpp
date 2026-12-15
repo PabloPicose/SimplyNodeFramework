@@ -1,6 +1,5 @@
-#include <gtest/gtest.h>
-
 #include <SNFNetwork/NetworkError.h>
+#include <gtest/gtest.h>
 
 #include <cerrno>
 

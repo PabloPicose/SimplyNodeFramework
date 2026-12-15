@@ -272,11 +272,14 @@ TEST_F(ProcessFixture, aTimedOutForeignWaitDoesNotBlockTheOwnerLaterOn)
     std::thread worker([&]() { EXPECT_TRUE(process.waitForFinished(300).isErr()); });
     worker.join();  // Timed out: the request is still queued on the owner loop.
 
-    Timer::singleShot(50ms, [&]() {
-        if (EventLoop* loop = process.ownerEventLoop()) {
-            loop->stop();
-        }
-    }, &process);
+    Timer::singleShot(
+        50ms,
+        [&]() {
+            if (EventLoop* loop = process.ownerEventLoop()) {
+                loop->stop();
+            }
+        },
+        &process);
 
     const auto before = std::chrono::steady_clock::now();
     app->run();

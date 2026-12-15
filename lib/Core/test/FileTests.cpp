@@ -473,7 +473,7 @@ TEST_F(FileFixture, WriteAllReportsWhyItFailed)
 
 TEST_F(FileFixture, WriteAllToAFullDeviceReportsAWriteError)
 {
-    if (!File::exists("/dev/full")) {
+    if (! File::exists("/dev/full")) {
         GTEST_SKIP() << "/dev/full is not available";
     }
 

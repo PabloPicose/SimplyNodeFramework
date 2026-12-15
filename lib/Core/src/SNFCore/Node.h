@@ -9,12 +9,12 @@
 #include <SNFCore/NodeLifetimeBlock.h>
 #include <SNFCore/Result.h>
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
 #include <thread>
-#include <atomic>
 #include <vector>
 
 namespace snf {
@@ -28,14 +28,13 @@ class ThreadPool;
  * @ingroup SNFCore
  * @brief Why `Node::moveToThread()` or `Node::moveToThreadPool()` refused to migrate a node.
  */
-enum class MoveError
-{
-    NoApplication,        ///< There is no Application, so no EventLoop to move to.
-    NoTargetLoop,         ///< The target thread has no EventLoop registered.
-    TargetRetired,        ///< The target loop will never run again (its ThreadPool shut down).
-    NoOwner,              ///< The node has no current owner to migrate from.
-    ParentOwnedElsewhere, ///< The parent lives on another thread: a child cannot leave it alone.
-    NoWorker,             ///< `moveToThreadPool()` found no worker loop (for example after shutdown).
+enum class MoveError {
+    NoApplication,         ///< There is no Application, so no EventLoop to move to.
+    NoTargetLoop,          ///< The target thread has no EventLoop registered.
+    TargetRetired,         ///< The target loop will never run again (its ThreadPool shut down).
+    NoOwner,               ///< The node has no current owner to migrate from.
+    ParentOwnedElsewhere,  ///< The parent lives on another thread: a child cannot leave it alone.
+    NoWorker,              ///< `moveToThreadPool()` found no worker loop (for example after shutdown).
 };
 
 /**

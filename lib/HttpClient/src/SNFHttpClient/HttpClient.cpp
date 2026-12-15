@@ -100,8 +100,7 @@ HttpClient::~HttpClient()
 
 Result<void, HttpClientError> HttpClient::send(const HttpClientRequest& request)
 {
-    if (_busy)
-        return Result<void, HttpClientError>::err(HttpClientError::Busy);
+    if (_busy) return Result<void, HttpClientError>::err(HttpClientError::Busy);
 
     _busy = true;
     _error = HttpClientError::None;
@@ -138,8 +137,7 @@ void HttpClient::_start()
     }
 
     auto resolvedResult = HostAddress(_request.host).resolve(_request.port, HostResolveMode::Connect);
-    if (resolvedResult.isErr())
-    {
+    if (resolvedResult.isErr()) {
         _fail(HttpClientError::Resolve,
               "Failed to resolve host '" + _request.host + "': " + resolvedResult.error().message);
         return;

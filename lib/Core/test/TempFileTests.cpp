@@ -1,13 +1,13 @@
 #include <gtest/gtest.h>
 
-#include "SNFCore/Application.h"
-#include "SNFCore/TempFile.h"
-
 #include <cstddef>
 #include <cstdlib>
 #include <filesystem>
 #include <string>
 #include <vector>
+
+#include "SNFCore/Application.h"
+#include "SNFCore/TempFile.h"
 
 using namespace snf;
 

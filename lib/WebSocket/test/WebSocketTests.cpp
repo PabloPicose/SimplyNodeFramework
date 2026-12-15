@@ -121,9 +121,8 @@ TEST_F(WebSocketClientFixture, ConnectsToLocalEchoServer)
         ASSERT_NE(peer, nullptr);
         acceptedSockets.push_back(peer);
         serverPeerEndpointOk = peer->peerAddress().isValid() && peer->peerPort() > 0;
-        peer->textMessageReceived.connect([peer](const std::string& message) {
-            EXPECT_TRUE(peer->sendTextMessage(message));
-        });
+        peer->textMessageReceived.connect(
+            [peer](const std::string& message) { EXPECT_TRUE(peer->sendTextMessage(message)); });
     });
 
     WebSocket socket;
@@ -172,9 +171,8 @@ TEST_F(WebSocketClientFixture, ConnectsWhenDrivenByRunPendingWork)
         WebSocket* peer = server.nextPendingConnection();
         ASSERT_NE(peer, nullptr);
         acceptedSockets.push_back(peer);
-        peer->textMessageReceived.connect([peer](const std::string& message) {
-            EXPECT_TRUE(peer->sendTextMessage(message));
-        });
+        peer->textMessageReceived.connect(
+            [peer](const std::string& message) { EXPECT_TRUE(peer->sendTextMessage(message)); });
     });
 
     WebSocket socket;

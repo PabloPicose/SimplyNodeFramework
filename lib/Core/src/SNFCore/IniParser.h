@@ -5,13 +5,13 @@
  * @brief Simple INI parser with read/write support.
  */
 
-#include "SNFCore/Result.h"
-
 #include <cstddef>
 #include <map>
 #include <optional>
 #include <string>
 #include <vector>
+
+#include "SNFCore/Result.h"
 
 namespace snf {
 
@@ -19,10 +19,8 @@ namespace snf {
  * @struct IniError
  * @brief Why an INI file or text could not be loaded or saved.
  */
-struct IniError
-{
-    enum class Code
-    {
+struct IniError {
+    enum class Code {
         NoPath,       ///< save() without a path, and nothing was loaded from a file.
         OpenFailed,   ///< The file could not be opened, for reading or for writing.
         ReadFailed,   ///< The file was opened but could not be read.
@@ -31,8 +29,8 @@ struct IniError
     };
 
     Code code = Code::ParseFailed;
-    std::string message;    ///< Includes the path or the line and, when known, the system error.
-    std::size_t line = 0;   ///< 1-based line of a `ParseFailed`, 0 otherwise.
+    std::string message;   ///< Includes the path or the line and, when known, the system error.
+    std::size_t line = 0;  ///< 1-based line of a `ParseFailed`, 0 otherwise.
 };
 
 /**

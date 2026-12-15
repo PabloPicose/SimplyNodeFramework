@@ -2255,7 +2255,7 @@ TEST_F(PooledFixture, moveToThreadPoolFromAWorkerWhileTheApplicationShutsDownDoe
         running.set_value();
         std::this_thread::sleep_for(50ms);  // ~Application() has started meanwhile
         try {
-            (void)other->moveToThreadPool();  // may be refused: the Application is shutting down
+            (void) other->moveToThreadPool();  // may be refused: the Application is shutting down
         } catch (const std::runtime_error&) {
             threw.store(true);
         }

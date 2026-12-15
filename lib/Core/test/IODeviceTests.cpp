@@ -11,10 +11,7 @@ using namespace snf;
 namespace {
 
 /** Moves what @p source has to @p destination. Knows nothing of the concrete types. */
-std::size_t transfer(IODevice& source, IODevice& destination)
-{
-    return destination.write(source.readAll());
-}
+std::size_t transfer(IODevice& source, IODevice& destination) { return destination.write(source.readAll()); }
 
 class IODeviceTest : public ::testing::Test
 {

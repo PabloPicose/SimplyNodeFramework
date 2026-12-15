@@ -1,11 +1,5 @@
 #include "SNFNetwork/UdpSocket.h"
 
-#include "SNFCore/EventLoop.h"
-#include "SNFCore/Executor.h"
-#include "SNFCore/NodePtr.h"
-#include "SNFNetwork/HostAddress.h"
-#include "SNFNetwork/OwnerCall.h"
-
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -19,6 +13,12 @@
 #include <cstring>
 #include <memory>
 #include <optional>
+
+#include "SNFCore/EventLoop.h"
+#include "SNFCore/Executor.h"
+#include "SNFCore/NodePtr.h"
+#include "SNFNetwork/HostAddress.h"
+#include "SNFNetwork/OwnerCall.h"
 
 namespace snf {
 

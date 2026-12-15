@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <unistd.h>
 
 #include <chrono>
 #include <filesystem>
@@ -6,17 +7,15 @@
 #include <memory>
 #include <string>
 
-#include <unistd.h>
-
 #include "SNFCore/Application.h"
 #include "SNFCore/EventLoop.h"
 #include "SNFCore/Timer.h"
+#include "SNFHttpServer/HttpRequest.h"
+#include "SNFHttpServer/HttpRequestParser.h"
+#include "SNFHttpServer/HttpResponse.h"
+#include "SNFHttpServer/HttpServer.h"
 #include "SNFNetwork/NetworkError.h"
 #include "SNFNetwork/TcpSocket.h"
-#include "SNFHttpServer/HttpServer.h"
-#include "SNFHttpServer/HttpRequest.h"
-#include "SNFHttpServer/HttpResponse.h"
-#include "SNFHttpServer/HttpRequestParser.h"
 
 using namespace snf;
 

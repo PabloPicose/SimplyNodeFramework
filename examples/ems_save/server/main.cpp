@@ -129,7 +129,8 @@ int main(int argc, char** argv)
     });
 
     if (const auto listening = wsServer.listen(HostAddress::AnyIPv4, kWsPort); listening.isErr()) {
-        std::cerr << "Failed to start WebSocket server on port " << kWsPort << ": " << listening.error().message << "\n";
+        std::cerr << "Failed to start WebSocket server on port " << kWsPort << ": " << listening.error().message
+                  << "\n";
         return 1;
     }
     std::cout << "WS    listening on ws://127.0.0.1:" << kWsPort << "\n";

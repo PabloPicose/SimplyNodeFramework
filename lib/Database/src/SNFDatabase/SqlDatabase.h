@@ -6,11 +6,11 @@
  * @ingroup SNFDatabase
  */
 
-#include "SNFCore/Node.h"
-#include "SNFCore/Result.h"
-
 #include <memory>
 #include <string>
+
+#include "SNFCore/Node.h"
+#include "SNFCore/Result.h"
 
 namespace snf {
 
@@ -40,8 +40,7 @@ public:
      * if the error does not come from it. It tells apart, for instance, a violated constraint from a
      * lost connection without parsing `message`.
      */
-    struct Error
-    {
+    struct Error {
         DatabaseError code = DatabaseError::NoError;
         int nativeCode = 0;
         std::string message;

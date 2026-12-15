@@ -19,10 +19,8 @@ namespace snf {
  * @struct CommandLineError
  * @brief The first problem found by CommandLineParser::parse().
  */
-struct CommandLineError
-{
-    enum class Code
-    {
+struct CommandLineError {
+    enum class Code {
         UnknownOption,    ///< An option that was not registered.
         UnknownArgument,  ///< A positional argument: none are accepted.
         MissingValue,     ///< An option that needs a value had none, or sits in a cluster of flags.

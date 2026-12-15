@@ -146,16 +146,9 @@ std::string resolveLinks(std::string path)
 
 }  // namespace
 
-File::File(Node* parent)
-    : IODevice(parent)
-{
-}
+File::File(Node* parent) : IODevice(parent) {}
 
-File::File(std::string filePath, Node* parent)
-    : IODevice(parent)
-    , m_filePath(std::move(filePath))
-{
-}
+File::File(std::string filePath, Node* parent) : IODevice(parent), m_filePath(std::move(filePath)) {}
 
 File::~File()
 {
@@ -370,10 +363,7 @@ File::FileError File::lastError() const noexcept
     return m_lastError;
 }
 
-std::string File::errorString() const
-{
-    return m_errorString;
-}
+std::string File::errorString() const { return m_errorString; }
 
 bool File::exists(const std::string& filePath)
 {

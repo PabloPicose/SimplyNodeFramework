@@ -1,11 +1,5 @@
 #include "SNFNetwork/TcpServer.h"
 
-#include "SNFCore/EventLoop.h"
-#include "SNFCore/Executor.h"
-#include "SNFCore/NodePtr.h"
-#include "SNFNetwork/HostAddress.h"
-#include "SNFNetwork/OwnerCall.h"
-
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/epoll.h>
@@ -14,6 +8,12 @@
 
 #include <cerrno>
 #include <cstring>
+
+#include "SNFCore/EventLoop.h"
+#include "SNFCore/Executor.h"
+#include "SNFCore/NodePtr.h"
+#include "SNFNetwork/HostAddress.h"
+#include "SNFNetwork/OwnerCall.h"
 
 namespace snf {
 

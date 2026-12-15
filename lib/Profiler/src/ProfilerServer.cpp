@@ -16,7 +16,8 @@ ProfilerServer::ProfilerServer(ProfilerNode* profilerNode, SysMonitor* sysMonito
     if (!m_wsServer->listen(snf::HostAddress::AnyIPv4, port) && port != 0) {
         // Requested port is in use (common in parallel test runs); fall back to
         // an OS-assigned ephemeral port so callers can still use server->port().
-        (void)m_wsServer->listen(snf::HostAddress::AnyIPv4, 0);  // Port 0 only fails without any free port; the error is emitted.
+        (void) m_wsServer->listen(snf::HostAddress::AnyIPv4,
+                                  0);  // Port 0 only fails without any free port; the error is emitted.
     }
 
     // Connect to profilerNode's broadcastMessage (Queued: profilerNode is on pool thread)
@@ -51,8 +52,7 @@ void ProfilerServer::onNewConnection() {
         client->setParent(this); // server owns client
 
         // A client that cannot take the hello is dropped through its own disconnected signal.
-        (void)client->sendTextMessage(
-            R"({"type":"hello","version":2,"capabilities":["trace","memory","sys"]})");
+        (void) client->sendTextMessage(R"({"type":"hello","version":2,"capabilities":["trace","memory","sys"]})");
 
         auto conn = client->disconnected.connect([this, client]() {
             onClientDisconnected(client);
@@ -74,7 +74,7 @@ void ProfilerServer::broadcast(const std::string& msg) {
             c.socket->close();
             continue;
         }
-        (void)c.socket->sendTextMessage(msg);  // Broadcast: a failing client is dropped by its disconnected signal.
+        (void) c.socket->sendTextMessage(msg);  // Broadcast: a failing client is dropped by its disconnected signal.
     }
 }
 

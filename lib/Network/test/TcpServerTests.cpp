@@ -574,7 +574,7 @@ TEST_F(TcpServerFixture, listenOnBusyPort)
     const auto listenResult = server2.listen(HostAddress::LocalHost, port);
 
     // Even if listen() fails, give event loop a cycle to emit error signal
-    if (listenResult.isErr() && !server2ErrorEmitted) {
+    if (listenResult.isErr() && ! server2ErrorEmitted) {
         Timer timeout;
         armShutdown(timeout, 500ms);
         app->run();
@@ -650,7 +650,7 @@ TEST_F(TcpServerFixture, invalidIPv4Address)
     const auto listenResult = server.listen("999.999.999.999", 12345);
 
     // Give event loop a chance to emit error
-    if (listenResult.isErr() && !errorEmitted) {
+    if (listenResult.isErr() && ! errorEmitted) {
         Timer timeout;
         armShutdown(timeout, 500ms);
         app->run();

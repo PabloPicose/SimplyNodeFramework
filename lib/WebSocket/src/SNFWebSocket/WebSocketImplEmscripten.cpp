@@ -1,5 +1,3 @@
-#include "SNFWebSocket/WebSocketBackend.h"
-
 #include <emscripten/emscripten.h>
 #include <emscripten/websocket.h>
 
@@ -7,6 +5,8 @@
 #include <sstream>
 #include <string>
 #include <utility>
+
+#include "SNFWebSocket/WebSocketBackend.h"
 
 namespace snf {
 
@@ -252,9 +252,9 @@ private:
         if (result == EMSCRIPTEN_RESULT_SUCCESS) {
             return Result<void, NetworkError>::ok();
         }
-        return Result<void, NetworkError>::err(
-            {NetworkError::Code::SendFailed, "emscripten_websocket_send failed with code " + std::to_string(result),
-             static_cast<int>(result)});
+        return Result<void, NetworkError>::err({NetworkError::Code::SendFailed,
+                                                "emscripten_websocket_send failed with code " + std::to_string(result),
+                                                static_cast<int>(result)});
     }
 
     void connectToBrowserUrl(const HostAddress& address, std::uint16_t port, const std::string& path, bool secure)

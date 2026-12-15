@@ -38,8 +38,9 @@ struct Driver {
             }
         };
         if (echo) {
-            s->textMessageReceived.connect([s](const std::string& m) { (void)s->sendTextMessage(m); });
-            s->binaryMessageReceived.connect([s](const std::vector<std::uint8_t>& m) { (void)s->sendBinaryMessage(m); });
+            s->textMessageReceived.connect([s](const std::string& m) { (void) s->sendTextMessage(m); });
+            s->binaryMessageReceived.connect(
+                [s](const std::vector<std::uint8_t>& m) { (void) s->sendBinaryMessage(m); });
         } else if (onText) {
             s->textMessageReceived.connect(onText);
         }

@@ -6,8 +6,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include <cerrno>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstring>
 #include <future>
@@ -164,7 +164,10 @@ Result<void, Process::Error> Process::waitForFinished(int timeoutMs)
             Guard(const Guard&) = delete;
             Guard& operator=(const Guard&) = delete;
             std::shared_ptr<State> state;
-            ~Guard() { state->answer(Res::err({ProcessError::Gone, "The wait request was dropped before it could run"})); }
+            ~Guard()
+            {
+                state->answer(Res::err({ProcessError::Gone, "The wait request was dropped before it could run"}));
+            }
         };
 
         auto state = std::make_shared<State>();

@@ -110,20 +110,16 @@ Result<void, NetworkError> HttpServer::listen(const HostAddress& host, std::uint
     }
 
     // Connect signals, once: a second listen() must not double every connection and error.
-    if (!_signalsConnected)
-    {
+    if (! _signalsConnected) {
         _signalsConnected = true;
         _tcpServer->newConnection.connect([this]() { _onNewConnection(); });
-        _tcpServer->errorOccurred.connect([this](const std::string& msg) {
-            on_error.emit(msg);
-        });
+        _tcpServer->errorOccurred.connect([this](const std::string& msg) { on_error.emit(msg); });
     }
 
     // Start listening
     // On failure TcpServer has already emitted errorOccurred, which is forwarded to on_error.
     auto result = _tcpServer->listen(host, port);
-    if (result.isOk())
-    {
+    if (result.isOk()) {
         on_started.emit(_tcpServer->serverPort());
     }
 

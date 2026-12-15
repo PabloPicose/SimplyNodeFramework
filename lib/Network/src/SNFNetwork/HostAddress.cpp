@@ -159,8 +159,7 @@ bool HostAddress::isValidHost(const std::string& host)
     return isValidIpLiteral(host) || isValidDnsHostname(host);
 }
 
-Result<std::vector<sockaddr_storage>, NetworkError> HostAddress::resolve(std::uint16_t port,
-                                                                         HostResolveMode mode) const
+Result<std::vector<sockaddr_storage>, NetworkError> HostAddress::resolve(std::uint16_t port, HostResolveMode mode) const
 {
     using Res = Result<std::vector<sockaddr_storage>, NetworkError>;
     std::vector<sockaddr_storage> addresses;

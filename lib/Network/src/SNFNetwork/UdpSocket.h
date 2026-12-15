@@ -187,8 +187,7 @@ protected:
     /** @endcond */
 
 private:
-    Result<void, NetworkError> sendDatagramToAddress(Span<const std::byte> data,
-                                                     const sockaddr_storage& destAddress);
+    Result<void, NetworkError> sendDatagramToAddress(Span<const std::byte> data, const sockaddr_storage& destAddress);
     void handleReadable();
     void handleWritable();
     void applyBoundState();
