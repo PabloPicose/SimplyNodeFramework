@@ -8,6 +8,19 @@ set(SNFWIDGETS_EMSCRIPTEN_SHELL_FILE
     CACHE INTERNAL "Path to SNFWidgets Emscripten shell.html template"
 )
 
+# ── Headless mode ─────────────────────────────────────────────────────────────
+#
+# SNF_WIDGETS_HEADLESS builds the widgets, layouts and ImGui core with no
+# platform layer: no GLFW, no OpenGL and no ApplicationNode. Tests drive the
+# widgets through an ImGui context they create themselves, so they need no
+# window, display or GPU.
+if(NOT DEFINED SNF_WIDGETS_HEADLESS)
+    option(SNF_WIDGETS_HEADLESS "Build SNFWidgets without GLFW, OpenGL and ApplicationNode" OFF)
+endif()
+if(SNF_WIDGETS_HEADLESS AND EMSCRIPTEN)
+    message(FATAL_ERROR "SNF_WIDGETS_HEADLESS cannot be combined with Emscripten: the web build needs a window.")
+endif()
+
 # ── Dear ImGui (internal, not exposed to consumers) ──────────────────────────
 #
 # ImGui is fetched and compiled as a PRIVATE dependency of SNFWidgets.
@@ -32,7 +45,7 @@ endif()
 # On Emscripten the contrib.glfw3 port is used instead (injected via
 # --use-port=contrib.glfw3 compile/link flags; no CMake target is needed).
 # On desktop we fetch GLFW as a static library via FetchContent.
-if(NOT EMSCRIPTEN)
+if(NOT EMSCRIPTEN AND NOT SNF_WIDGETS_HEADLESS)
     # Auto-detect wayland-scanner availability for Wayland support.
     # If wayland-scanner is not found (e.g., on WSL2 with X11 only),
     # disable GLFW_BUILD_WAYLAND to avoid build errors.
@@ -69,9 +82,13 @@ add_library(SNFWidgets_imgui STATIC
     ${snf_imgui_SOURCE_DIR}/imgui_draw.cpp
     ${snf_imgui_SOURCE_DIR}/imgui_tables.cpp
     ${snf_imgui_SOURCE_DIR}/imgui_widgets.cpp
-    ${snf_imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
-    ${snf_imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp
 )
+if(NOT SNF_WIDGETS_HEADLESS)
+    target_sources(SNFWidgets_imgui PRIVATE
+        ${snf_imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
+        ${snf_imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp
+    )
+endif()
 
 # PUBLIC so that SNFWidgets' own .cpp files can #include "imgui.h" etc.
 target_include_directories(SNFWidgets_imgui PUBLIC
@@ -88,7 +105,7 @@ if(EMSCRIPTEN)
     # The contrib.glfw3 Emscripten port provides <GLFW/glfw3.h> at compile
     # time; imgui_impl_glfw.cpp needs it.
     target_compile_options(SNFWidgets_imgui PRIVATE --use-port=contrib.glfw3)
-else()
+elseif(NOT SNF_WIDGETS_HEADLESS)
     # Desktop: GLFW headers come from the fetched glfw target.
     # OpenGL::GL provides the system libGL.so for linking.
     target_link_libraries(SNFWidgets_imgui PRIVATE glfw OpenGL::GL)
@@ -142,7 +159,6 @@ add_library(SNFWidgets STATIC)
 
 target_sources(SNFWidgets
     PRIVATE
-        "${SNFWIDGETS_DIR}/ApplicationNode.cpp"
         "${SNFWIDGETS_DIR}/Widget.cpp"
         "${SNFWIDGETS_DIR}/Layout.cpp"
         "${SNFWIDGETS_DIR}/LayoutCheck.cpp"
@@ -171,8 +187,6 @@ target_sources(SNFWidgets
         FILE_SET HEADERS
         BASE_DIRS "${SRC_DIR}"
         FILES
-            "${SNFWIDGETS_DIR}/ApplicationNode.h"
-            "${SNFWIDGETS_DIR}/WebApplicationNode.h"
             "${SNFWIDGETS_DIR}/Widget.h"
             "${SNFWIDGETS_DIR}/Layout.h"
             "${SNFWIDGETS_DIR}/LayoutCheck.h"
@@ -198,6 +212,20 @@ target_sources(SNFWidgets
             "${SNFWIDGETS_DIR}/FileSaveButton.h"
             "${SNFWIDGETS_DIR}/FileOpenButton.h"
 )
+
+# The window layer: the only code that uses GLFW and OpenGL.
+if(NOT SNF_WIDGETS_HEADLESS)
+    target_sources(SNFWidgets
+        PRIVATE
+            "${SNFWIDGETS_DIR}/ApplicationNode.cpp"
+        PUBLIC
+            FILE_SET HEADERS
+            BASE_DIRS "${SRC_DIR}"
+            FILES
+                "${SNFWIDGETS_DIR}/ApplicationNode.h"
+                "${SNFWIDGETS_DIR}/WebApplicationNode.h"
+    )
+endif()
 
 target_include_directories(SNFWidgets
     PUBLIC
@@ -228,7 +256,7 @@ if(EMSCRIPTEN)
         -sMIN_WEBGL_VERSION=2
         -sMAX_WEBGL_VERSION=2
     )
-else()
+elseif(NOT SNF_WIDGETS_HEADLESS)
     # Desktop: link GLFW and OpenGL.  PRIVATE keeps them out of the public
     # interface (consumers do not need GLFW headers in their own code).
     target_link_libraries(SNFWidgets PRIVATE glfw OpenGL::GL)
@@ -248,7 +276,7 @@ if(NOT DEFINED SNF_ENABLE_EXAMPLES)
     option(SNF_ENABLE_EXAMPLES "Build SimplyNodeFramework examples" ${PROJECT_IS_TOP_LEVEL})
 endif()
 
-if(SNF_ENABLE_EXAMPLES AND PROJECT_IS_TOP_LEVEL AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/examples/CMakeLists.txt")
+if(SNF_ENABLE_EXAMPLES AND PROJECT_IS_TOP_LEVEL AND NOT SNF_WIDGETS_HEADLESS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/examples/CMakeLists.txt")
     add_subdirectory(examples)
 endif()
 

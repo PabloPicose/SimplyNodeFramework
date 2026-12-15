@@ -1,7 +1,10 @@
 cmake_minimum_required(VERSION 3.26)
 
 add_subdirectory(core)
-add_subdirectory(widgets)
+# The widget examples open a window, so a headless build has none.
+if(NOT SNF_WIDGETS_HEADLESS)
+    add_subdirectory(widgets)
+endif()
 add_subdirectory(ems_save)
 if(NOT SNF_WEB_ASSEMBLY)
     if(SNF_ENABLE_SNMP)

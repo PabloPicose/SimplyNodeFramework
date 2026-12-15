@@ -58,6 +58,25 @@
       }
     },
     {
+      "name": "widgets-headless",
+      "displayName": "Widgets headless (no window, no GLFW, no OpenGL)",
+      "inherits": "base",
+      "binaryDir": "${sourceDir}/build/headless",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "SNF_ENABLE_SSL": true,
+        "SNF_ENABLE_TESTS": true,
+        "SNF_ENABLE_EXAMPLES": false,
+        "SNF_WEB_ASSEMBLY": false,
+        "SNF_ENABLE_SQLITE": false,
+        "SNF_ENABLE_MYSQL": false,
+        "SNF_ENABLE_SNMP": false,
+        "SNF_ENABLE_WIDGETS": true,
+        "SNF_WIDGETS_HEADLESS": true,
+        "SNF_WIDGETS_TEST_ENGINE": true
+      }
+    },
+    {
       "name": "asan-ubsan",
       "displayName": "AddressSanitizer and UndefinedBehaviorSanitizer",
       "inherits": "actions",
@@ -120,6 +139,11 @@
       "configurePreset": "native-release"
     },
     {
+      "name": "widgets-headless",
+      "configurePreset": "widgets-headless",
+      "targets": ["SNFWidgetsTests"]
+    },
+    {
       "name": "asan-ubsan",
       "configurePreset": "asan-ubsan"
     },
@@ -157,6 +181,21 @@
       "execution": {
         "jobs": 0,
         "timeout": 60
+      }
+    },
+    {
+      "name": "widgets-headless",
+      "configurePreset": "widgets-headless",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "timeout": 60
+      },
+      "filter": {
+        "include": {
+          "name": "SNFWidgetsTests"
+        }
       }
     },
     {

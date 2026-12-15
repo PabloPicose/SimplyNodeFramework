@@ -1,0 +1,38 @@
+name: Widgets (headless)
+
+# Builds and tests SNFWidgets with no window layer: no GLFW, no OpenGL, no
+# display. The runner installs no Wayland, X11 or GL development packages, so
+# this job fails if the widgets start to depend on them.
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+
+env:
+  # Opt into Node.js 24 for JavaScript-based GitHub Actions.
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  widgets-headless:
+    name: Widgets tests without a display
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config libssl-dev
+
+    - name: Configure CMake
+      run: cmake --preset widgets-headless
+
+    - name: Build
+      run: cmake --build --preset widgets-headless
+
+    - name: Test
+      run: ctest --preset widgets-headless

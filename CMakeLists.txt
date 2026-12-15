@@ -39,6 +39,9 @@ option(SNF_ENABLE_PROFILING
 option(SNF_ENABLE_WIDGETS
     "Build SNFWidgets (Dear ImGui + GLFW integration, desktop only)"
     ON)
+option(SNF_WIDGETS_HEADLESS
+    "Build SNFWidgets without a window: no GLFW, no OpenGL, no ApplicationNode. For tests and CI"
+    OFF)
 
 # Safety checks: mismatching toolchain / option causes a clear configure error.
 if(EMSCRIPTEN AND NOT SNF_WEB_ASSEMBLY)
@@ -112,7 +115,7 @@ if(SNF_ENABLE_WIDGETS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/lib/Widgets/CMakeL
     add_subdirectory(lib/Widgets)
 endif()
 
-if(SNF_ENABLE_STANDALONE AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/standalone/CMakeLists.txt")
+if(SNF_ENABLE_STANDALONE AND NOT SNF_WIDGETS_HEADLESS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/standalone/CMakeLists.txt")
     add_subdirectory(standalone)
 endif()
 
