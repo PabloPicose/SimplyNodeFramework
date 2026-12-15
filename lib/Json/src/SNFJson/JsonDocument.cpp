@@ -1,8 +1,11 @@
 #include "SNFJson/JsonDocument.h"
 
+#include "SNFCore/File.h"
 #include "SNFJson/JsonStorage.h"
 
 #include <algorithm>
+#include <cerrno>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -48,16 +51,21 @@ JsonParseError makeParseError(const nlohmann::json::parse_error& error, std::str
     return JsonParseError(message.str(), error.byte, position.line, position.column);
 }
 
+/** @brief The text of @p filePath. Throws a JsonParseError with `OpenFailed` or `ReadFailed`. */
 std::string readFile(const std::string& filePath)
 {
-    std::ifstream input(filePath);
-    if (! input.is_open()) {
-        throw std::runtime_error("Failed to open JSON file: " + filePath);
+    auto content = File::tryReadAll(filePath);
+    if (content.isErr()) {
+        const auto code = content.error().code == File::FileError::ReadFailed ? JsonParseError::Code::ReadFailed
+                                                                               : JsonParseError::Code::OpenFailed;
+        throw JsonParseError(content.error().message, 0, 0, 0, code);
     }
+    return content.value().toString();
+}
 
-    std::ostringstream buffer;
-    buffer << input.rdbuf();
-    return buffer.str();
+std::string systemError()
+{
+    return errno != 0 ? std::string(" (") + std::strerror(errno) + ")" : std::string();
 }
 
 }  // namespace
@@ -106,38 +114,50 @@ Result<JsonDocument, JsonParseError> JsonDocument::tryParse(std::string_view con
     }
 }
 
-bool JsonDocument::loadFromString(std::string_view content)
+Result<void, JsonParseError> JsonDocument::loadFromString(std::string_view content)
 {
     try {
         *this = parse(content);
         m_errorText.clear();
-        return true;
+        return Result<void, JsonParseError>::ok();
+    } catch (const JsonParseError& error) {
+        m_errorText = error.what();
+        return Result<void, JsonParseError>::err(error);
     } catch (const std::exception& error) {
         m_errorText = error.what();
-        return false;
+        return Result<void, JsonParseError>::err(JsonParseError(error.what(), 0, 0, 0));
     }
 }
 
-bool JsonDocument::load(const std::string& filePath)
+Result<void, JsonParseError> JsonDocument::load(const std::string& filePath)
 {
     try {
         return loadFromString(readFile(filePath));
-    } catch (const std::exception& error) {
+    } catch (const JsonParseError& error) {
         m_errorText = error.what();
-        return false;
+        return Result<void, JsonParseError>::err(error);
     }
 }
 
-bool JsonDocument::save(const std::string& filePath, int indent) const
+Result<void, JsonParseError> JsonDocument::save(const std::string& filePath, int indent) const
 {
+    using Res = Result<void, JsonParseError>;
+
+    errno = 0;
     std::ofstream output(filePath, std::ios::trunc);
     if (! output.is_open()) {
-        return false;
+        return Res::err(JsonParseError("Failed to open JSON file for writing: " + filePath + systemError(), 0, 0, 0,
+                                       JsonParseError::Code::OpenFailed));
     }
 
+    errno = 0;
     output << formatted(indent);
     output.flush();
-    return output.good();
+    if (! output.good()) {
+        return Res::err(JsonParseError("Failed to write JSON file: " + filePath + systemError(), 0, 0, 0,
+                                       JsonParseError::Code::WriteFailed));
+    }
+    return Res::ok();
 }
 
 const JsonValue& JsonDocument::root() const noexcept

@@ -29,6 +29,12 @@ public:
     explicit JsonDocument(const JsonArray& root);
 
     static JsonDocument parse(std::string_view content);
+    /**
+     * @brief Parses the file at @p filePath, throwing instead of returning the error.
+     *
+     * Throws a `JsonParseError`, also when the file cannot be opened or read: check `code()` to tell a
+     * syntax error (`ParseFailed`) from `OpenFailed` and `ReadFailed`. It is still a `std::runtime_error`.
+     */
     static JsonDocument fromFile(const std::string& filePath);
 
     /**
@@ -39,9 +45,18 @@ public:
      */
     static Result<JsonDocument, JsonParseError> tryParse(std::string_view content);
 
-    bool loadFromString(std::string_view content);
-    bool load(const std::string& filePath);
-    bool save(const std::string& filePath, int indent = 4) const;
+    /**
+     * @brief Replaces the root with the parsed @p content.
+     * @return `Ok`, or the `JsonParseError` (`code() == ParseFailed`, with its position). On failure
+     *         the root is kept and errorText() holds the message.
+     */
+    Result<void, JsonParseError> loadFromString(std::string_view content);
+
+    /** @brief Like loadFromString(), reading the text from @p filePath. `OpenFailed` and `ReadFailed` have no position. */
+    Result<void, JsonParseError> load(const std::string& filePath);
+
+    /** @brief Writes the document to @p filePath. Fails with `OpenFailed` or `WriteFailed`. */
+    Result<void, JsonParseError> save(const std::string& filePath, int indent = 4) const;
 
     const JsonValue& root() const noexcept;
     JsonValue& root() noexcept;

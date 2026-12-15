@@ -7,12 +7,32 @@
  */
 
 #include <SNFCore/CommandLineOption.h>
+#include <SNFCore/Result.h>
 
 #include <memory>
 #include <string>
 #include <vector>
 
 namespace snf {
+
+/**
+ * @struct CommandLineError
+ * @brief The first problem found by CommandLineParser::parse().
+ */
+struct CommandLineError
+{
+    enum class Code
+    {
+        UnknownOption,    ///< An option that was not registered.
+        UnknownArgument,  ///< A positional argument: none are accepted.
+        MissingValue,     ///< An option that needs a value had none, or sits in a cluster of flags.
+        UnexpectedValue,  ///< A flag was given a value.
+    };
+
+    Code code = Code::UnknownOption;
+    std::string message;  ///< For example "Unknown option: --nope".
+    std::string option;   ///< The option or argument at fault, without dashes.
+};
 
 /**
  * @class CommandLineParser
@@ -37,8 +57,8 @@ namespace snf {
  * parser.addOption(CommandLineOption({"h", "help"}, "Show help"));
  * parser.addOption(CommandLineOption({"i", "input"}, "Input file", "input.txt"));
  *
- * if (!parser.parse(argc, argv)) {
- *     std::cerr << parser.errorText() << std::endl;
+ * if (const auto parsed = parser.parse(argc, argv); parsed.isErr()) {
+ *     std::cerr << parsed.error().message << std::endl;
  *     parser.showHelp();
  *     return 1;
  * }
@@ -103,9 +123,9 @@ public:
      *
      * @param argc Argument count (including program name).
      * @param argv Argument vector.
-     * @return True if parsing succeeded, false if an error occurred.
+     * @return `Ok`, or a `CommandLineError` for the first problem found; errorText() holds its message.
      */
-    bool parse(int argc, char** argv);
+    Result<void, CommandLineError> parse(int argc, char** argv);
 
     /**
      * @brief Returns the value of the option identified by @p name.
@@ -153,6 +173,7 @@ private:
     std::vector<CommandLineOption> m_options;
     std::string m_version;
     std::string m_errorText;
+    Result<void, CommandLineError> fail(CommandLineError::Code code, std::string message, std::string option);
 };
 
 }  // namespace snf

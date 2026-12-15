@@ -285,8 +285,47 @@ TEST_F(IniParserTest, LoadFromMissingFileReturnsError)
     IniParser parser;
     const auto path = newTempPath();
 
-    ASSERT_FALSE(parser.load(path.string()));
-    EXPECT_FALSE(parser.errorText().empty());
+    const auto result = parser.load(path.string());
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, IniError::Code::OpenFailed);
+    EXPECT_NE(result.error().message.find(path.string()), std::string::npos);
+    EXPECT_EQ(parser.errorText(), result.error().message);
+}
+
+TEST_F(IniParserTest, LoadFromADirectoryReportsReadFailed)
+{
+    IniParser parser;
+
+    const auto result = parser.load(std::filesystem::temp_directory_path().string());
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, IniError::Code::ReadFailed);
+}
+
+TEST_F(IniParserTest, ParseErrorsReportTheCodeAndTheLine)
+{
+    struct Case
+    {
+        const char* content;
+        std::size_t line;
+    };
+    const Case cases[] = {
+        {"[core]\nthreads = 4\n[broken\n", 3},
+        {"[core]\n[]\n", 2},
+        {"a = 1\nthis is invalid\n", 2},
+        {"a = 1\n\n = value\n", 3},
+    };
+
+    for (const Case& c : cases) {
+        IniParser parser;
+        const auto result = parser.loadFromString(c.content);
+
+        ASSERT_TRUE(result.isErr()) << c.content;
+        EXPECT_EQ(result.error().code, IniError::Code::ParseFailed) << c.content;
+        EXPECT_EQ(result.error().line, c.line) << c.content;
+        EXPECT_NE(result.error().message.find("line " + std::to_string(c.line)), std::string::npos);
+    }
 }
 
 TEST_F(IniParserTest, SaveWritesFileThatCanBeReloaded)
@@ -312,7 +351,10 @@ TEST_F(IniParserTest, SaveWithoutPathFailsAfterLoadFromString)
     IniParser parser;
 
     ASSERT_TRUE(parser.loadFromString("name = demo\n"));
-    ASSERT_FALSE(parser.save());
+    const auto result = parser.save();
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, IniError::Code::NoPath);
     EXPECT_EQ(parser.errorText(), "No INI file path available for save()");
 }
 
@@ -396,7 +438,10 @@ TEST_F(IniParserTest, SaveToDirectoryPathFails)
     IniParser parser;
     parser.setValue("name", "demo");
 
-    ASSERT_FALSE(parser.save(std::filesystem::temp_directory_path().string()));
+    const auto result = parser.save(std::filesystem::temp_directory_path().string());
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, IniError::Code::OpenFailed);
     EXPECT_FALSE(parser.errorText().empty());
 }
 
@@ -405,7 +450,10 @@ TEST_F(IniParserTest, SaveToDevFullFailsDuringWrite)
     IniParser parser;
     parser.setValue("name", "demo");
 
-    ASSERT_FALSE(parser.save("/dev/full"));
+    const auto result = parser.save("/dev/full");
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, IniError::Code::WriteFailed);
     EXPECT_FALSE(parser.errorText().empty());
 }
 

@@ -68,7 +68,11 @@ TEST_F(JsonDocumentTest, LoadFromStringReturnsFalseAndStoresErrorText)
 {
     JsonDocument document(JsonObject{{"keep", true}});
 
-    ASSERT_FALSE(document.loadFromString(R"({"broken": )"));
+    const auto result = document.loadFromString(R"({"broken": )");
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code(), JsonParseError::Code::ParseFailed);
+    EXPECT_GT(result.error().line(), 0u);
     EXPECT_FALSE(document.errorText().empty());
     EXPECT_TRUE(document.object().value("keep").asBool());
 }
@@ -104,13 +108,60 @@ TEST_F(JsonDocumentTest, SavesAndLoadsFile)
     EXPECT_TRUE(loaded.object().value("enabled").asBool());
 }
 
-TEST_F(JsonDocumentTest, LoadReturnsFalseForMissingFile)
+TEST_F(JsonDocumentTest, LoadReturnsOpenFailedForMissingFile)
 {
     JsonDocument document;
     const auto path = newTempPath();
 
-    ASSERT_FALSE(document.load(path.string()));
-    EXPECT_NE(document.errorText().find("Failed to open JSON file"), std::string::npos);
+    const auto result = document.load(path.string());
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code(), JsonParseError::Code::OpenFailed);
+    EXPECT_NE(std::string(result.error().what()).find(path.string()), std::string::npos);
+    EXPECT_EQ(document.errorText(), result.error().what());
+}
+
+TEST_F(JsonDocumentTest, LoadReturnsReadFailedForADirectory)
+{
+    JsonDocument document;
+    const auto directory = std::filesystem::temp_directory_path();
+
+    const auto result = document.load(directory.string());
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code(), JsonParseError::Code::ReadFailed);
+}
+
+TEST_F(JsonDocumentTest, LoadReturnsParseFailedWithPositionForABrokenFile)
+{
+    const auto path = newTempPath();
+    {
+        std::ofstream output(path);
+        output << "{\n  \"name\": }";
+    }
+
+    JsonDocument document;
+    const auto result = document.load(path.string());
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code(), JsonParseError::Code::ParseFailed);
+    EXPECT_EQ(result.error().line(), 2u);
+}
+
+TEST_F(JsonDocumentTest, SaveReportsWhyItFailed)
+{
+    const JsonDocument document(JsonObject{{"a", 1}});
+
+    const auto missingDirectory = document.save("/no/such/directory/doc.json");
+    ASSERT_TRUE(missingDirectory.isErr());
+    EXPECT_EQ(missingDirectory.error().code(), JsonParseError::Code::OpenFailed);
+    EXPECT_NE(std::string(missingDirectory.error().what()).find("/no/such/directory/doc.json"), std::string::npos);
+
+    if (std::filesystem::exists("/dev/full")) {
+        const auto full = document.save("/dev/full");
+        ASSERT_TRUE(full.isErr());
+        EXPECT_EQ(full.error().code(), JsonParseError::Code::WriteFailed);
+    }
 }
 
 TEST_F(JsonDocumentTest, TryParseReturnsDocument)
@@ -136,4 +187,5 @@ TEST_F(JsonDocumentTest, TryParseReturnsErrorForNumberOutOfRange)
 
     ASSERT_TRUE(result.isErr());
     EXPECT_EQ(result.error().line(), 0u);
+    EXPECT_EQ(result.error().code(), JsonParseError::Code::ParseFailed);
 }

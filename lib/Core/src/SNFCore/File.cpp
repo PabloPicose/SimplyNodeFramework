@@ -114,10 +114,20 @@ bool writeData(const FileDescriptor& file, const ByteArray& data)
 }
 
 /** @brief Truncates and rewrites @p path. A crash in the middle leaves it incomplete. */
-bool writeInPlace(const std::string& path, const ByteArray& data)
+Result<void, File::Error> writeInPlace(const std::string& path, const ByteArray& data)
 {
+    using Res = Result<void, File::Error>;
+    errno = 0;
     const FileDescriptor file = FileDescriptor::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC);
-    return file.isValid() && writeData(file, data);
+    if (! file.isValid()) {
+        return Res::err({File::FileError::OpenFailed, systemErrorString("Failed to open file", path)});
+    }
+
+    errno = 0;
+    if (! writeData(file, data)) {
+        return Res::err({File::FileError::WriteFailed, systemErrorString("Failed to write file", path)});
+    }
+    return Res::ok();
 }
 
 /** @brief The file that writing to @p path would modify, following symbolic links. */
@@ -167,9 +177,7 @@ const std::string& File::filePath() const noexcept
     return m_filePath;
 }
 
-bool File::open(OpenMode mode) { return tryOpen(mode).isOk(); }
-
-Result<void, File::Error> File::tryOpen(OpenMode mode)
+Result<void, File::Error> File::open(OpenMode mode)
 {
     using Failed = Result<void, Error>;
 
@@ -221,17 +229,7 @@ bool File::exists() const
     return exists(m_filePath);
 }
 
-std::optional<std::uintmax_t> File::size() const
-{
-    auto result = trySize();
-    if (result.isErr()) {
-        return std::nullopt;
-    }
-
-    return result.value();
-}
-
-Result<std::uintmax_t, File::Error> File::trySize() const
+Result<std::uintmax_t, File::Error> File::size() const
 {
     using Failed = Result<std::uintmax_t, Error>;
 
@@ -335,9 +333,7 @@ Result<std::size_t, File::Error> File::tryWrite(const ByteArray& data)
     return Failed::ok(size);
 }
 
-bool File::flush() { return tryFlush().isOk(); }
-
-Result<void, File::Error> File::tryFlush()
+Result<void, File::Error> File::flush()
 {
     if (! isOpen()) {
         return Result<void, Error>::err(fail(FileError::NotOpen, "File is not open"));
@@ -348,9 +344,7 @@ Result<void, File::Error> File::tryFlush()
     return Result<void, Error>::ok();
 }
 
-bool File::remove() { return tryRemove().isOk(); }
-
-Result<void, File::Error> File::tryRemove()
+Result<void, File::Error> File::remove()
 {
     using Failed = Result<void, Error>;
 
@@ -393,16 +387,6 @@ bool File::exists(const std::string& filePath)
     return ::stat(filePath.c_str(), &status) == 0;
 }
 
-std::optional<ByteArray> File::readAll(const std::string& filePath)
-{
-    auto result = tryReadAll(filePath);
-    if (! result) {
-        return std::nullopt;
-    }
-
-    return std::move(result).value();
-}
-
 Result<ByteArray, File::Error> File::tryReadAll(const std::string& filePath)
 {
     using ReadResult = Result<ByteArray, Error>;
@@ -426,21 +410,12 @@ Result<ByteArray, File::Error> File::tryReadAll(const std::string& filePath)
     return ReadResult::ok(std::move(*content));
 }
 
-bool File::readAll(const std::string& filePath, ByteArray& output)
+Result<void, File::Error> File::writeAll(const std::string& filePath, const ByteArray& data)
 {
-    auto result = readAll(filePath);
-    if (! result.has_value()) {
-        return false;
-    }
+    using Res = Result<void, Error>;
 
-    output = std::move(*result);
-    return true;
-}
-
-bool File::writeAll(const std::string& filePath, const ByteArray& data)
-{
     if (filePath.empty()) {
-        return false;
+        return Res::err({FileError::InvalidFilePath, "File path is empty"});
     }
 
     const std::string target = resolveLinks(filePath);
@@ -455,7 +430,7 @@ bool File::writeAll(const std::string& filePath, const ByteArray& data)
 
     // The rename only asks for permission on the directory: respect the one of the file.
     if (exists && ::faccessat(AT_FDCWD, target.c_str(), W_OK, AT_EACCESS) != 0) {
-        return false;
+        return Res::err({FileError::OpenFailed, systemErrorString("Failed to open file", target)});
     }
 
     // Not named after the target, which may leave no room for a suffix.
@@ -476,25 +451,51 @@ bool File::writeAll(const std::string& filePath, const ByteArray& data)
     if (! file.isValid()) {
         // The directory does not take new files (read-only, /proc, /sys). Other errors, such as a
         // full disk, must not truncate the file.
-        const bool notAllowed = errno == EACCES || errno == EPERM || errno == EROFS || errno == ENOENT;
-        return notAllowed && writeInPlace(target, data);
+        const int openError = errno;
+        const bool notAllowed = openError == EACCES || openError == EPERM || openError == EROFS || openError == ENOENT;
+        if (notAllowed) {
+            return writeInPlace(target, data);
+        }
+        errno = openError;
+        return Res::err({FileError::OpenFailed, systemErrorString("Failed to create a temporary file for", target)});
     }
 
+    // Each step keeps its own errno for the message.
+    std::string what;
+    int failure = 0;
     bool ok = true;
     if (exists) {
         // Best effort: only a privileged process can give the file back to another owner.
         if (::fchown(file.get(), status.st_uid, status.st_gid) != 0) {
             errno = 0;
         }
-        ok = ::fchmod(file.get(), status.st_mode & 07777) == 0;
+        if (::fchmod(file.get(), status.st_mode & 07777) != 0) {
+            ok = false;
+            failure = errno;
+            what = "Failed to set the permissions of";
+        }
     }
 
-    ok = ok && writeData(file, data) && ::fsync(file.get()) == 0;
+    if (ok && ! writeData(file, data)) {
+        ok = false;
+        failure = errno;
+        what = "Failed to write file";
+    }
+    if (ok && ::fsync(file.get()) != 0) {
+        ok = false;
+        failure = errno;
+        what = "Failed to sync file";
+    }
     file.reset();
-    ok = ok && std::rename(temporary.c_str(), target.c_str()) == 0;
+    if (ok && std::rename(temporary.c_str(), target.c_str()) != 0) {
+        ok = false;
+        failure = errno;
+        what = "Failed to replace file";
+    }
     if (! ok) {
         ::unlink(temporary.c_str());
-        return false;
+        errno = failure;
+        return Res::err({FileError::WriteFailed, systemErrorString(what, target)});
     }
 
     // Makes the rename durable. The file is already complete if this fails.
@@ -502,17 +503,22 @@ bool File::writeAll(const std::string& filePath, const ByteArray& data)
     if (directory.isValid()) {
         ::fsync(directory.get());
     }
-    return true;
+    return Res::ok();
 }
 
-bool File::remove(const std::string& filePath)
+Result<void, File::Error> File::remove(const std::string& filePath)
 {
+    using Res = Result<void, Error>;
+
     if (filePath.empty()) {
-        return false;
+        return Res::err({FileError::InvalidFilePath, "File path is empty"});
     }
 
     errno = 0;
-    return std::remove(filePath.c_str()) == 0;
+    if (std::remove(filePath.c_str()) != 0) {
+        return Res::err({FileError::RemoveFailed, systemErrorString("Failed to remove file", filePath)});
+    }
+    return Res::ok();
 }
 
 void File::update() {}

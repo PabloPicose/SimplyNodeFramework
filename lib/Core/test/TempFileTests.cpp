@@ -4,6 +4,7 @@
 #include "SNFCore/TempFile.h"
 
 #include <cstddef>
+#include <cstdlib>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -51,6 +52,32 @@ TEST_F(TempFileFixture, OpenCreatesValidTemporaryFile)
     EXPECT_TRUE(file.isOpen());
     EXPECT_FALSE(file.filePath().empty());
     EXPECT_TRUE(File::exists(file.filePath()));
+}
+
+TEST_F(TempFileFixture, OpenReportsWhyTheTemporaryFileCannotBeCreated)
+{
+    const char* previous = std::getenv("TMPDIR");
+    const std::string saved = previous != nullptr ? previous : "";
+    ::setenv("TMPDIR", "/no/such/temp/directory", 1);
+
+    TempFile file;
+    std::string emitted;
+    file.errorOccurred.connect([&](const std::string& message) { emitted = message; });
+    const auto result = file.open();
+
+    if (previous != nullptr) {
+        ::setenv("TMPDIR", saved.c_str(), 1);
+    } else {
+        ::unsetenv("TMPDIR");
+    }
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, File::FileError::OpenFailed);
+    EXPECT_NE(result.error().message.find("/no/such/temp/directory"), std::string::npos);
+    EXPECT_NE(result.error().message.find("No such file or directory"), std::string::npos);
+    EXPECT_EQ(emitted, result.error().message);
+    EXPECT_EQ(file.lastError(), File::FileError::OpenFailed);
+    EXPECT_FALSE(file.isOpen());
 }
 
 TEST_F(TempFileFixture, WriteAndReadWork)

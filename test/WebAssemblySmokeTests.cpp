@@ -86,19 +86,19 @@ void testHostAddress()
 void testFileApiSurface()
 {
     const std::string path = "/snf_wasm_file_test.bin";
-    File::remove(path);
+    (void)File::remove(path);  // The file may not exist yet.
 
     expect(! File::exists(path), "WebAssembly File starts with a missing virtual path");
-    expect(File::writeAll(path, ByteArray(std::string("wasm"))), "WebAssembly File writes virtual FS data");
+    expect(File::writeAll(path, ByteArray(std::string("wasm"))).isOk(), "WebAssembly File writes virtual FS data");
 
-    const auto staticContent = File::readAll(path);
-    expect(staticContent.has_value(), "WebAssembly File reads virtual FS data");
-    expect(staticContent.has_value() && staticContent->size() == 4, "WebAssembly File read size is correct");
+    const auto staticContent = File::tryReadAll(path);
+    expect(staticContent.isOk(), "WebAssembly File reads virtual FS data");
+    expect(staticContent.isOk() && staticContent.value().size() == 4, "WebAssembly File read size is correct");
 
     {
         Application app(0, nullptr);
         File file(path);
-        expect(file.open(File::OpenMode::ReadOnly), "WebAssembly File opens virtual FS path");
+        expect(file.open(File::OpenMode::ReadOnly).isOk(), "WebAssembly File opens virtual FS path");
         const auto content = file.tryReadAll();
         expect(content.isOk(), "WebAssembly File instance reads virtual FS data");
         expect(content.isOk() && content.value().size() == 4, "WebAssembly File instance read size is correct");
@@ -111,12 +111,12 @@ void testFileApiSurface()
         expect(! tempFile.filePath().empty(), "WebAssembly TempFile path is not empty");
         expect(File::exists(tempFile.filePath()), "WebAssembly TempFile exists in virtual FS");
         expect(tempFile.write(ByteArray(std::string("tmp"))), "WebAssembly TempFile writes data");
-        expect(tempFile.flush(), "WebAssembly TempFile flushes data");
+        expect(tempFile.flush().isOk(), "WebAssembly TempFile flushes data");
         const auto content = tempFile.tryReadAll();
         expect(content.isOk() && content.value().size() == 3, "WebAssembly TempFile reads data");
     }
 
-    expect(File::remove(path), "WebAssembly File removes virtual FS data");
+    expect(File::remove(path).isOk(), "WebAssembly File removes virtual FS data");
 }
 
 void testWebSocketApiSurface()

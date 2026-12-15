@@ -48,13 +48,11 @@ public:
         NotOpen,
         ReadFailed,
         WriteFailed,
-        FlushFailed,
         RemoveFailed,
-        SizeFailed,
-        PositionFailed
+        SizeFailed
     };
 
-    /** @brief Cause of a failed static operation. */
+    /** @brief Cause of a failed operation, returned inside a `Result`. */
     struct Error {
         FileError code = FileError::NoError;
         std::string message;  ///< Includes the path and, when known, the system error.
@@ -67,15 +65,14 @@ public:
     void setFilePath(std::string filePath);
     const std::string& filePath() const noexcept;
 
-    /** @brief Opens the file. Use tryOpen() to learn why it failed. */
-    bool open(OpenMode mode);
-    Result<void, Error> tryOpen(OpenMode mode);
+    /** @brief Opens the file, closing it first if it was open. */
+    Result<void, Error> open(OpenMode mode);
     void close() override;
     bool isOpen() const noexcept override;
 
     bool exists() const;
-    std::optional<std::uintmax_t> size() const;
-    Result<std::uintmax_t, Error> trySize() const;
+    /** @brief The size of the file on disk, which does not need to be open. */
+    Result<std::uintmax_t, Error> size() const;
 
     /**
      * @brief Writes @p data at the current position.
@@ -95,19 +92,17 @@ public:
     /** @brief The size of the file when it is open for reading; 0 for files that report none (/proc). */
     std::size_t bytesAvailable() const override;
 
-    bool flush();
-    Result<void, Error> tryFlush();
-    bool remove();
-    Result<void, Error> tryRemove();
+    /** @brief Fails with `NotOpen` on a closed file. Writes are not buffered, so there is nothing else to do. */
+    Result<void, Error> flush();
+    /** @brief Closes the file if it is open and deletes it from disk. */
+    Result<void, Error> remove();
 
     FileError lastError() const noexcept;
     std::string errorString() const override;
 
     static bool exists(const std::string& filePath);
-    static std::optional<ByteArray> readAll(const std::string& filePath);
-    /** @brief Like readAll(), but returns why the file could not be read. */
+    /** @brief Reads the whole file at @p filePath, or returns why it could not be read. */
     static Result<ByteArray, Error> tryReadAll(const std::string& filePath);
-    static bool readAll(const std::string& filePath, ByteArray& output);
     /**
      * @brief Replaces the content of @p filePath.
      *
@@ -115,9 +110,13 @@ public:
      * crash leaves the old content or the new one. The permissions are kept and symbolic links are
      * followed; other hard links keep the old content. A file without write permission is not replaced. Devices, pipes
      * and files whose directory does not allow creating the temporary are overwritten in place.
+     *
+     * @return `Ok`, or an `Error`: `InvalidFilePath`, `OpenFailed` (the file or its temporary could not be
+     *         created) or `WriteFailed` (writing, syncing or renaming failed).
      */
-    static bool writeAll(const std::string& filePath, const ByteArray& data);
-    static bool remove(const std::string& filePath);
+    static Result<void, Error> writeAll(const std::string& filePath, const ByteArray& data);
+    /** @brief Deletes @p filePath. Fails with `InvalidFilePath` for an empty path, `RemoveFailed` otherwise. */
+    static Result<void, Error> remove(const std::string& filePath);
 
 protected:
     void update() override;

@@ -25,7 +25,12 @@ public:
     explicit TempFile(Node* parent = nullptr);
     ~TempFile() override;
 
-    bool open();
+    /**
+     * @brief Creates the temporary file, if it does not exist yet, and opens it for reading and writing.
+     * @return `Ok`, or an `Error`: `OpenFailed` with the directory and the system error when the file
+     *         cannot be created (the directory is `$TMPDIR`, or `/tmp`).
+     */
+    Result<void, Error> open();
 
     void setAutoRemove(bool enabled) noexcept;
     bool autoRemove() const noexcept;

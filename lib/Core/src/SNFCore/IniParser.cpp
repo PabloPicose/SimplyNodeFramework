@@ -1,6 +1,9 @@
 #include "SNFCore/IniParser.h"
 
+#include "SNFCore/File.h"
+
 #include <algorithm>
+#include <cstring>
 #include <cctype>
 #include <cerrno>
 #include <cstdlib>
@@ -93,28 +96,29 @@ std::optional<bool> parseBool(const std::string& value)
 
 }  // namespace
 
-bool IniParser::load(const std::string& filePath)
+Result<void, IniError> IniParser::load(const std::string& filePath)
 {
-    std::ifstream input(filePath);
-    if (! input.is_open()) {
-        clear();
+    auto content = File::tryReadAll(filePath);
+    if (content.isErr()) {
+        const bool opening = content.error().code != File::FileError::ReadFailed;
+        if (opening) {
+            clear();
+        }
         m_filePath.clear();
-        setError("Failed to open INI file: " + filePath);
-        return false;
+        return fail({opening ? IniError::Code::OpenFailed : IniError::Code::ReadFailed, content.error().message, 0});
     }
 
-    std::ostringstream buffer;
-    buffer << input.rdbuf();
-    if (! loadFromString(buffer.str())) {
+    auto parsed = loadFromString(content.value().toString());
+    if (parsed.isErr()) {
         m_filePath.clear();
-        return false;
+        return parsed;
     }
 
     m_filePath = filePath;
-    return true;
+    return parsed;
 }
 
-bool IniParser::loadFromString(const std::string& content)
+Result<void, IniError> IniParser::loadFromString(const std::string& content)
 {
     std::map<std::string, SectionData> parsedData;
     std::vector<std::string> parsedSectionOrder;
@@ -138,14 +142,12 @@ bool IniParser::loadFromString(const std::string& content)
 
         if (trimmedLine.front() == '[') {
             if (trimmedLine.back() != ']') {
-                setError("Invalid section header on line " + std::to_string(lineNumber));
-                return false;
+                return fail({IniError::Code::ParseFailed, "Invalid section header on line " + std::to_string(lineNumber), lineNumber});
             }
 
             currentSection = trim(trimmedLine.substr(1, trimmedLine.size() - 2));
             if (currentSection.empty()) {
-                setError("Empty section name on line " + std::to_string(lineNumber));
-                return false;
+                return fail({IniError::Code::ParseFailed, "Empty section name on line " + std::to_string(lineNumber), lineNumber});
             }
 
             if (parsedData.find(currentSection) == parsedData.end()) {
@@ -157,15 +159,13 @@ bool IniParser::loadFromString(const std::string& content)
 
         const std::string::size_type equalsPosition = trimmedLine.find('=');
         if (equalsPosition == std::string::npos) {
-            setError("Invalid key/value entry on line " + std::to_string(lineNumber));
-            return false;
+            return fail({IniError::Code::ParseFailed, "Invalid key/value entry on line " + std::to_string(lineNumber), lineNumber});
         }
 
         const std::string key = trim(trimmedLine.substr(0, equalsPosition));
         const std::string value = stripInlineComment(trimmedLine.substr(equalsPosition + 1));
         if (key.empty()) {
-            setError("Empty key on line " + std::to_string(lineNumber));
-            return false;
+            return fail({IniError::Code::ParseFailed, "Empty key on line " + std::to_string(lineNumber), lineNumber});
         }
 
         SectionData& sectionData = parsedData[currentSection];
@@ -183,37 +183,38 @@ bool IniParser::loadFromString(const std::string& content)
     m_sectionOrder = std::move(parsedSectionOrder);
     m_filePath.clear();
     clearError();
-    return true;
+    return Result<void, IniError>::ok();
 }
 
-bool IniParser::save()
+Result<void, IniError> IniParser::save()
 {
     if (m_filePath.empty()) {
-        setError("No INI file path available for save()");
-        return false;
+        return fail({IniError::Code::NoPath, "No INI file path available for save()", 0});
     }
 
     return save(m_filePath);
 }
 
-bool IniParser::save(const std::string& filePath)
+Result<void, IniError> IniParser::save(const std::string& filePath)
 {
+    errno = 0;
     std::ofstream output(filePath, std::ios::trunc);
     if (! output.is_open()) {
-        setError("Failed to write INI file: " + filePath);
-        return false;
+        const std::string reason = errno != 0 ? std::string(" (") + std::strerror(errno) + ")" : std::string();
+        return fail({IniError::Code::OpenFailed, "Failed to write INI file: " + filePath + reason, 0});
     }
 
+    errno = 0;
     output << toString();
     output.flush();
     if (! output.good()) {
-        setError("Failed while writing INI file: " + filePath);
-        return false;
+        const std::string reason = errno != 0 ? std::string(" (") + std::strerror(errno) + ")" : std::string();
+        return fail({IniError::Code::WriteFailed, "Failed while writing INI file: " + filePath + reason, 0});
     }
 
     m_filePath = filePath;
     clearError();
-    return true;
+    return Result<void, IniError>::ok();
 }
 
 std::string IniParser::toString() const
@@ -404,6 +405,12 @@ bool IniParser::removeSection(const std::string& section)
 const std::string& IniParser::errorText() const { return m_errorText; }
 
 void IniParser::setError(const std::string& errorText) { m_errorText = errorText; }
+
+Result<void, IniError> IniParser::fail(IniError error)
+{
+    setError(error.message);
+    return Result<void, IniError>::err(std::move(error));
+}
 
 void IniParser::clearError() { m_errorText.clear(); }
 

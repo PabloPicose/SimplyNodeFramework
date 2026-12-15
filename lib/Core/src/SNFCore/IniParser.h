@@ -5,12 +5,35 @@
  * @brief Simple INI parser with read/write support.
  */
 
+#include "SNFCore/Result.h"
+
+#include <cstddef>
 #include <map>
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace snf {
+
+/**
+ * @struct IniError
+ * @brief Why an INI file or text could not be loaded or saved.
+ */
+struct IniError
+{
+    enum class Code
+    {
+        NoPath,       ///< save() without a path, and nothing was loaded from a file.
+        OpenFailed,   ///< The file could not be opened, for reading or for writing.
+        ReadFailed,   ///< The file was opened but could not be read.
+        WriteFailed,  ///< Writing to the file failed, for example a full disk.
+        ParseFailed,  ///< The text is not valid INI; `line` says where.
+    };
+
+    Code code = Code::ParseFailed;
+    std::string message;    ///< Includes the path or the line and, when known, the system error.
+    std::size_t line = 0;   ///< 1-based line of a `ParseFailed`, 0 otherwise.
+};
 
 /**
  * @class IniParser
@@ -25,11 +48,20 @@ public:
     IniParser() = default;
     ~IniParser() = default;
 
-    bool load(const std::string& filePath);
-    bool loadFromString(const std::string& content);
+    /**
+     * @brief Replaces the data with the content of @p filePath, and remembers the path for save().
+     * @return `Ok`, or an `IniError`: `OpenFailed`, `ReadFailed` or `ParseFailed`. On failure the data is
+     *         cleared by `OpenFailed` and kept by the others; errorText() holds the message.
+     */
+    Result<void, IniError> load(const std::string& filePath);
 
-    bool save();
-    bool save(const std::string& filePath);
+    /** @brief Replaces the data with the parsed @p content. A `ParseFailed` keeps the previous data. */
+    Result<void, IniError> loadFromString(const std::string& content);
+
+    /** @brief Writes to the path of the last load() or save(). Fails with `NoPath` if there is none. */
+    Result<void, IniError> save();
+    /** @brief Writes to @p filePath, which becomes the path of save(). Fails with `OpenFailed` or `WriteFailed`. */
+    Result<void, IniError> save(const std::string& filePath);
 
     std::string toString() const;
 
@@ -72,6 +104,8 @@ private:
     };
 
     void setError(const std::string& errorText);
+    /** @brief Stores the message as errorText() and returns the error. */
+    Result<void, IniError> fail(IniError error);
     void clearError();
     SectionData* findSection(const std::string& section);
     const SectionData* findSection(const std::string& section) const;

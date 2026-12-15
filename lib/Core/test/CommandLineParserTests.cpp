@@ -118,6 +118,48 @@ TEST_F(CommandLineOptionTest, ParseCombinedShortFlags)
     EXPECT_TRUE(parser.isSet("c"));
 }
 
+// Test CommandLineParser: each failure reports its cause and the offending option
+TEST_F(CommandLineOptionTest, ParseErrorsReportTheCodeAndTheOption)
+{
+    struct Case
+    {
+        std::vector<const char*> args;
+        CommandLineError::Code code;
+        const char* option;
+        const char* message;
+    };
+    using Code = CommandLineError::Code;
+    const Case cases[] = {
+        {{"program", "--nope"}, Code::UnknownOption, "nope", "Unknown option: --nope"},
+        {{"program", "--verbose=1"}, Code::UnexpectedValue, "verbose", "Option --verbose does not take a value"},
+        {{"program", "--input"}, Code::MissingValue, "input", "Option --input requires a value"},
+        {{"program", "-x"}, Code::UnknownOption, "x", "Unknown option: -x"},
+        {{"program", "-v=1"}, Code::UnexpectedValue, "v", "Option -v does not take a value"},
+        {{"program", "-i"}, Code::MissingValue, "i", "Option -i requires a value"},
+        {{"program", "-vx"}, Code::UnknownOption, "x", "Unknown option: -x"},
+        {{"program", "-vi"}, Code::MissingValue, "i", "Option -i requires a value and cannot be combined"},
+        {{"program", "stray"}, Code::UnknownArgument, "stray", "Unknown argument: stray"},
+    };
+
+    for (const Case& c : cases) {
+        CommandLineParser parser;
+        parser.addOption(CommandLineOption({"v", "verbose"}, "Verbose"));
+        parser.addOption(CommandLineOption({"i", "input"}, "Input file", "in.txt"));
+
+        std::vector<char*> argv;
+        for (const char* arg : c.args) {
+            argv.push_back(const_cast<char*>(arg));
+        }
+        const auto result = parser.parse(static_cast<int>(argv.size()), argv.data());
+
+        ASSERT_TRUE(result.isErr()) << c.message;
+        EXPECT_EQ(result.error().code, c.code) << c.message;
+        EXPECT_EQ(result.error().option, c.option) << c.message;
+        EXPECT_EQ(result.error().message, c.message);
+        EXPECT_EQ(parser.errorText(), c.message);
+    }
+}
+
 // Test CommandLineParser: error on unknown option
 TEST_F(CommandLineOptionTest, ParseUnknownOption)
 {

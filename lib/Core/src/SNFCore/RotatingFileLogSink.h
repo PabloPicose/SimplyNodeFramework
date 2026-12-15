@@ -84,7 +84,7 @@ public:
     /** @brief True if the active file is open. Thread-safe. */
     bool isOpen() const;
 
-    /** @brief Last error, empty if there has been none. Thread-safe. */
+    /** @brief Last error, empty if there has been none. It is not cleared by a later success. Thread-safe. */
     std::string errorString() const;
 
 private:

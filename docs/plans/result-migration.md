@@ -10,7 +10,7 @@ Que toda operación síncrona que puede fallar por varias causas devuelva `snf::
 
 - Los métodos `bool` con varias causas de fallo pasan a `Result<void, E>`. No se mantienen las dos versiones.
 - Los `bool` que son un sí/no genuino se quedan (ver "Se quedan como `bool`").
-- Las parejas `X` / `tryX` se unifican con el nombre sin prefijo (`open`, `load`, `save`). Los `try*` desaparecen y `X` devuelve el `Result`.
+- Las parejas `X` / `tryX` se unifican con el nombre sin prefijo (`open`, `load`, `save`). Los `try*` desaparecen y `X` devuelve el `Result`. Excepción: `JsonDocument::parse` lanza una excepción, así que su versión con `Result` sigue siendo `tryParse`.
 - Excepción: lo que sobrescribe un método de `IODevice` (`write`, `readAll`) mantiene su firma, porque `StreamDevice::write` es asíncrono y su error llega por `errorOccurred`. Su versión rica sigue siendo `File::tryWrite` y `File::tryReadAll`.
 - `Result.h` no se toca. Hoy `Result` ya lleva `[[nodiscard]]` y se queda así: el compilador marcará los sitios que ignoran el resultado (por ejemplo los 43 envíos de WebSocket en tests). Cada uno se trata a mano: se comprueba el resultado o se ignora con `(void)` y un comentario.
 - Si el método ya emitía `errorOccurred`, lo sigue emitiendo además de devolver el `Result`.
@@ -71,12 +71,12 @@ Orden: `NetworkError` y `HostAddress::resolve` primero, el resto depende de ello
 
 ### 2. Ficheros y configuración
 
-- [ ] `File`: `tryOpen`, `tryFlush`, `tryRemove` y `trySize` pasan a `open`, `flush`, `remove` y `size`. `tryWrite` y `tryReadAll` se quedan. Se eliminan `File::size()` (optional), `File::readAll(path)` (optional) y `readAll(path, ByteArray&)` (0 llamadores); `tryReadAll(path)` estático queda como única vía. `File::remove(path)` estático pasa a `Result<void, Error>`. Se eliminan los códigos `FlushFailed` y `PositionFailed`, que nunca se producen. Tests: reescribir `FileTests.cpp` (`:252,267,287` desreferencian sin comprobar). Unos 70 llamadores, casi todos en `FileTests.cpp`, más `TempFileTests`, `ProcessTests:274` y `WebAssemblySmokeTests`.
-- [ ] `TempFile::open` → `Result<void, File::Error>`, con el mensaje de `mkstemp` o `TMPDIR`. 18 llamadores en tests (`SqliteDatabaseTests`, `SqlTableModelTests`, `SqlConnectionPoolTests`, `SqliteCoreIntegrationTests`, `ProcessTests`, `TempFileTests`).
-- [ ] `JsonDocument`: `tryParse` pasa a `parse`; `load`, `loadFromString` y `save` → `Result<..., JsonParseError>` con el `code` nuevo. `save` hoy no da mensaje. Arreglar `readFile`, que no comprueba errores de lectura y puede pasar contenido parcial al parser (test con un directorio o `/dev/full`). 8 llamadores, 1 en `src` (`JsonDocument.cpp:124`).
-- [ ] `IniParser::load`, `loadFromString`, `save()`, `save(path)` → `Result<void, IniError>` con la línea en `ParseFailed`. 32 llamadores: 2 en `src` (`IniParser.cpp:108,196`) y el resto en `IniParserTests.cpp`.
-- [ ] `CommandLineParser::parse` → `Result<void, CommandLineError>`. Los 10 mensajes actuales se reparten en 4 códigos. 33 llamadores en `CommandLineParserTests.cpp`, más el ejemplo del comentario de `CommandLineParser.h:40`.
-- [ ] `RotatingFileLogSink`: sin cambios de firma. `errorString()` no se limpia tras un éxito: documentarlo.
+- [x] `File`: `tryOpen`, `tryFlush`, `tryRemove` y `trySize` pasan a `open`, `flush`, `remove` y `size`. `tryWrite` y `tryReadAll` se quedan. Se eliminan `File::size()` (optional), `File::readAll(path)` (optional) y `readAll(path, ByteArray&)` (0 llamadores); `tryReadAll(path)` estático queda como única vía. `File::remove(path)` y `File::writeAll` estáticos pasan a `Result<void, Error>` (`writeAll` no estaba en el plan inicial). Se eliminan los códigos `FlushFailed` y `PositionFailed`, que nunca se producen. Tests: reescribir `FileTests.cpp` (`:252,267,287` desreferencian sin comprobar). Unos 70 llamadores, casi todos en `FileTests.cpp`, más `TempFileTests`, `ProcessTests:274` y `WebAssemblySmokeTests`.
+- [x] `TempFile::open` → `Result<void, File::Error>`, con el mensaje de `mkstemp` o `TMPDIR`. 18 llamadores en tests (`SqliteDatabaseTests`, `SqlTableModelTests`, `SqlConnectionPoolTests`, `SqliteCoreIntegrationTests`, `ProcessTests`, `TempFileTests`).
+- [x] `JsonDocument`: `parse` ya existe y lanza excepciones, así que `tryParse` se queda (la versión con `Result`); `load`, `loadFromString` y `save` → `Result<..., JsonParseError>` con el `code` nuevo. `save` hoy no da mensaje. Arreglar `readFile`, que no comprueba errores de lectura y puede pasar contenido parcial al parser (test con un directorio o `/dev/full`). 8 llamadores, 1 en `src` (`JsonDocument.cpp:124`).
+- [x] `IniParser::load`, `loadFromString`, `save()`, `save(path)` → `Result<void, IniError>` con la línea en `ParseFailed`. 32 llamadores: 2 en `src` (`IniParser.cpp:108,196`) y el resto en `IniParserTests.cpp`.
+- [x] `CommandLineParser::parse` → `Result<void, CommandLineError>`. Los 10 mensajes actuales se reparten en 4 códigos. 33 llamadores en `CommandLineParserTests.cpp`, más el ejemplo del comentario de `CommandLineParser.h:40`.
+- [x] `RotatingFileLogSink`: sin cambios de firma. `errorString()` no se limpia tras un éxito: documentarlo.
 
 ### 3. Hilos, procesos y varios
 
@@ -100,3 +100,16 @@ Orden: `NetworkError` y `HostAddress::resolve` primero, el resto depende de ello
 3. `ctest -j` completo en menos de 1 minuto.
 4. Con MySQL levantado: hoy los 27 tests de `MySqlDatabaseTest` y `MySqlPreparedTest` fallan solo porque no hay servidor en `127.0.0.1`. Hay que arrancarlo antes de dar una fase por buena, sobre todo la de `moveToThread`, que se usa en esos tests.
 5. Compilar también `examples/`, `standalone/` y `lib/WebSocket/conformance/`, que `ctest` no cubre.
+
+## Notas y pendientes encontrados durante la migración
+
+- **Warnings de `[[nodiscard]]` ya existentes en `lib/Database`** (25, del commit de `SqlDatabase`/`SqlQuery`): `MySqlDatabase.cpp` (2), `MySqlDatabaseTests.cpp` (4), `SqlConnectionPoolTests.cpp` (12), `SqliteCoreIntegrationTests.cpp` (4) y `SqliteDatabaseTests.cpp` (3). Hay que resolver cada uno: comprobar el resultado o ignorarlo con `(void)` y un comentario.
+- **Test intermitente:** `PooledSocketFixture.pooledServerMovedBackToMainKeepsServing` falló una vez en una ejecución completa con `ctest -j`. No se reprodujo en 20 repeticiones sueltas ni en 7 ejecuciones completas. Si reaparece, mirar primero si lo provoca la espera de `TcpServer::listen` al dueño.
+- **Sin verificar por falta de build:** `WebSocketImplEmscripten.cpp` y `test/WebAssemblySmokeTests.cpp` (revisados solo leyendo) y `lib/WebSocket/conformance/` (desactivado en este build).
+- **Heredado de la fase 1, sin decidir:** los errores de `sendto` por datagrama (`EMSGSIZE`, `ENETUNREACH`) siguen llevando `UdpSocket` al estado `Error`; probablemente no deberían. `joinMulticastGroup` y `leaveMulticastGroup` siguen devolviendo `bool` aunque ya emiten su causa.
+- **Decisiones de la fase 2:**
+  - `JsonDocument::fromFile` lanza `JsonParseError` también en fallos de apertura y lectura (sigue siendo un `std::runtime_error`).
+  - `TempFile::open` emite `errorOccurred` al fallar, como `File::open`.
+  - `File::writeAll` pasó a `Result` y no estaba en el plan inicial.
+- **Pendiente de la fase 4 (documentación):** `docs/AI.md`, `README.md` y las guías aún muestran las firmas con `bool` y los `try*` de `File`.
+
