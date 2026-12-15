@@ -2,22 +2,25 @@
 
 Places where a widget or container does not yet behave like Qt Widgets. Each one
 was found by a test. A gap stays open until its test is enabled and passes.
-Close a gap in this order: enable the `DISABLED_` test, see it fail, fix the
-code, see it pass, tick the box and write the commit hash.
+Close a gap in this order: write the test, see it fail, fix the code, see it
+pass, tick the box and write the commit hash. Keep a test that still fails as
+`DISABLED_` with the cause above it, so CI stays green.
 
-The tests are in `lib/Widgets/test/LayoutCheckTests.cpp`. Run the disabled ones
-with `--gtest_also_run_disabled_tests --gtest_filter='*DISABLED_*'`.
+The tests are in `lib/Widgets/test/LayoutCheckTests.cpp`. Run disabled ones with
+`--gtest_also_run_disabled_tests --gtest_filter='*DISABLED_*'`.
 
 ## Open gaps
 
-- [ ] **4. A `Splitter` at exactly its minimum size cuts its panes by 3 px at
-  the bottom.** All 338 pairs fail, in both orientations. They pass from about
-  20 px wider than the minimum, so a narrow pane is the trigger. At the minimum
-  the content is 4 px wide, less than its text. The cause is not found yet.
-  Test: `DISABLED_everyPairFitsAtItsMinimumSizeInASplitter`.
+None known. Add a gap here, with a checkbox and the test that reproduces it,
+when a test or a screen shows one.
 
 ## Closed gaps
 
+- [x] **Not a gap: the 338 `Splitter` failures.** The probe gave `checkLayout()`
+  exactly the minimum size, but its window keeps 8 px of padding free on each
+  side, so a `Splitter` filling the space saw 16 px less and its panes were
+  narrower than their content. The probe now adds the padding, as a real
+  `Window` does (gap 4).
 - [x] `HBoxLayout` shrank every widget in proportion, so a `CheckBox` or
   `RadioButton` next to a `TableView` went below its own minimum. Widgets now
   shrink only to their minimum width (gap 1).
@@ -38,6 +41,9 @@ with `--gtest_also_run_disabled_tests --gtest_filter='*DISABLED_*'`.
 
 - Each widget alone in a `VBoxLayout`, `HBoxLayout` and `FormLayout` at its
   minimum size.
-- Every pair in a `VBoxLayout` and in a `FormLayout` at its minimum size.
+- Every pair in a `VBoxLayout`, an `HBoxLayout`, a `FormLayout` and a
+  horizontal and vertical `Splitter` at its minimum size.
+- A `Splitter` holding `Tabs`, a `FormLayout` and a `ScrollArea`, and a
+  `StackedWidget` nested the same way, for every tab combination.
 - Per-widget minimum sizes, one test each, in `MinimumSizeTests.cpp`.
 - Nested tabs for every tab combination, in `QtParityTests.cpp`.

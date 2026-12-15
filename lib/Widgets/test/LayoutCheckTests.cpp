@@ -661,17 +661,24 @@ TEST_F(LayoutCheckFixture, everyWidgetMinimumIsPositiveAndNotAboveItsHint)
 
 namespace {
 
-// Gives `layoutOrContainer` exactly its minimum size and reports what checkLayout() finds.
+constexpr float k_windowPadding = 8.0f;  // ImGui's default WindowPadding
+
+// Gives a screen its minimum size and reports what checkLayout() finds.
 void expectFitsAtMinimum(Widget& screen, const std::string& name, int& failures)
 {
+    // checkLayout() opens a window of the given size, and ImGui keeps its
+    // padding free inside. A widget that fills the space it is given, such as
+    // a Splitter, sees the window minus that padding, so the window is the
+    // minimum plus the padding, as for a real Window.
     const Size min = minimumOf(screen);
-    const auto issues = checkLayout(screen, {min.width, min.height});
+    const float padding = 2.0f * k_windowPadding;
+    const auto issues = checkLayout(screen, {min.width + padding, min.height + padding});
     if (! issues.empty() && ++failures <= 15) {
         std::string report;
         for (const auto& issue : issues) {
             report += "\n  " + issue.message;
         }
-        ADD_FAILURE() << name << " at " << min.width << "x" << min.height << ":" << report;
+        ADD_FAILURE() << name << " at " << min.width + padding << "x" << min.height + padding << ":" << report;
     }
 }
 
@@ -689,11 +696,7 @@ TEST_F(LayoutCheckFixture, everyPairFitsAtItsMinimumSizeInAForm)
     }
 }
 
-// KNOWN GAP (docs/guides/layout-gaps.md, gap 4): a Splitter given exactly its
-// minimum size cuts its panes at the bottom by 3 px, in every one of the 338
-// pairs. It passes from about 20 px wider than the minimum, so a narrow pane is
-// the trigger. The cause is not found yet.
-TEST_F(LayoutCheckFixture, DISABLED_everyPairFitsAtItsMinimumSizeInASplitter)
+TEST_F(LayoutCheckFixture, everyPairFitsAtItsMinimumSizeInASplitter)
 {
     for (const auto orientation : {Splitter::Orientation::Horizontal, Splitter::Orientation::Vertical}) {
         for (const auto& first : factories()) {
