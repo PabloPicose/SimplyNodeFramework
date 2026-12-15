@@ -66,11 +66,13 @@ Size ComboBox::minimumSizeHint() const
 ComboBox::ComboBox(snf::Node* parent)
     : Widget(parent)
 {
+    setDefaultSizePolicy(SizePolicy::Preferred, SizePolicy::Fixed);
 }
 
 ComboBox::ComboBox(const std::string& label, snf::Node* parent)
     : Widget(parent), m_label(label)
 {
+    setDefaultSizePolicy(SizePolicy::Preferred, SizePolicy::Fixed);
 }
 
 void ComboBox::setLabel(const std::string& label)

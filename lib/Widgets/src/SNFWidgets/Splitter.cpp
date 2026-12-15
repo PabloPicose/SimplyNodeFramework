@@ -37,11 +37,23 @@ ImGuiMouseCursor resizeCursor(Splitter::Orientation orientation)
 Splitter::Splitter(Orientation orientation, snf::Node* parent)
     : Widget(parent), m_orientation(orientation)
 {
+    applyOrientationPolicy();
 }
 
 void Splitter::setOrientation(Orientation orientation)
 {
     m_orientation = orientation;
+    applyOrientationPolicy();
+}
+
+// As in Qt, a splitter expands along its direction and is preferred across it.
+void Splitter::applyOrientationPolicy()
+{
+    if (m_orientation == Orientation::Horizontal) {
+        setDefaultSizePolicy(SizePolicy::Expanding, SizePolicy::Preferred);
+    } else {
+        setDefaultSizePolicy(SizePolicy::Preferred, SizePolicy::Expanding);
+    }
 }
 
 Splitter::Orientation Splitter::orientation() const

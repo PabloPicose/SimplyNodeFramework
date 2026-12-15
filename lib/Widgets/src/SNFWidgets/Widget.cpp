@@ -87,6 +87,16 @@ void Widget::setSizePolicy(SizePolicy horizontal, SizePolicy vertical)
 {
     m_horizontalPolicy = horizontal;
     m_verticalPolicy = vertical;
+    m_ownSizePolicy = true;
+}
+
+void Widget::setDefaultSizePolicy(SizePolicy horizontal, SizePolicy vertical)
+{
+    if (m_ownSizePolicy) {
+        return;
+    }
+    m_horizontalPolicy = horizontal;
+    m_verticalPolicy = vertical;
 }
 
 SizePolicy Widget::horizontalPolicy() const { return m_horizontalPolicy; }

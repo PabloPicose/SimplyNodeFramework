@@ -30,12 +30,14 @@ float clampedWidth(float width)
 LineEdit::LineEdit(snf::Node* parent)
     : Widget(parent)
 {
+    setDefaultSizePolicy(SizePolicy::Expanding, SizePolicy::Fixed);
     syncBuffer();
 }
 
 LineEdit::LineEdit(const std::string& label, snf::Node* parent)
     : Widget(parent), m_label(label)
 {
+    setDefaultSizePolicy(SizePolicy::Expanding, SizePolicy::Fixed);
     syncBuffer();
 }
 

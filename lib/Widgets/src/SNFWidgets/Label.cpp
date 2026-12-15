@@ -9,6 +9,7 @@ namespace widgets {
 Label::Label(const std::string& text, snf::Node* parent)
     : Widget(parent), m_text(text)
 {
+    setDefaultSizePolicy(SizePolicy::Preferred, SizePolicy::Fixed);
 }
 
 void Label::setText(const std::string& text)

@@ -1,6 +1,6 @@
 # Plan: política de tamaño en SNFWidgets (`QSizePolicy`)
 
-Estado: fases 1 y 2 hechas. Sigue a [../guides/qt-parity.md](../guides/qt-parity.md): los tamaños mínimos ya están hechos y esto completa el resto del modelo de tamaño de Qt.
+Estado: fases 1, 2 y 5 hechas. La 5 se hizo antes que la 3: con todas las políticas en `Preferred`, los layouts con el motor descuadrarían las pantallas. Sigue a [../guides/qt-parity.md](../guides/qt-parity.md): los tamaños mínimos ya están hechos y esto completa el resto del modelo de tamaño de Qt.
 
 ## Objetivo
 
@@ -108,17 +108,22 @@ Al ser puras, las dos se prueban con tablas de casos calculados a mano con las r
 
 ### Políticas por defecto
 
-Las de Qt salen de mi conocimiento del código, no de la documentación leída. Se comprueban en la fase 5 contra el código fuente.
+Verificadas en el código de Qt (rama `dev` de qtbase): `qabstractbutton.cpp`, `qlabel.cpp`, `qlineedit_p.cpp`, `qslider.cpp`, `qcombobox.cpp`, `qabstractspinbox.cpp`, `qprogressbar.cpp`, `qabstractscrollarea.cpp`, `qtabwidget.cpp`, `qsplitter.cpp` y `qstackedwidget.cpp`. La política por defecto de `QWidget`, que usa `QStackedWidget`, sale de la documentación de `QSizePolicy`.
 
-| Widget | Horizontal | Vertical |
-|---|---|---|
-| `PushButton`, `FileOpenButton`, `FileSaveButton`, `CheckBox`, `RadioButton` | `Minimum` | `Fixed` |
-| `Label` | `Preferred` | `Fixed` (ver decisión 1) |
-| `LineEdit`, `Slider`, `ProgressBar` | `Expanding` | `Fixed` |
-| `SpinBox`, `ComboBox` | `Minimum` | `Fixed` |
-| `TextEdit`, `TableView`, `ScrollArea` | `Expanding` | `Expanding` |
-| `Tabs`, `StackedWidget`, `Splitter` | `Expanding` | `Expanding` |
-| `VBoxLayout`, `HBoxLayout`, `FormLayout` | según sus hijos | según sus hijos |
+| Widget | Horizontal | Vertical | En Qt |
+|---|---|---|---|
+| `PushButton`, `FileOpenButton`, `FileSaveButton`, `CheckBox`, `RadioButton` | `Minimum` | `Fixed` | igual |
+| `Label` | `Preferred` | `Fixed` | vertical `Preferred`: diferencia consciente (decisión 1) |
+| `LineEdit`, `Slider`, `ProgressBar` | `Expanding` | `Fixed` | igual (horizontales) |
+| `SpinBox` | `Minimum` | `Fixed` | igual |
+| `ComboBox` | `Preferred` | `Fixed` | igual |
+| `TextEdit`, `TableView`, `ScrollArea` | `Expanding` | `Expanding` | igual |
+| `Tabs` | `Expanding` | `Expanding` | igual |
+| `StackedWidget` | `Preferred` | `Preferred` | igual |
+| `Splitter` horizontal | `Expanding` | `Preferred` | igual; la vertical se transpone |
+| `VBoxLayout`, `HBoxLayout`, `FormLayout` | según sus hijos | según sus hijos | igual |
+
+`Slider` y `ProgressBar` de SNF solo son horizontales hoy. En Qt, la orientación vertical transpone la política.
 
 ## Decisiones (confirmadas)
 
@@ -154,9 +159,9 @@ Cada fase empieza con el test que falla. Los tests de reglas de Qt van en `QtPar
 
 ### 5. Políticas por defecto
 
-- [ ] Verificar la tabla contra el código de Qt.
-- [ ] Tests: uno por widget con su política por defecto.
-- [ ] Código: cada widget fija su política. Revisar pantallas, ejemplos y tests que cambien y anotar cada cambio en el commit.
+- [x] Verificar la tabla contra el código de Qt (hecho, ver la tabla corregida).
+- [x] Tests: uno por grupo de widgets con su política por defecto.
+- [x] Código: cada widget fija su política con `setDefaultSizePolicy`, que respeta la que fije el usuario. Los layouts aún no la leen, así que no cambia nada visible hasta la fase 3.
 
 ### 6. Máximos en ventana y áreas de scroll
 

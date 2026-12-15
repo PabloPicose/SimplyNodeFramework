@@ -51,6 +51,7 @@ bool colorFromModelValue(const snf::Variant& value, ImU32& color)
 TableView::TableView(snf::Node* parent)
     : Widget(parent)
 {
+    setDefaultSizePolicy(SizePolicy::Expanding, SizePolicy::Expanding);
 }
 
 TableView::~TableView()

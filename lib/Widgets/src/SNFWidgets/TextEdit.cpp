@@ -11,12 +11,14 @@ namespace widgets {
 TextEdit::TextEdit(snf::Node* parent)
     : Widget(parent)
 {
+    setDefaultSizePolicy(SizePolicy::Expanding, SizePolicy::Expanding);
     syncBuffer();
 }
 
 TextEdit::TextEdit(const std::string& label, snf::Node* parent)
     : Widget(parent), m_label(label)
 {
+    setDefaultSizePolicy(SizePolicy::Expanding, SizePolicy::Expanding);
     syncBuffer();
 }
 

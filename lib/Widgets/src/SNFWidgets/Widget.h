@@ -207,6 +207,15 @@ public:
 
 protected:
     /**
+     * @brief Sets the policy a widget class starts with.
+     *
+     * Unlike setSizePolicy(), it does nothing once the user has set a policy,
+     * so a widget can change its default, for example when its orientation
+     * changes, without undoing what the user chose.
+     */
+    void setDefaultSizePolicy(SizePolicy horizontal, SizePolicy vertical);
+
+    /**
      * @brief Called by the framework inside an active Dear ImGui frame.
      *
      * Subclasses implement the ImGui draw calls for their visual appearance.
@@ -255,6 +264,7 @@ private:
     bool m_visible = true;
     SizePolicy m_horizontalPolicy = SizePolicy::Preferred;
     SizePolicy m_verticalPolicy = SizePolicy::Preferred;
+    bool m_ownSizePolicy = false;
     Size m_minimumSize{};
     Size m_maximumSize{kNoSizeLimit, kNoSizeLimit};
 };

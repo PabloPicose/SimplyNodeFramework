@@ -25,11 +25,13 @@ std::string visibleLabel(const std::string& label)
 RadioButton::RadioButton(snf::Node* parent)
     : Widget(parent)
 {
+    setDefaultSizePolicy(SizePolicy::Minimum, SizePolicy::Fixed);
 }
 
 RadioButton::RadioButton(const std::string& label, snf::Node* parent)
     : Widget(parent), m_label(label)
 {
+    setDefaultSizePolicy(SizePolicy::Minimum, SizePolicy::Fixed);
 }
 
 void RadioButton::setLabel(const std::string& label)

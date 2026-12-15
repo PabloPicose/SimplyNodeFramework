@@ -20,6 +20,7 @@ void normalizeRange(int& minimum, int& maximum)
 Slider::Slider(const std::string& label, int minimum, int maximum, snf::Node* parent)
     : Widget(parent), m_label(label), m_minimum(minimum), m_maximum(maximum)
 {
+    setDefaultSizePolicy(SizePolicy::Expanding, SizePolicy::Fixed);
     normalizeRange(m_minimum, m_maximum);
     m_value = m_minimum;
 }

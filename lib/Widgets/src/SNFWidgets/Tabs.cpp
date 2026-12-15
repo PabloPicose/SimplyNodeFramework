@@ -7,10 +7,7 @@
 namespace snf {
 namespace widgets {
 
-Tabs::Tabs(snf::Node* parent)
-    : Widget(parent)
-{
-}
+Tabs::Tabs(snf::Node* parent) : Widget(parent) { setDefaultSizePolicy(SizePolicy::Expanding, SizePolicy::Expanding); }
 
 int Tabs::addTab(const std::string& title, Widget* page)
 {

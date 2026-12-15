@@ -175,6 +175,8 @@ protected:
     void renderImGuiConstrained(float width, float height) override;
 
 private:
+    void applyOrientationPolicy();
+
     struct Geometry
     {
         float primarySize = 0.0f;

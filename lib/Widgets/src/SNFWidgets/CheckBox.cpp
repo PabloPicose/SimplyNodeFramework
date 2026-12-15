@@ -13,14 +13,12 @@ std::string visibleLabel(const std::string& label)
     return marker != std::string::npos ? label.substr(0, marker) : label;
 }
 }  // namespace
-CheckBox::CheckBox(snf::Node* parent)
-    : Widget(parent)
-{
-}
+CheckBox::CheckBox(snf::Node* parent) : Widget(parent) { setDefaultSizePolicy(SizePolicy::Minimum, SizePolicy::Fixed); }
 
 CheckBox::CheckBox(const std::string& label, snf::Node* parent)
     : Widget(parent), m_label(label)
 {
+    setDefaultSizePolicy(SizePolicy::Minimum, SizePolicy::Fixed);
 }
 
 void CheckBox::setLabel(const std::string& label)

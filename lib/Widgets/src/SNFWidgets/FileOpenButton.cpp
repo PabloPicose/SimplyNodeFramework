@@ -100,6 +100,7 @@ namespace widgets {
 FileOpenButton::FileOpenButton(const std::string& label, snf::Node* parent)
     : Widget(parent), m_label(label)
 {
+    setDefaultSizePolicy(SizePolicy::Minimum, SizePolicy::Fixed);
 }
 
 void FileOpenButton::setLabel(const std::string& label)

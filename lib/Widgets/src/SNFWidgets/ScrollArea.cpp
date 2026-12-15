@@ -10,6 +10,7 @@ namespace widgets {
 ScrollArea::ScrollArea(snf::Node* parent)
     : Widget(parent)
 {
+    setDefaultSizePolicy(SizePolicy::Expanding, SizePolicy::Expanding);
 }
 
 void ScrollArea::setWidget(Widget* widget)
