@@ -6,13 +6,13 @@
  * @ingroup SNFDatabase
  */
 
-#include "SNFDatabase/SqlDatabase.h"
-
 #include <SNFCore/NodePtr.h>
 #include <SNFCore/Variant.h>
 
 #include <memory>
 #include <string>
+
+#include "SNFDatabase/SqlDatabase.h"
 
 namespace snf {
 
