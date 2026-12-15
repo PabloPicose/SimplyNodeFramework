@@ -332,26 +332,60 @@ void VBoxLayout::renderImGui()
     const float spacingHeight = effectiveSpacing * static_cast<float>(active.size() > 1 ? active.size() - 1 : 0);
     const float stretchHeight = std::max(0.0f, availableHeight - fixedHeight - spacingHeight);
 
-    for (const auto& item : active) {
+    // Share the free space by stretch factor, but never give a widget less
+    // than its minimum. A widget that would get less is pinned to its minimum
+    // and the others share what is left. Applying the minimums on top of plain
+    // proportions would add up to more than the layout's minimum height.
+    std::vector<float> allocated(active.size(), 0.0f);
+    {
+        std::vector<bool> pinned(active.size(), false);
+        float pool = stretchHeight;
+        int remainingStretch = totalStretch;
+        bool changed = true;
+        while (changed && remainingStretch > 0) {
+            changed = false;
+            for (std::size_t i = 0; i < active.size(); ++i) {
+                const auto& item = active[i];
+                if (pinned[i] || item.stretch <= 0 || item.type == LayoutItemType::FixedSpacer) {
+                    continue;
+                }
+                const float minHeight =
+                    item.type == LayoutItemType::Widget && item.widget ? item.widget->minimumSizeHint().height : 0.0f;
+                const float share = pool * static_cast<float>(item.stretch) / static_cast<float>(remainingStretch);
+                if (share < minHeight) {
+                    pinned[i] = true;
+                    allocated[i] = minHeight;
+                    pool -= minHeight;
+                    remainingStretch -= item.stretch;
+                    changed = true;
+                }
+            }
+        }
+        pool = std::max(0.0f, pool);
+        for (std::size_t i = 0; i < active.size(); ++i) {
+            const auto& item = active[i];
+            if (! pinned[i] && item.stretch > 0 && item.type != LayoutItemType::FixedSpacer && remainingStretch > 0) {
+                allocated[i] = pool * static_cast<float>(item.stretch) / static_cast<float>(remainingStretch);
+            }
+        }
+    }
+
+    for (std::size_t i = 0; i < active.size(); ++i) {
+        const auto& item = active[i];
         if (item.type == LayoutItemType::FixedSpacer) {
             ImGui::Dummy(ImVec2(0.0f, item.fixedSize));
             continue;
         }
 
         if (item.type == LayoutItemType::StretchSpacer) {
-            const float height = totalStretch > 0
-                ? stretchHeight * static_cast<float>(item.stretch) / static_cast<float>(totalStretch)
-                : 0.0f;
-            ImGui::Dummy(ImVec2(0.0f, height));
+            ImGui::Dummy(ImVec2(0.0f, totalStretch > 0 ? allocated[i] : 0.0f));
             continue;
         }
 
         Widget* widget = item.widget.get();
         const Size hint = widget ? widget->sizeHint() : Size{};
         if (totalStretch > 0 && item.stretch > 0) {
-            const float share = stretchHeight * static_cast<float>(item.stretch) / static_cast<float>(totalStretch);
-            const float minHeight = widget ? widget->minimumSizeHint().height : 0.0f;
-            renderWidget(widget, -1.0f, std::max({1.0f, minHeight, share}));
+            renderWidget(widget, -1.0f, std::max(1.0f, allocated[i]));
             continue;
         }
         renderWidget(widget, -1.0f, hint.height > 0.0f ? hint.height : -1.0f);

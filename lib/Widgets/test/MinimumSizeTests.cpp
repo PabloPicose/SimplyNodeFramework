@@ -210,3 +210,83 @@ TEST(MinimumSizeLayout, aScreenFitsAtItsMinimumSize)
     }
     delete root;
 }
+
+// Stretch shares are proportional, but no widget may get less than its minimum.
+// Floors applied on top of plain proportions add up to more than the layout
+// minimum, and the last widgets fall off the bottom.
+TEST(MinimumSizeLayout, unevenStretchFitsAtTheMinimumSize)
+{
+    snf::Application app(0, nullptr);
+    RowsModel model;
+
+    auto* root = new VBoxLayout();
+    root->addWidget(new Label("A", root));
+    auto* a = new TableView(root);
+    a->setModel(&model);
+    root->addWidget(a, 1);
+    root->addWidget(new Label("B", root));
+    auto* b = new TableView(root);
+    b->setModel(&model);
+    root->addWidget(b, 1);
+    root->addWidget(new Label("C", root));
+    auto* c = new TableView(root);
+    c->setModel(&model);
+    root->addWidget(c, 2);
+    root->addWidget(new PushButton("Apply", root));
+
+    Size min{};
+    {
+        snf::widgets::test::ImGuiInteractionHarness harness;
+        harness.beginFrame();
+        min = root->minimumSizeHint();
+        ImGui::Dummy(ImVec2(1.0f, 1.0f));
+        harness.endFrame();
+    }
+
+    const auto issues = checkLayout(*root, {min.width, min.height});
+    for (const auto& issue : issues) {
+        ADD_FAILURE() << issue.message << " at " << min.width << "x" << min.height;
+    }
+    delete root;
+}
+
+// The structure of the demo window: a Tabs page holding uneven stretch.
+TEST(MinimumSizeLayout, tabsPageWithUnevenStretchFitsAtTheMinimumSize)
+{
+    snf::Application app(0, nullptr);
+    RowsModel model;
+
+    auto* root = new VBoxLayout();
+    auto* tabs = new Tabs(root);
+    root->addWidget(tabs, 1);
+    auto* page = new VBoxLayout(tabs);
+    page->addWidget(new Label("A", page));
+    auto* a = new TableView(page);
+    a->setModel(&model);
+    page->addWidget(a, 1);
+    page->addWidget(new Label("B", page));
+    auto* b = new TableView(page);
+    b->setModel(&model);
+    page->addWidget(b, 1);
+    page->addWidget(new Label("C", page));
+    auto* c = new TableView(page);
+    c->setModel(&model);
+    page->addWidget(c, 2);
+    page->addWidget(new PushButton("Apply", page));
+    tabs->addTab("Page", page);
+
+    Size min{};
+    {
+        snf::widgets::test::ImGuiInteractionHarness harness;
+        harness.beginFrame();
+        min = root->minimumSizeHint();
+        ImGui::Dummy(ImVec2(1.0f, 1.0f));
+        harness.endFrame();
+    }
+
+    const auto issues = checkLayout(*root, {min.width, min.height});
+    for (const auto& issue : issues) {
+        ADD_FAILURE() << issue.message << " at " << min.width << "x" << min.height;
+    }
+    delete root;
+}
