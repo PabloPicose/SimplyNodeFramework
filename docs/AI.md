@@ -54,6 +54,8 @@ exact signatures. Everything is in `namespace snf` (widgets in `snf::widgets`).
 | Read or write one end of a pipe (Linux) | `Pipe` | `<SNFCore/Pipe.h>` |
 | Own a POSIX file descriptor | `FileDescriptor` | `<SNFCore/FileDescriptor.h>` |
 | Temporary file | `TempFile` | `<SNFCore/TempFile.h>` |
+| Base of a device that reads and writes bytes | `IODevice` | `<SNFCore/IODevice.h>` |
+| Why a pool refused a task | `PoolError` | `<SNFCore/PoolError.h>` |
 | INI configuration | `IniParser` | `<SNFCore/IniParser.h>` |
 | Command line arguments | `CommandLineParser` | `<SNFCore/CommandLineParser.h>` |
 | One command line option | `CommandLineOption` | `<SNFCore/CommandLineOption.h>` |
@@ -94,8 +96,10 @@ Application code rarely needs these: `<SNFCore/Executor.h>`, `<SNFCore/Strand.h>
 | Received UDP datagram | `NetworkDatagram` | `<SNFNetwork/NetworkDatagram.h>` |
 | Unix domain sockets | `LocalServer`, `LocalSocket` | `<SNFNetwork/LocalServer.h>`, `<SNFNetwork/LocalSocket.h>` |
 | Host or address | `HostAddress` | `<SNFNetwork/HostAddress.h>` |
+| Cause of a failed network call | `NetworkError` | `<SNFNetwork/NetworkError.h>` |
 
-`<SNFNetwork/ByteArray.h>` only forwards to `<SNFCore/ByteArray.h>`.
+`<SNFNetwork/ByteArray.h>` and `<SNFNetwork/IOEvent.h>` only forward to `<SNFCore/ByteArray.h>` and `<SNFCore/IOEvent.h>`.
+Internal: `<SNFNetwork/OwnerCall.h>`.
 
 ## SNFHttpServer and SNFHttpClient (Linux)
 
