@@ -245,6 +245,192 @@ void Layout::renderImGuiConstrained(float width, float height)
     ImGui::PopID();
 }
 
+bool Layout::mainAxisIsVertical() const { return true; }
+
+bool Layout::expandsAlong(bool vertical) const
+{
+    const bool mainAlong = mainAxisIsVertical() == vertical;
+    for (const auto& item : m_items) {
+        if (item.type == LayoutItemType::StretchSpacer) {
+            if (mainAlong) {
+                return true;
+            }
+            continue;
+        }
+        if (item.type != LayoutItemType::Widget || ! item.widget || item.widget.isMarkedToDelete() ||
+            ! item.widget->isEffectivelyVisible()) {
+            continue;
+        }
+        if (mainAlong && item.stretch > 0) {
+            return true;
+        }
+        const AxisItem element = axisItem(item.widget.get(), vertical, 0);
+        if (element.expansive) {
+            return true;
+        }
+    }
+    return false;
+}
+
+AxisItem Layout::axisItem(const Widget* widget, bool vertical, int stretch)
+{
+    SizePolicy policy = vertical ? widget->m_verticalPolicy : widget->m_horizontalPolicy;
+    // A layout expands when one of its widgets does, unless the user gave it a policy.
+    if (const auto* layout = dynamic_cast<const Layout*>(widget); layout && ! widget->m_ownSizePolicy) {
+        policy = layout->expandsAlong(vertical) ? SizePolicy::Expanding : SizePolicy::Preferred;
+    }
+
+    const Size hint = widget->sizeHint();
+    const Size minimumHint = widget->minimumSizeHint();
+    const Size explicitMinimum = widget->m_minimumSize;
+    const Size explicitMaximum = widget->m_maximumSize;
+    return axisItemFor(vertical ? hint.height : hint.width,
+                       vertical ? minimumHint.height : minimumHint.width,
+                       vertical ? explicitMinimum.height : explicitMinimum.width,
+                       vertical ? explicitMaximum.height : explicitMaximum.width,
+                       policy,
+                       stretch,
+                       ! widget->isEffectivelyVisible());
+}
+
+std::vector<AxisItem> Layout::boxElements(const std::vector<Item>& active, bool vertical) const
+{
+    std::vector<AxisItem> elements;
+    elements.reserve(active.size());
+    for (const auto& item : active) {
+        AxisItem element;
+        if (item.type == LayoutItemType::Widget) {
+            element = axisItem(item.widget.get(), vertical, item.stretch);
+        } else if (item.type == LayoutItemType::FixedSpacer) {
+            element.hint = element.minimum = element.maximum = item.fixedSize;
+            element.empty = true;
+        } else {
+            element.expansive = true;
+            element.stretch = item.stretch;
+            element.empty = true;
+        }
+        elements.push_back(element);
+    }
+    return elements;
+}
+
+Size Layout::boxMinimumSize(bool vertical) const
+{
+    const auto active = activeItems();
+    if (active.empty()) {
+        return {};
+    }
+
+    const float spacingValue =
+        spacing() >= 0.0f ? spacing() : (vertical ? defaultVerticalSpacing() : defaultHorizontalSpacing());
+    const auto elements = boxElements(active, vertical);
+
+    float main = 0.0f;
+    float cross = 0.0f;
+    int nonEmpty = 0;
+    for (std::size_t i = 0; i < active.size(); ++i) {
+        main += elements[i].minimum;
+        if (! elements[i].empty) {
+            ++nonEmpty;
+        }
+        if (active[i].type == LayoutItemType::Widget && ! elements[i].empty) {
+            cross = std::max(cross, axisItem(active[i].widget.get(), ! vertical, 0).minimum);
+        }
+    }
+    main += spacingValue * static_cast<float>(nonEmpty > 1 ? nonEmpty - 1 : 0);
+    return vertical ? Size{cross, main} : Size{main, cross};
+}
+
+void Layout::renderBox(bool vertical)
+{
+    const auto active = activeItems();
+    if (active.empty()) {
+        return;
+    }
+
+    ImGui::PushID(this);
+
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float spacingValue = spacing() >= 0.0f ? spacing() : (vertical ? style.ItemSpacing.y : style.ItemSpacing.x);
+    const ImVec2 available = ImGui::GetContentRegionAvail();
+    const ImVec2 start = ImGui::GetCursorScreenPos();
+    const float mainAvailable = vertical ? available.y : available.x;
+    const float crossAvailable = vertical ? available.x : available.y;
+
+    const std::vector<AxisItem> elements = boxElements(active, vertical);
+    int nonEmpty = 0;
+    float hintTotal = 0.0f;
+    for (const auto& element : elements) {
+        if (! element.empty) {
+            ++nonEmpty;
+        }
+        hintTotal += element.stretch > 0 ? element.minimum : element.hint;
+    }
+
+    // With no known size, lay the items out at their preferred size.
+    const float gapCount = static_cast<float>(nonEmpty > 1 ? nonEmpty - 1 : 0);
+    const float space = mainAvailable > 0.0f ? mainAvailable : hintTotal + spacingValue * gapCount;
+    // The spacing is kept even when the space is short: qGeomCalc would shrink
+    // it first, but the children are drawn at their own minimum and would touch.
+    const float totalSpacing = spacingValue * gapCount;
+    Distribution distribution = distributeSpace(elements, std::max(0.0f, space - totalSpacing), 0.0f);
+    distribution.spacing = spacingValue;
+
+    // Below the sum of the minimums qGeomCalc shrinks the items under them. A
+    // row keeps doing that, because widgets accept a narrower width. A column
+    // does not: controls have a height of their own and would overlap the next
+    // one, so its items keep their minimum and the content overflows the end,
+    // where a ScrollArea can scroll it or a Window can grow.
+    if (vertical) {
+        float minimumTotal = 0.0f;
+        for (const auto& element : elements) {
+            minimumTotal += element.minimum;
+        }
+        if (space - totalSpacing < minimumTotal) {
+            for (std::size_t i = 0; i < elements.size(); ++i) {
+                distribution.sizes[i] = elements[i].minimum;
+            }
+            distribution.extraGap = 0.0f;
+        }
+    }
+
+    float position = distribution.extraGap;
+    float crossExtent = 0.0f;
+    for (std::size_t i = 0; i < active.size(); ++i) {
+        const auto& item = active[i];
+        const float size = distribution.sizes[i];
+
+        if (item.type == LayoutItemType::Widget && ! elements[i].empty) {
+            // Across the axis a widget fills the available size if it can
+            // grow, and keeps its hint if it cannot.
+            const AxisItem cross = axisItem(item.widget.get(), ! vertical, 0);
+            // Qt caps the size across the axis by the maximum only: when the
+            // space is short, the window keeps the layout above its minimum.
+            const float crossSize = crossAvailable > 0.0f ? std::min(crossAvailable, cross.maximum)
+                                                          : (cross.hint > 0.0f ? cross.hint : -1.0f);
+            crossExtent = std::max(crossExtent, crossSize);
+
+            ImGui::SetCursorScreenPos(vertical ? ImVec2(start.x, start.y + position)
+                                               : ImVec2(start.x + position, start.y));
+            renderWidget(item.widget.get(), vertical ? crossSize : size, vertical ? size : crossSize);
+        }
+
+        position += size;
+        if (! elements[i].empty) {
+            position += distribution.spacing + distribution.extraGap;
+        }
+    }
+
+    // Register the end of the content so ImGui sees where the layout stops.
+    const float mainExtent =
+        std::max(0.0f, position - (nonEmpty > 0 ? distribution.spacing + distribution.extraGap : 0.0f));
+    ImGui::SetCursorScreenPos(vertical ? ImVec2(start.x, start.y + mainExtent) : ImVec2(start.x, start.y));
+    ImGui::Dummy(vertical ? ImVec2(std::max(0.0f, crossAvailable), 0.0f)
+                          : ImVec2(std::max(0.0f, mainExtent), std::max(0.0f, crossExtent)));
+
+    ImGui::PopID();
+}
+
 VBoxLayout::VBoxLayout(snf::Node* parent) : Layout(parent) {}
 
 Size VBoxLayout::sizeHint() const
@@ -272,131 +458,9 @@ Size VBoxLayout::sizeHint() const
     return Size{width, height};
 }
 
-Size VBoxLayout::minimumSizeHint() const
-{
-    const auto active = activeItems();
-    if (active.empty()) {
-        return {};
-    }
+Size VBoxLayout::minimumSizeHint() const { return boxMinimumSize(true); }
 
-    const float effectiveSpacing = spacing() >= 0.0f ? spacing() : defaultVerticalSpacing();
-    float width = 0.0f;
-    float height = 0.0f;
-
-    for (const auto& item : active) {
-        if (item.type == LayoutItemType::Widget) {
-            const Size min = item.widget ? item.widget->minimumSizeHint() : Size{};
-            width = std::max(width, min.width);
-            height += std::max(0.0f, min.height);
-        } else if (item.type == LayoutItemType::FixedSpacer) {
-            height += item.fixedSize;
-        }
-    }
-
-    height += effectiveSpacing * static_cast<float>(active.size() > 1 ? active.size() - 1 : 0);
-    return Size{width, height};
-}
-
-void VBoxLayout::renderImGui()
-{
-    const auto active = activeItems();
-    if (active.empty()) {
-        return;
-    }
-
-    ImGui::PushID(this);
-
-    const float effectiveSpacing = spacing() >= 0.0f ? spacing() : ImGui::GetStyle().ItemSpacing.y;
-    if (spacing() >= 0.0f) {
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, spacing()));
-    }
-
-    int totalStretch = 0;
-    float fixedHeight = 0.0f;
-    for (const auto& item : active) {
-        if (item.type == LayoutItemType::Widget) {
-            // A widget with stretch shares the free space; its hint is not
-            // reserved, or a tall widget such as a table could never shrink.
-            if (item.stretch <= 0) {
-                fixedHeight += item.widget ? item.widget->sizeHint().height : 0.0f;
-            }
-            totalStretch += item.stretch;
-        } else if (item.type == LayoutItemType::FixedSpacer) {
-            fixedHeight += item.fixedSize;
-        } else if (item.type == LayoutItemType::StretchSpacer) {
-            totalStretch += item.stretch;
-        }
-    }
-
-    const float availableHeight = ImGui::GetContentRegionAvail().y;
-    const float spacingHeight = effectiveSpacing * static_cast<float>(active.size() > 1 ? active.size() - 1 : 0);
-    const float stretchHeight = std::max(0.0f, availableHeight - fixedHeight - spacingHeight);
-
-    // Share the free space by stretch factor, but never give a widget less
-    // than its minimum. A widget that would get less is pinned to its minimum
-    // and the others share what is left. Applying the minimums on top of plain
-    // proportions would add up to more than the layout's minimum height.
-    std::vector<float> allocated(active.size(), 0.0f);
-    {
-        std::vector<bool> pinned(active.size(), false);
-        float pool = stretchHeight;
-        int remainingStretch = totalStretch;
-        bool changed = true;
-        while (changed && remainingStretch > 0) {
-            changed = false;
-            for (std::size_t i = 0; i < active.size(); ++i) {
-                const auto& item = active[i];
-                if (pinned[i] || item.stretch <= 0 || item.type == LayoutItemType::FixedSpacer) {
-                    continue;
-                }
-                const float minHeight =
-                    item.type == LayoutItemType::Widget && item.widget ? item.widget->minimumSizeHint().height : 0.0f;
-                const float share = pool * static_cast<float>(item.stretch) / static_cast<float>(remainingStretch);
-                if (share < minHeight) {
-                    pinned[i] = true;
-                    allocated[i] = minHeight;
-                    pool -= minHeight;
-                    remainingStretch -= item.stretch;
-                    changed = true;
-                }
-            }
-        }
-        pool = std::max(0.0f, pool);
-        for (std::size_t i = 0; i < active.size(); ++i) {
-            const auto& item = active[i];
-            if (! pinned[i] && item.stretch > 0 && item.type != LayoutItemType::FixedSpacer && remainingStretch > 0) {
-                allocated[i] = pool * static_cast<float>(item.stretch) / static_cast<float>(remainingStretch);
-            }
-        }
-    }
-
-    for (std::size_t i = 0; i < active.size(); ++i) {
-        const auto& item = active[i];
-        if (item.type == LayoutItemType::FixedSpacer) {
-            ImGui::Dummy(ImVec2(0.0f, item.fixedSize));
-            continue;
-        }
-
-        if (item.type == LayoutItemType::StretchSpacer) {
-            ImGui::Dummy(ImVec2(0.0f, totalStretch > 0 ? allocated[i] : 0.0f));
-            continue;
-        }
-
-        Widget* widget = item.widget.get();
-        const Size hint = widget ? widget->sizeHint() : Size{};
-        if (totalStretch > 0 && item.stretch > 0) {
-            renderWidget(widget, -1.0f, std::max(1.0f, allocated[i]));
-            continue;
-        }
-        renderWidget(widget, -1.0f, hint.height > 0.0f ? hint.height : -1.0f);
-    }
-
-    if (spacing() >= 0.0f) {
-        ImGui::PopStyleVar();
-    }
-
-    ImGui::PopID();
-}
+void VBoxLayout::renderImGui() { renderBox(true); }
 
 HBoxLayout::HBoxLayout(snf::Node* parent) : Layout(parent) {}
 
@@ -425,125 +489,11 @@ Size HBoxLayout::sizeHint() const
     return Size{width, height};
 }
 
-Size HBoxLayout::minimumSizeHint() const
-{
-    const auto active = activeItems();
-    if (active.empty()) {
-        return {};
-    }
+Size HBoxLayout::minimumSizeHint() const { return boxMinimumSize(false); }
 
-    const float effectiveSpacing = spacing() >= 0.0f ? spacing() : defaultHorizontalSpacing();
-    float width = 0.0f;
-    float height = 0.0f;
+void HBoxLayout::renderImGui() { renderBox(false); }
 
-    for (const auto& item : active) {
-        if (item.type == LayoutItemType::Widget) {
-            const Size min = item.widget ? item.widget->minimumSizeHint() : Size{};
-            width += std::max(0.0f, min.width);
-            height = std::max(height, min.height);
-        } else if (item.type == LayoutItemType::FixedSpacer) {
-            width += item.fixedSize;
-        }
-    }
-
-    width += effectiveSpacing * static_cast<float>(active.size() > 1 ? active.size() - 1 : 0);
-    return Size{width, height};
-}
-
-void HBoxLayout::renderImGui()
-{
-    const auto active = activeItems();
-    if (active.empty()) {
-        return;
-    }
-
-    ImGui::PushID(this);
-
-    const float effectiveSpacing = spacing() >= 0.0f ? spacing() : ImGui::GetStyle().ItemSpacing.x;
-    const ImVec2 start = ImGui::GetCursorScreenPos();
-    const float availableWidth = ImGui::GetContentRegionAvail().x;
-
-    // A widget without a preferred width and without stretch takes a share of
-    // the free space, starting from a usable minimum.
-    const float nominalWidth = ImGui::GetFrameHeight() * 3.0f;
-
-    std::vector<float> widths(active.size(), 0.0f);
-    std::vector<int> stretches(active.size(), 0);
-    float widgetWidth = 0.0f;
-    float spacerWidth = 0.0f;
-    float maxHintHeight = 0.0f;
-    int totalStretch = 0;
-    for (std::size_t i = 0; i < active.size(); ++i) {
-        const auto& item = active[i];
-        stretches[i] = item.stretch;
-        if (item.type == LayoutItemType::Widget) {
-            const Size hint = item.widget ? item.widget->sizeHint() : Size{};
-            widths[i] = std::max(0.0f, hint.width);
-            if (widths[i] <= 0.0f && item.stretch <= 0) {
-                widths[i] = nominalWidth;
-                stretches[i] = 1;
-            }
-            widgetWidth += widths[i];
-            maxHintHeight = std::max(maxHintHeight, hint.height);
-        } else if (item.type == LayoutItemType::FixedSpacer) {
-            widths[i] = item.fixedSize;
-            spacerWidth += item.fixedSize;
-        }
-        totalStretch += stretches[i];
-    }
-
-    const float totalSpacing = effectiveSpacing * static_cast<float>(active.size() > 1 ? active.size() - 1 : 0);
-    const float budget = std::max(0.0f, availableWidth - spacerWidth - totalSpacing);
-    const float layoutHeight = maxHintHeight > 0.0f ? maxHintHeight : ImGui::GetFrameHeight();
-
-    // Widgets that do not fit shrink, but only down to their minimum width, and
-    // each by how much it can give up, as in Qt. If even the minimums do not
-    // fit, what is left is taken in proportion so that nothing spills out.
-    float deficit = std::max(0.0f, widgetWidth - budget);
-    if (deficit > 0.0f) {
-        std::vector<float> capacity(active.size(), 0.0f);
-        float totalCapacity = 0.0f;
-        for (std::size_t i = 0; i < active.size(); ++i) {
-            if (active[i].type != LayoutItemType::Widget || ! active[i].widget) {
-                continue;
-            }
-            const float min = std::min(widths[i], std::max(0.0f, active[i].widget->minimumSizeHint().width));
-            capacity[i] = widths[i] - min;
-            totalCapacity += capacity[i];
-        }
-        const float taken = std::min(deficit, totalCapacity);
-        for (std::size_t i = 0; i < active.size(); ++i) {
-            if (totalCapacity > 0.0f) {
-                widths[i] -= taken * capacity[i] / totalCapacity;
-            }
-        }
-        widgetWidth -= taken;
-        deficit -= taken;
-    }
-    const float shrink = deficit > 0.0f && widgetWidth > 0.0f ? (widgetWidth - deficit) / widgetWidth : 1.0f;
-    const float remainingWidth = std::max(0.0f, budget - widgetWidth);
-
-    float x = start.x;
-    for (std::size_t i = 0; i < active.size(); ++i) {
-        const auto& item = active[i];
-        float itemWidth = item.type == LayoutItemType::Widget ? widths[i] * shrink : widths[i];
-        if (totalStretch > 0 && stretches[i] > 0) {
-            itemWidth += remainingWidth * static_cast<float>(stretches[i]) / static_cast<float>(totalStretch);
-        }
-
-        if (item.type == LayoutItemType::Widget) {
-            ImGui::SetCursorScreenPos(ImVec2(x, start.y));
-            renderWidget(item.widget.get(), std::max(1.0f, itemWidth), -1.0f);
-        }
-
-        x += itemWidth + effectiveSpacing;
-    }
-
-    ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + std::max(0.0f, layoutHeight)));
-    ImGui::Dummy(ImVec2(std::max(0.0f, availableWidth), 0.0f));
-
-    ImGui::PopID();
-}
+bool HBoxLayout::mainAxisIsVertical() const { return false; }
 
 FormLayout::FormLayout(snf::Node* parent) : Layout(parent) {}
 

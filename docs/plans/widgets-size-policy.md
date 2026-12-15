@@ -1,6 +1,6 @@
 # Plan: política de tamaño en SNFWidgets (`QSizePolicy`)
 
-Estado: fases 1, 2 y 5 hechas. La 5 se hizo antes que la 3: con todas las políticas en `Preferred`, los layouts con el motor descuadrarían las pantallas. Sigue a [../guides/qt-parity.md](../guides/qt-parity.md): los tamaños mínimos ya están hechos y esto completa el resto del modelo de tamaño de Qt.
+Estado: fases 1, 2, 3 y 5 hechas. La 5 se hizo antes que la 3: con todas las políticas en `Preferred`, los layouts con el motor descuadrarían las pantallas. Sigue a [../guides/qt-parity.md](../guides/qt-parity.md): los tamaños mínimos ya están hechos y esto completa el resto del modelo de tamaño de Qt.
 
 ## Objetivo
 
@@ -130,7 +130,7 @@ Verificadas en el código de Qt (rama `dev` de qtbase): `qabstractbutton.cpp`, `
 1. **`Label` vertical.** En Qt es `Preferred` y el texto queda centrado en el hueco. En SNF el texto se pinta arriba, así que una etiqueta que crece se ve igual pero separa más las filas. Propongo `Fixed` vertical, que es una diferencia consciente con Qt.
 2. **Cambio de comportamiento visible.** Hoy el sobrante sin stretch queda vacío. Con las políticas de Qt, una pantalla sin stretch reparte el sobrante entre los widgets que pueden crecer. Propongo aceptarlo, y que la fase 5 revise las pantallas y los ejemplos.
 3. **Fuera de alcance:** `heightForWidth` (etiquetas con salto de línea) y `retainSizeWhenHidden`.
-4. **Sobrante repartido en huecos (nueva, por el código de Qt).** Si ningún elemento puede crecer, Qt reparte el sobrante entre los huecos y los extremos, así que los widgets quedan separados y centrados. Hoy en SNF quedan pegados arriba. Se implementa como Qt; quien quiera alinear arriba usa `addStretch()`, igual que en Qt. Pendiente de que lo confirmes.
+4. **Sobrante repartido en huecos (nueva, por el código de Qt).** Si ningún elemento puede crecer, Qt reparte el sobrante entre los huecos y los extremos, así que los widgets quedan separados y centrados. Hoy en SNF quedan pegados arriba. Se implementa como Qt; quien quiera alinear arriba usa `addStretch()`, igual que en Qt. Confirmada al aceptar el plan y aplicada en la fase 3.
 
 ## Fases
 
@@ -149,8 +149,13 @@ Cada fase empieza con el test que falla. Los tests de reglas de Qt van en `QtPar
 
 ### 3. `VBoxLayout` y `HBoxLayout`
 
-- [ ] Tests de paridad: un `Fixed` nunca crece; un `Minimum` crece pero no encoge; un `Maximum` encoge pero no crece; el stretch manda sobre la política; un `Expanding` recibe el sobrante antes que un `Preferred`; un máximo limita el crecimiento y el resto queda vacío; en una fila, un hijo `Expanding` ocupa el alto de la fila.
-- [ ] Código: los dos layouts usan el motor y quitan su reparto propio. Los tests de mínimos existentes siguen pasando.
+- [x] Tests de paridad (`LayoutPolicyTests.cpp`): un `Fixed` nunca crece; un `Minimum` crece pero no encoge; un `Maximum` encoge pero no crece; el stretch manda sobre la política; un `Expanding` recibe el sobrante antes que un `Preferred`; un máximo limita el crecimiento y el resto queda vacío; en una fila, un hijo `Expanding` ocupa el alto de la fila.
+- [x] Código: los dos layouts usan el motor (`Layout::renderBox`), y `minimumSizeHint` sale de los mismos elementos del motor (`boxMinimumSize`), así que no pueden divergir.
+- [x] Dos diferencias conscientes con `qGeomCalc`, con test cada una:
+  - Por debajo de la suma de mínimos, el espaciado no se encoge. Qt lo encoge primero, pero aquí el hijo se pinta a su mínimo y se pisaría con el vecino.
+  - Por debajo de la suma de mínimos, una columna deja cada item en su mínimo y el contenido desborda por el final, donde un `ScrollArea` hace scroll o una `Window` crece. Una fila sí encoge, como Qt, porque los widgets aceptan un ancho menor. Los controles tienen alto propio y no encogen en vertical.
+- [x] Un espaciador (`addStretch`, `addSpacing`) es un item vacío como en Qt: no añade espaciado propio. `[A, addSpacing(10), B]` deja `espaciado + 10`, un solo espaciado. Verificado en `qboxlayout.cpp`. Un test viejo de mínimos esperaba dos espaciados y se corrigió.
+- [x] Un layout anidado expande si alguno de sus widgets expande, salvo que el usuario le dé política propia.
 
 ### 4. `FormLayout`
 

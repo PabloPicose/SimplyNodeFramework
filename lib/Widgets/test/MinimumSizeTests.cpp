@@ -138,7 +138,9 @@ TEST_F(MinimumSizeFixture, horizontalLayoutSumsChildMinimumWidths)
     const Size min = layout.minimumSizeHint();
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
 
-    EXPECT_NEAR(min.width, a->minimumSizeHint().width + b->minimumSizeHint().width + 10.0f + 2.0f * spacing, 1.0f);
+    // Qt: a spacer is an empty item, so only the gap between the two widgets
+    // takes the spacing, and the spacer adds its own size to it.
+    EXPECT_NEAR(min.width, a->minimumSizeHint().width + b->minimumSizeHint().width + 10.0f + spacing, 1.0f);
     EXPECT_FLOAT_EQ(min.height, std::max(a->minimumSizeHint().height, b->minimumSizeHint().height));
 }
 

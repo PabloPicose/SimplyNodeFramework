@@ -6,12 +6,13 @@
  * @ingroup SNFWidgets
  */
 
-#include "Widget.h"
-
 #include <SNFCore/NodePtr.h>
 
 #include <string>
 #include <vector>
+
+#include "LayoutEngine.h"
+#include "Widget.h"
 
 namespace snf {
 namespace widgets {
@@ -68,6 +69,33 @@ protected:
     void renderWidget(Widget* widget, float width = -1.0f, float height = -1.0f);
     void renderImGuiConstrained(float width, float height) override;
 
+    /**
+     * @brief Lays out the items along one axis with the size policies, as
+     * QBoxLayout does.
+     *
+     * The main axis is shared with distributeSpace(); across it a widget that
+     * can grow fills the available size and the others keep their hint.
+     */
+    void renderBox(bool vertical);
+
+    /** @brief Returns whether the main axis of this layout is vertical. */
+    virtual bool mainAxisIsVertical() const;
+
+    /**
+     * @brief Returns whether this layout wants extra space along an axis: when
+     * one of its widgets expands or has a stretch there.
+     */
+    bool expandsAlong(bool vertical) const;
+
+    /** @brief Builds the engine element of @p widget along an axis. */
+    static AxisItem axisItem(const Widget* widget, bool vertical, int stretch);
+
+    /** @brief Builds the engine elements of the active items along an axis. */
+    std::vector<AxisItem> boxElements(const std::vector<Item>& active, bool vertical) const;
+
+    /** @brief Returns the minimum size of the box, from the engine elements. */
+    Size boxMinimumSize(bool vertical) const;
+
 private:
     friend class Window;
 
@@ -106,6 +134,7 @@ public:
     Size minimumSizeHint() const override;
 
 protected:
+    bool mainAxisIsVertical() const override;
     void renderImGui() override;
 };
 

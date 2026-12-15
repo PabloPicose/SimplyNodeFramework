@@ -514,12 +514,17 @@ TEST_F(LayoutCheckFixture, reportsWidgetTallerThanItsSizeHint)
     auto* column = new VBoxLayout();
     column->addWidget(new Understated());
     row->addWidget(column, 1);
+    // A layout that expands would take the space and hide the problem; a fixed
+    // one reserves only the height of its hints.
+    row->setSizePolicy(SizePolicy::Preferred, SizePolicy::Fixed);
     outer.addWidget(row);
 
     EXPECT_TRUE(hasIssue(checkLayout(outer, {400.0f, 400.0f}), LayoutIssue::Kind::Clipped));
 }
 
 namespace {
+
+constexpr float k_windowPadding = 8.0f;  // ImGui's default WindowPadding
 
 // The minimum is measured in its own frame because hints measure text.
 Size minimumOf(Widget& widget)
@@ -576,7 +581,8 @@ TEST_F(LayoutCheckFixture, everyPairFitsAtItsMinimumSize)
                 layout->addWidget(first.make("Name"), 1);
                 layout->addWidget(second.make("Other"), 2);
                 const Size min = minimumOf(*layout);
-                const auto issues = checkLayout(*layout, {min.width, min.height});
+                const auto issues =
+                    checkLayout(*layout, {min.width + 2.0f * k_windowPadding, min.height + 2.0f * k_windowPadding});
                 if (! issues.empty() && ++failures <= 15) {
                     std::string report;
                     for (const auto& issue : issues) {
@@ -662,7 +668,6 @@ TEST_F(LayoutCheckFixture, everyWidgetMinimumIsPositiveAndNotAboveItsHint)
 
 namespace {
 
-constexpr float k_windowPadding = 8.0f;  // ImGui's default WindowPadding
 
 // Gives a screen its minimum size and reports what checkLayout() finds.
 void expectFitsAtMinimum(Widget& screen, const std::string& name, int& failures)
