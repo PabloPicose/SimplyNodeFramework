@@ -22,6 +22,7 @@ struct LayoutIssue {
         Spacing,    ///< Two widgets of a box layout are closer than its spacing.
         Invisible,  ///< A visible widget takes no space or is outside the window.
         Clipped,    ///< The bottom of a widget is cut by a container that does not scroll.
+        TooLarge,   ///< A widget is drawn larger than its maximum size.
     };
 
     Kind kind;

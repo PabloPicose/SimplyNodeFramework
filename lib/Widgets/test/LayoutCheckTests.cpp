@@ -776,3 +776,141 @@ TEST_F(LayoutCheckFixture, formRowsShrinkToTheHeightTheyAreGiven)
         delete root;
     }
 }
+
+namespace {
+
+// A button that ignores the width it is given, so it can be made wider than its maximum.
+class StubbornButton final : public PushButton
+{
+public:
+    using PushButton::PushButton;
+
+    float drawnWidth = 200.0f;
+
+protected:
+    void renderImGuiConstrained(float, float height) override
+    {
+        PushButton::renderImGuiConstrained(drawnWidth, height);
+    }
+};
+
+}  // namespace
+
+// Qt: a widget never gets more than its maximum size, so a widget drawn larger
+// than it is a layout bug the checker has to report.
+TEST_F(LayoutCheckFixture, reportsAWidgetDrawnLargerThanItsMaximum)
+{
+    VBoxLayout column;
+    auto* button = new StubbornButton("Wide");
+    button->setMaximumSize(Size{100.0f, kNoSizeLimit});
+    column.addWidget(button);
+
+    EXPECT_TRUE(hasIssue(checkLayout(column, {400.0f, 300.0f}), LayoutIssue::Kind::TooLarge));
+}
+
+TEST_F(LayoutCheckFixture, acceptsAWidgetWithinItsMaximum)
+{
+    VBoxLayout column;
+    auto* button = new StubbornButton("Wide");
+    button->drawnWidth = 90.0f;
+    button->setMaximumSize(Size{100.0f, kNoSizeLimit});
+    column.addWidget(button);
+
+    EXPECT_FALSE(hasIssue(checkLayout(column, {400.0f, 300.0f}), LayoutIssue::Kind::TooLarge));
+}
+
+// A Fixed widget has its hint as maximum, so it is checked without setting one.
+TEST_F(LayoutCheckFixture, aFixedWidgetDrawnLargerThanItsHintIsReported)
+{
+    VBoxLayout column;
+    auto* button = new StubbornButton("Wide");
+    button->setSizePolicy(SizePolicy::Fixed, SizePolicy::Fixed);
+    column.addWidget(button);
+
+    EXPECT_TRUE(hasIssue(checkLayout(column, {600.0f, 300.0f}), LayoutIssue::Kind::TooLarge));
+}
+
+namespace {
+
+const std::vector<SizePolicy>& allPolicies()
+{
+    static const std::vector<SizePolicy> policies = {SizePolicy::Fixed,
+                                                     SizePolicy::Minimum,
+                                                     SizePolicy::Maximum,
+                                                     SizePolicy::Preferred,
+                                                     SizePolicy::Expanding,
+                                                     SizePolicy::MinimumExpanding,
+                                                     SizePolicy::Ignored};
+    return policies;
+}
+
+const char* policyName(SizePolicy policy)
+{
+    switch (policy) {
+    case SizePolicy::Fixed:
+        return "Fixed";
+    case SizePolicy::Minimum:
+        return "Minimum";
+    case SizePolicy::Maximum:
+        return "Maximum";
+    case SizePolicy::Preferred:
+        return "Preferred";
+    case SizePolicy::Expanding:
+        return "Expanding";
+    case SizePolicy::MinimumExpanding:
+        return "MinimumExpanding";
+    case SizePolicy::Ignored:
+        return "Ignored";
+    }
+    return "?";
+}
+
+}  // namespace
+
+// Qt rule: whatever its size policy, a widget in a box is fully shown, both in
+// a roomy window and given exactly the minimum of the box. The policy is set
+// on one axis at a time, the other keeps the default of the widget.
+TEST_F(LayoutCheckFixture, everyWidgetUnderEverySizePolicyFitsInABox)
+{
+    for (const auto& factory : factories()) {
+        for (const SizePolicy policy : allPolicies()) {
+            for (const bool onHeight : {false, true}) {
+                for (const bool vertical : {true, false}) {
+                    std::unique_ptr<Layout> layout =
+                        vertical ? std::unique_ptr<Layout>(new VBoxLayout) : std::unique_ptr<Layout>(new HBoxLayout);
+                    Widget* widget = factory.make("Name");
+                    if (onHeight) {
+                        widget->setSizePolicy(widget->horizontalPolicy(), policy);
+                    } else {
+                        widget->setSizePolicy(policy, widget->verticalPolicy());
+                    }
+                    layout->addWidget(widget, 0);
+                    layout->addStretch();
+
+                    // With Ignored the minimum is zero by definition (qSmartMinSize),
+                    // so a window of exactly that size cannot hold even the box of a
+                    // check box. The roomy window still runs.
+                    const Size min = minimumOf(*layout);
+                    std::vector<Size> windows = {Size{800.0f, 600.0f}};
+                    if (policy != SizePolicy::Ignored) {
+                        windows.push_back(
+                            Size{min.width + 2.0f * k_windowPadding, min.height + 2.0f * k_windowPadding});
+                    }
+                    for (const Size window : windows) {
+                        const auto issues = checkLayout(*layout, window);
+                        if (! issues.empty() && ++failures <= 15) {
+                            std::string report;
+                            for (const auto& issue : issues) {
+                                report += "\n  " + issue.message;
+                            }
+                            ADD_FAILURE() << factory.name << " " << policyName(policy) << (onHeight ? " tall" : " wide")
+                                          << " in a " << (vertical ? "VBox" : "HBox") << " at " << window.width << "x"
+                                          << window.height << ":" << report;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    EXPECT_EQ(failures, 0);
+}

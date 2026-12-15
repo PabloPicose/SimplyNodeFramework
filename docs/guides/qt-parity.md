@@ -31,6 +31,30 @@ in `lib/Widgets/test/QtParityTests.cpp` and run headless, with no window.
 | A window cannot be dragged below the minimum of its layout | `windowCannotBeShrunkBelowItsLayoutMinimum` in `WindowTests.cpp` |
 | A resizable scroll area gives its widget `max(viewport, minimum size)` | `resizableContentShrinksBelowItsPreferredSizeToFitTheViewport`, `resizableContentNeverGetsLessThanItsMinimum` in `ScrollAreaTests.cpp` |
 | A table narrower than its columns scrolls sideways | `wideTableInTheAreaScrollsInsideItself` in `ScrollAreaTests.cpp` |
+| The default size policy of each widget class | `SizePolicyFixture.*` in `SizePolicyTests.cpp`, read from the Qt constructors |
+| The engine shares space like `qGeomCalc`: below the minimums, between minimums and hints, above the hints | `LayoutEngineTests.cpp`, 26 hand-worked cases |
+| A `Fixed` widget never grows and is centred in the leftover space; `addStretch()` keeps it at the top | `aFixedWidgetNeverGrowsAndIsCentred`, `addStretchPushesFixedWidgetsToTheTop` |
+| An `Expanding` widget takes the extra before a `Preferred` one, and a stretch factor beats the policy | `anExpandingWidgetTakesTheExtraBeforeAPreferredOne`, `stretchWinsOverThePolicy` |
+| A maximum caps growth; a hidden widget takes no space and no spacing | `aMaximumCapsGrowthAndTheRestSpreadsOver`, `aHiddenWidgetTakesNoSpaceAndNoSpacing` |
+| A spacer is an empty item: `[A, addSpacing(10), B]` leaves one spacing plus 10 | `horizontalLayoutSumsChildMinimumWidths` in `MinimumSizeTests.cpp` |
+| A nested layout expands when one of its widgets does | `aNestedLayoutExpandsWhenItsChildExpands` |
+| `QFormLayout` keeps the extra space under the last row when no row expands; an expanding row takes it | `formRowsThatDoNotExpandKeepTheirHintAndLeaveTheExtraAtTheBottom`, `anExpandingFormRowTakesTheExtra` |
+| `setMaximumSize` stops the window from growing; the layout maximum does not reach it | `customMaximumSizeStopsTheResizeDrag`, `theLayoutMaximumDoesNotLimitTheWindow` in `WindowTests.cpp` |
+| A resizable scroll area bounds its widget by the maximum (`qSmartMaxSize`) | `resizableContentNeverGetsMoreThanItsMaximum`, `aFixedPolicyContentKeepsItsHintInsideTheViewport` in `ScrollAreaTests.cpp` |
+| Every widget under every size policy is fully shown in a box | `everyWidgetUnderEverySizePolicyFitsInABox` in `LayoutCheckTests.cpp` |
+
+## Where SNF differs from Qt on purpose
+
+Each one has a test that pins it, and the reason is in the plan
+`docs/plans/widgets-size-policy.md`.
+
+- `Label` is `Fixed` tall where `QLabel` is `Preferred`: its text is drawn at the
+  top, so a taller label would only push rows apart.
+- Below the sum of the minimums the spacing is kept, where `qGeomCalc` shrinks it
+  first, because a child is drawn at its own minimum and would touch the next.
+- Below the sum of the minimums a column keeps each item at its minimum and the
+  content overflows the end, where Qt shrinks under it. A row does shrink,
+  because widgets accept a narrower width; controls have a height of their own.
 
 ## What is not matched yet
 
@@ -38,6 +62,5 @@ The open gaps, with a checkbox each, are in `docs/guides/layout-gaps.md`. In sho
 
 - The minimum of inputs, tables and sliders is a multiple of the frame height,
   not measured from the content.
-- `HBoxLayout` still squeezes a widget below its minimum when it is given less
-  space than the minimum. Windows and splitters never give it less.
-- There is no per-widget size policy, maximum size or alignment.
+- There is no per-item alignment, no contents margins, no `GridLayout` and no
+  `heightForWidth`.

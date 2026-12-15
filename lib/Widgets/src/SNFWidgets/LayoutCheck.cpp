@@ -181,6 +181,21 @@ std::vector<LayoutIssue> findIssues(const std::vector<detail::LayoutRecord>& rec
                               describe(record) + " exceeds its space by " + pixels(record.drawn.Max.x - slotRight)});
         }
 
+        // A widget is never given more than its maximum size: the explicit one,
+        // or the hint of a widget whose policy cannot grow (qSmartMaxSize).
+        const float maximumWidth = Layout::axisItem(record.widget, false, 0).maximum;
+        const float maximumHeight = Layout::axisItem(record.widget, true, 0).maximum;
+        if (record.drawn.GetWidth() > maximumWidth + k_tolerance) {
+            issues.push_back({LayoutIssue::Kind::TooLarge,
+                              describe(record) + " is " + pixels(record.drawn.GetWidth()) +
+                                  " wide, more than its maximum of " + pixels(maximumWidth)});
+        }
+        if (record.drawn.GetHeight() > maximumHeight + k_tolerance) {
+            issues.push_back({LayoutIssue::Kind::TooLarge,
+                              describe(record) + " is " + pixels(record.drawn.GetHeight()) +
+                                  " tall, more than its maximum of " + pixels(maximumHeight)});
+        }
+
         if (record.drawn.Max.y > record.visibleBottom + k_tolerance) {
             issues.push_back(
                 {LayoutIssue::Kind::Clipped,

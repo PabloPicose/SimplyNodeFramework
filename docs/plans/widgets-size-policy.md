@@ -1,6 +1,6 @@
 # Plan: política de tamaño en SNFWidgets (`QSizePolicy`)
 
-Estado: fases 1 a 6 hechas. La 5 se hizo antes que la 3: con todas las políticas en `Preferred`, los layouts con el motor descuadrarían las pantallas. Sigue a [../guides/qt-parity.md](../guides/qt-parity.md): los tamaños mínimos ya están hechos y esto completa el resto del modelo de tamaño de Qt.
+Estado: las 7 fases hechas. La 5 se hizo antes que la 3: con todas las políticas en `Preferred`, los layouts con el motor descuadrarían las pantallas. Sigue a [../guides/qt-parity.md](../guides/qt-parity.md): los tamaños mínimos ya están hechos y esto completa el resto del modelo de tamaño de Qt.
 
 ## Objetivo
 
@@ -175,6 +175,6 @@ Cada fase empieza con el test que falla. Los tests de reglas de Qt van en `QtPar
 
 ### 7. Comprobador, guías y demo
 
-- [ ] `checkLayout` avisa de un widget mayor que su máximo (incidencia nueva, con test).
-- [ ] La matriz de `LayoutCheckTests` recorre las políticas, no solo los widgets.
-- [ ] Actualizar `qt-parity.md` y `widget-layout-testing.md`, y añadir a `demo3` una pestaña que muestre las políticas.
+- [x] `checkLayout` avisa de un widget mayor que su máximo (`LayoutIssue::Kind::TooLarge`, con tests: máximo explícito, dentro del máximo, y un `Fixed` pintado mayor que su hint).
+- [x] La matriz de `LayoutCheckTests` recorre las políticas (`everyWidgetUnderEverySizePolicyFitsInABox`): cada widget bajo las siete, un eje cada vez, en `VBoxLayout` y `HBoxLayout`, con espacio holgado y con el mínimo exacto. `Ignored` solo en el holgado, porque su mínimo es 0 por definición.
+- [x] `qt-parity.md` y `widget-layout-testing.md` actualizadas, con una sección de las diferencias conscientes con Qt. La pestaña "7: politicas" de `demo3` (fuera del repositorio) muestra tres columnas: widgets `Fixed` centrados, un `TextEdit` que toma el sobrante, y `Fixed` más `addStretch()` pegados arriba.

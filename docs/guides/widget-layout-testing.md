@@ -18,6 +18,7 @@ rule that the result breaks. The tests run in a plain CLI and in the
 | `Spacing` | Two widgets of a box layout are closer than its spacing. |
 | `Invisible` | A visible widget takes no space or is outside the window. |
 | `Clipped` | The bottom of a widget is cut by a container that does not scroll. |
+| `TooLarge` | A widget is drawn larger than its maximum: the explicit one, or its hint when its policy cannot grow. |
 
 The tolerance is 1.5 px. Content that a container can scroll to is not
 reported as clipped. Only widgets that are drawn are checked: a closed tab, a
@@ -121,13 +122,26 @@ and title bar, as in Qt. The tests in `MinimumSizeTests.cpp` and
 A widget that is added to the matrix should override `minimumSizeHint()` when
 it can shrink below its `sizeHint()`.
 
+## Size policies
+
+`everyWidgetUnderEverySizePolicyFitsInABox` sets each of the seven policies on
+each widget, one axis at a time, and checks the widget alone in a `VBoxLayout`
+and in an `HBoxLayout`. It runs in a roomy window and in a window of exactly the
+minimum of the box, plus the window padding. `Ignored` has a minimum of zero by
+definition, so it only runs in the roomy window.
+
+The shape of the distribution itself is tested without widgets in
+`LayoutEngineTests.cpp`, and with real boxes in `LayoutPolicyTests.cpp`. The
+rules that follow Qt are listed in `docs/guides/qt-parity.md`.
+
 ## Limits
 
 - The checker runs in one ImGui context per call, so it cannot drag or click.
   Interaction goes through `ImGuiInteractionHarness`.
 - It checks geometry, not looks: colours, fonts and alignment are not covered.
-- `HBoxLayout` still shrinks a widget that does not fit, down to one pixel,
-  when it is given less than its minimum. In a `Window` or a `Splitter` that
-  cannot happen, because they never give a layout less than its minimum.
+- A row given less than the sum of its minimums shrinks its widgets in
+  proportion, keeping the spacing, as Qt does. A column keeps each item at its
+  minimum and overflows the end. In a `Window` or a `Splitter` neither happens,
+  because they never give a layout less than its minimum.
 - The minimums are fixed multiples of the frame height for inputs, tables and
   sliders, not measured from the content.
