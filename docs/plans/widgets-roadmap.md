@@ -1,6 +1,6 @@
 # Plan: widgets nuevos y batería de contrato
 
-Estado: redactado, sin empezar. Sigue a [widgets-size-policy.md](widgets-size-policy.md), que dejó el
+Estado: redactado, sin empezar. La aplicación que lo guía es un editor de widgets como Qt Designer. Sigue a [widgets-size-policy.md](widgets-size-policy.md), que dejó el
 modelo de tamaño de Qt completo, y se apoya en [../guides/widget-layout-testing.md](../guides/widget-layout-testing.md)
 y [../guides/qt-parity.md](../guides/qt-parity.md).
 
@@ -14,6 +14,24 @@ widgets, no solo en el que los destapó.
 Una batería no garantiza que no haya fallos. Garantiza que el contrato común se cumple y que cada fallo nuevo
 entra como test para todos. El comportamiento propio de cada widget (qué hace una `ComboBox` al elegir, cómo
 edita una `TableView`) sigue necesitando sus tests, y la batería no los sustituye.
+
+## Aplicación que lo guía: un editor de widgets
+
+El destino es un editor de pantallas como Qt Designer, que corra en escritorio y en web con emscripten. Eso decide el
+orden de las fases y recorta la lista: se construye lo que el editor necesita, y el resto espera. El editor pide
+cuatro piezas que hoy no existen:
+
+1. **Un modelo de elementos con árbol** (`AbstractItemModel`) para el inspector de objetos, la paleta de widgets y las
+   propiedades agrupadas. Hoy `ModelIndex` es `(fila, columna, AbstractTableModel*)`, sin padre ni id interno, y los
+   signals de filas no llevan el padre.
+2. **Metadatos de los widgets.** C++ no tiene reflexión. Por cada clase hace falta una fábrica, la lista de
+   propiedades con su tipo, getter, setter y valor por defecto, las señales, y si es contenedor.
+3. **Un modelo de documento separado de los widgets vivos.** El editor modifica un árbol de datos (clase, nombre,
+   propiedades, hijos) y los widgets se construyen a partir de él. Así el deshacer, guardar en JSON y la vista previa
+   salen del mismo sitio, y es el árbol que enseña el inspector.
+4. **Una superficie de diseño.** Los widgets de ImGui reaccionan a la entrada, así que en modo diseño hay que
+   interceptarla. Para seleccionar, `checkLayout` ya registra el rectángulo de cada widget (`LayoutRecorder`), y eso
+   puede servir como detección de clic.
 
 ## Qué hay hoy
 
@@ -62,6 +80,7 @@ todos.
 | B9 | **Texto.** Vacío, muy largo, UTF-8 de varios bytes, saltos de línea. El hint lo sigue y el layout no da incidencias. | Variantes del texto de la fábrica. | falta; el `Label` multilínea fue un fallo real de esta clase |
 | B10 | **Escala.** Con `FontGlobalScale` a 0,75 y a 1,5 la B4 y la B5 no dan incidencias. | Repetir con la escala cambiada. | falta; los mínimos son múltiplos del alto de marco, así que es un riesgo real |
 | B11 | **Ejemplo y documentación.** El widget sale en una pantalla de `examples/widgets/screens` y tiene documentación Doxygen. | Test de control sobre las cabeceras. | falta |
+| B13 | **Propiedades** (cuando exista el registro de metadatos). Poner y leer devuelve lo mismo. El valor por defecto es el del constructor. Guardar y cargar da el mismo widget. | Test genérico sobre las propiedades declaradas. | no existe: depende de la fase 7 |
 | B12 | **Modelos** (solo vistas). Modelo vacío, una fila, 100 000 filas (solo se pintan las visibles), cambios del modelo durante el render, selección tras borrar filas. | Modelos de prueba. | parcial en `TableView`; el resto del grupo no existe |
 
 ### Cómo se hace obligatoria
@@ -114,33 +133,94 @@ Es el hueco más notable. Reparte con el mismo motor, por filas y por columnas.
 - [ ] `GroupBox` (título y borde, contenedor de un layout) y `Separator`/`Frame`.
 - [ ] `DoubleSpinBox`.
 
-### 3. Vistas de datos
+### 3. `AbstractItemModel`
 
-`Core` solo tiene `AbstractTableModel`. Antes de `ListView` y `TreeView` hay que decidir si se añade un modelo base
-común (lista, árbol) o si cada vista usa uno propio. Esa decisión cambia la API de `Core`, y por eso es una pregunta
-abierta de abajo.
+Un modelo base con árbol, del que deriva `AbstractTableModel`, como en Qt. Rompe la API de `Core`, y los usuarios
+son `TableView`, `DataWidgetMapper`, `SqlTableModel`, los ejemplos, `webclient-main.cpp` y sus tests.
+
+- [ ] Verificar `QAbstractItemModel` en el código de Qt antes de escribirlo: `index(fila, columna, padre)`,
+      `parent`, `hasChildren`, el id interno, y el protocolo de las señales.
+- [ ] `ModelIndex` con padre e id interno. `AbstractTableModel` pasa a ser un modelo plano, con padre siempre
+      inválido. Las señales de filas y columnas llevan el padre.
+- [ ] Sin índices persistentes al principio, que es la parte cara de Qt: las vistas guardan la selección por id.
+- [ ] Migrar `TableView`, `DataWidgetMapper`, `SqlTableModel`, los ejemplos y `webclient-main.cpp`. Los tests
+      actuales de `TableView` (25) y de `AbstractTableModel` son la red: tienen que pasar sin cambiar su comportamiento.
+- [ ] Tests del modelo con árbol: insertar y quitar con padre, mover, vaciar, índices de otro modelo y de otro padre.
+
+### 4. Vistas de datos
 
 - [ ] `ListView`, con B12.
-- [ ] `TreeView`, con B12 y expandir y contraer.
+- [ ] `TreeView`, con B12, expandir y contraer, y selección por id.
+- [ ] Editores por tipo en las celdas (casilla, número, lista, color), para el editor de propiedades. No he
+      comprobado si `TableView` tiene delegados: si no, se añaden aquí.
 
-### 4. Menús, barras y acciones
+### 5. Menús, barras y acciones
+
+El editor necesita deshacer y rehacer, atajos y barras de herramientas.
 
 - [ ] Un sistema de acción (texto, atajo, estado, señal) como `QAction`, y atajos de teclado.
 - [ ] `MenuBar` y `Menu`, `ToolBar` y `ToolButton`, `StatusBar`.
+- [ ] Una pila de comandos para deshacer y rehacer, probada sin ventana.
 
-### 5. El resto
+### 6. Arrastrar y soltar
+
+- [ ] Comprobar qué ofrece ImGui y qué hay envuelto, y decidir la API. Hace falta para arrastrar un widget de la
+      paleta al diseño y para moverlo dentro de él.
+
+### 7. Metadatos de los widgets
+
+- [ ] Un registro por clase: fábrica, propiedades (tipo, getter, setter, valor por defecto, rango), señales y si es
+      contenedor. Las declaran los propios widgets, para que no se desincronicen.
+- [ ] B13 sobre todas las propiedades declaradas.
+- [ ] Un test de control: cada widget del registro de la batería tiene sus metadatos o un motivo para no tenerlos.
+
+### 8. Modelo de documento y JSON
+
+- [ ] El árbol de datos de una pantalla, con su `AbstractItemModel` para el inspector.
+- [ ] Guardar y cargar en JSON con la librería `Json` que ya existe. Un cargador que construye los widgets reales.
+- [ ] Tests de ida y vuelta: documento, widgets, documento y JSON, y que dos cargas den el mismo resultado.
+- [ ] Un fichero JSON por cada pantalla de `examples/widgets/screens` como prueba de que el formato las expresa.
+
+### 9. Hito 1: visor de pantallas
+
+Cargar un JSON, construir la pantalla y mostrarla, con el inspector de objetos de solo lectura. Aún no se edita nada,
+y sirve para comprobar el documento, los metadatos y el modelo con árbol de principio a fin.
+
+- [ ] Pantalla del visor, con `ExampleScreenTests` sobre ella.
+
+### 10. El editor
+
+- [ ] Superficie de diseño: selección por clic (con los rectángulos del `LayoutRecorder`), asas para mover y
+      redimensionar, soltar desde la paleta dentro de un layout.
+- [ ] Editor de propiedades con los editores por tipo de la fase 4.
+- [ ] Edición de layouts: meter un widget en un layout, romper un layout, estiramientos y márgenes.
+- [ ] Cada edición es un comando de la pila de deshacer, y los tests la ejecutan sobre el documento sin ventana.
+- [ ] Vista previa de la pantalla con los widgets reales, y comprobación con `checkLayout` de lo que se está diseñando.
+
+### 11. El resto
 
 - [ ] `Date/TimeEdit`, `Dial`, `ScrollBar` suelta, diálogos de entrada y de color, imagen en un `Label`,
-      `TextBrowser`, tooltips y `Dock`.
+      `TextBrowser`, tooltips y `Dock`. Entran si el editor los necesita.
 
-Las fases 3 a 5 son una estimación. Se confirman o se recortan cuando se sepa qué aplicación las necesita.
+Las fases 4 a 11 son una estimación. Cada una se vuelve a recortar al terminar la anterior.
 
-## Decisiones abiertas
+## Decisiones
 
-1. **¿Qué aplicación se quiere hacer con esto?** Con eso se recortan las fases 3 a 5. Sin ella, se corre el riesgo de
-   escribir widgets que nadie usa y de tener que probarlos igual.
-2. **Modelos base para vistas.** ¿Un `AbstractItemModel` común, o uno por vista?
-3. **Teclado y foco.** No he comprobado si hay atajos, foco con tabulador o un sistema de acciones. Si no los hay,
-   la fase 4 se vuelve más grande, y también la B7, porque el gesto principal de muchos widgets es una tecla.
-4. **Accesibilidad.** ImGui no la da. Si hace falta, es un tema aparte y no entra en este plan.
-5. **Muestreo de la matriz de pares.** Se decide en la fase 0 con la medida real.
+Tomadas:
+
+1. **La aplicación es un editor de widgets como Qt Designer.** Guía el orden de las fases.
+2. **Se añade un `AbstractItemModel` común**, del que deriva `AbstractTableModel`. Los detalles se verifican contra
+   el código de Qt al empezar la fase 3.
+
+Abiertas:
+
+3. **GridLayout y el editor.** La fase 1 es anterior al editor a propósito: un editor sin rejilla se queda corto,
+   pero si se prefiere empezar antes el visor, la rejilla puede pasar después del hito 1.
+4. **Teclado y foco.** No he comprobado si hay atajos, foco con tabulador o un sistema de acciones. Si no los hay,
+   la fase 5 se vuelve más grande, y también la B7, porque el gesto principal de muchos widgets es una tecla.
+5. **Formato del documento.** JSON con la librería `Json` del repo. Si se quiere compatibilidad con los `.ui` de Qt,
+   es un tema aparte y no entra aquí.
+6. **Dónde vive el editor.** Como ejecutable en `examples`, o como una app aparte en `standalone`. No cambia el
+   plan, pero sí los CMake.
+7. **Accesibilidad.** ImGui no la da. Si hace falta, es un tema aparte.
+8. **Muestreo de la matriz de pares.** Se decide en la fase 0 con la medida real.
