@@ -874,9 +874,12 @@ void MySqlDatabase::handleConnectionLost(std::string errorString)
         m_pingTimer->stop();
     }
     closeHandle(wasOpen);
+    const bool reconnect = hasFeature(AutoReconnect);
+    NodePtr<MySqlDatabase> self(this);
     errorOccurred.emit(errorString);
 
-    if (hasFeature(AutoReconnect)) {
+    // A slot may have deleted the database: never touch `this` without checking.
+    if (reconnect && self) {
         (void)open();  // a failure is reported through errorOccurred
     }
 }
