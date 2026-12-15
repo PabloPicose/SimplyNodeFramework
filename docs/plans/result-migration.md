@@ -80,16 +80,16 @@ Orden: `NetworkError` y `HostAddress::resolve` primero, el resto depende de ello
 
 ### 3. Hilos, procesos y varios
 
-- [ ] `PoolError` + `ThreadPool::start` y `TaskPool::start` (las dos sobrecargas) → `Result<void, PoolError>`. Tests: `NullTask`, `Stopped` tras `shutdown`, `NoWorkers`. 41 llamadores: 1 en `src` (`AsyncTaskSequence.cpp:238`), `README.md:426`, `docs/guides/thread-affinity.md:223`, 5 de `ThreadPool` y 35 de `TaskPool` en tests.
-- [ ] `Process::waitForFinished` → `Result<void, Process::WaitError>`. Hoy no distingue timeout, error de `waitpid`, objeto destruido y estado no válido. 12 llamadores: `Process.cpp:152` y 11 en `ProcessTests.cpp`.
-- [ ] `SnmpTrapReceiver::start` → `Result<void, SnmpError>`. Arreglar que los usuarios USM ya añadidos no se eliminen si un paso posterior falla. 18 llamadores: `examples/snmp_trap_concurrent/main.cpp:152` y 17 en `SnmpTrapReceiverTests.cpp`.
-- [ ] `AsyncTaskSequence::start` y `addDependency` → `Result<void, SequenceError>`. Un fallo de `ThreadPool::start` dentro de `scheduleTask` hoy se traga y termina la tarea con salida vacía: pasa a propagarse como fallo de la tarea. 10 llamadores, todos en `AsyncTaskSequenceTests.cpp`.
-- [ ] `Node::moveToThread` → `Result<void, MoveError>`. Se hace el último: 96 llamadores, 92 en tests (`CoreTests` 38, `PooledNodeTests`, `HandoffTests`, `MySqlDatabaseTests`...), más `examples/core/thread_affinity_conn.cpp:58`, `README.md:336` y `docs/guides/thread-affinity.md:111`. La ruta asíncrona devuelve `Ok` antes de mover y puede fallar después sin avisar: se documenta, no se cambia en este plan.
+- [x] `PoolError` + `ThreadPool::start` y `TaskPool::start` (las dos sobrecargas) → `Result<void, PoolError>`. Tests: `NullTask`, `Stopped` tras `shutdown`, `NoWorkers`. 41 llamadores: 1 en `src` (`AsyncTaskSequence.cpp:238`), `README.md:426`, `docs/guides/thread-affinity.md:223`, 5 de `ThreadPool` y 35 de `TaskPool` en tests.
+- [x] `Process::waitForFinished` → `Result<void, Process::Error>` (se reutiliza `Error`; `ProcessError` gana `Timeout`, `WaitFailed` y `Gone`). Hoy no distingue timeout, error de `waitpid`, objeto destruido y estado no válido. 12 llamadores: `Process.cpp:152` y 11 en `ProcessTests.cpp`.
+- [ ] (aplazado a `1.x`, no entra en `v1.0`) `SnmpTrapReceiver::start` → `Result<void, SnmpError>`. Arreglar que los usuarios USM ya añadidos no se eliminen si un paso posterior falla. 18 llamadores: `examples/snmp_trap_concurrent/main.cpp:152` y 17 en `SnmpTrapReceiverTests.cpp`.
+- [x] `AsyncTaskSequence::start` y `addDependency` → `Result<void, SequenceError>` (`AlreadyRunning`, `NullPool`, `InvalidGraph`, `UnknownTask`, `SelfDependency`). **Entra en `v1.0`, pero su modelo de fallo de tarea se hace más adelante, antes de la etiqueta.** Pendiente: un fallo de `ThreadPool::start` dentro de `scheduleTask` hoy se traga y termina la tarea con salida vacía: pasa a propagarse como fallo de la tarea. 10 llamadores, todos en `AsyncTaskSequenceTests.cpp`.
+- [x] `Node::moveToThread` y `moveToThreadPool` → `Result<void, MoveError>` (`NoApplication`, `NoTargetLoop`, `TargetRetired`, `NoOwner`, `ParentOwnedElsewhere`, `NoWorker`). Se hace el último: 96 llamadores, 92 en tests (`CoreTests` 38, `PooledNodeTests`, `HandoffTests`, `MySqlDatabaseTests`...), más `examples/core/thread_affinity_conn.cpp:58`, `README.md:336` y `docs/guides/thread-affinity.md:111`. La ruta asíncrona devuelve `Ok` antes de mover y puede fallar después sin avisar: se documenta, no se cambia en este plan.
 
 ### 4. Documentación
 
-- [ ] `docs/AI.md`: tabla de clases y convenciones (cuándo `Result`, cuándo `bool`, cuándo señal).
-- [ ] `README.md` (`:44`, `:124`, `:274` ignoran `listen`; `:336`; `:426`), `docs/guides/thread-affinity.md` y `docs/guides/logging.md`.
+- [x] `docs/AI.md`: regla de errores (cuándo `Result`, cuándo `bool`, cuándo señal). Tabla de clases y convenciones (cuándo `Result`, cuándo `bool`, cuándo señal).
+- [x] `README.md` (`:44`, `:124`, `:274` ignoran `listen`; `:336`; `:426`), `docs/guides/thread-affinity.md` y `docs/guides/logging.md`.
 - [ ] Doxygen de cada método cambiado: `@return` con los códigos posibles y el contrato fuera del hilo del dueño.
 - [ ] Marcar este plan como hecho.
 
@@ -113,3 +113,12 @@ Orden: `NetworkError` y `HostAddress::resolve` primero, el resto depende de ello
   - `File::writeAll` pasó a `Result` y no estaba en el plan inicial.
 - **Pendiente de la fase 4 (documentación):** `docs/AI.md`, `README.md` y las guías aún muestran las firmas con `bool` y los `try*` de `File`.
 
+### Estado de la fase 3
+
+- `SnmpTrapReceiver::start` sigue pendiente: `net-snmp` no está instalado aquí y `SNF_ENABLE_SNMP` está apagado, así que no se puede compilar ni probar.
+- `AsyncTaskSequence` se compila con `-DSNF_EXPERIMENTAL=ON` en `build/experimental` (1249 tests en verde). Un fallo de `ThreadPool::start` dentro de `scheduleTask` sigue terminando la tarea con salida vacía: no se propaga todavía.
+- `Node::moveToThread` fuera del hilo del dueño devuelve `Ok` al encolar; si el destino se retira antes o el nodo cambia de padre, la petición se descarta sin aviso.
+- Los constructores de `ProfilerNode` y `SysMonitor` ignoran el resultado de `moveToThreadPool()` a propósito: sin worker el nodo sigue en su hilo.
+- `Process::waitForFinished` desde otro hilo: la petición ya no bloquea al dueño si el llamador agotó el tiempo, y si el bucle del dueño se destruye con la petición en cola el llamador recibe `Gone` en vez de colgarse. `Gone` y `WaitFailed` no tienen test: hacen falta un bucle destruido a mano y un fallo real de `waitpid`.
+- `TaskPool::start` con `NoWorkers` solo ocurre en el build WebAssembly de un hilo: sin test nativo.
+- `AsyncTaskSequence` sale en `v1.0`. Antes de la etiqueta hay que decidir cómo se expresa el fallo de una tarea (hoy solo existe `AsyncTask::exception()`) y propagar ahí el `PoolError` de `ThreadPool::start`. Mientras tanto, `scheduleTask` debería al menos registrar un aviso cuando el pool rechaza la tarea.

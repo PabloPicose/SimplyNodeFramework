@@ -34,7 +34,7 @@ have already registered its `EventLoop` by calling:
 app.getOrCreateCurrentThreadEventLoop();
 ```
 
-If it has not, `moveToThread` cannot find the target loop and will return `false`.
+If it has not, `moveToThread` cannot find the target loop and returns `MoveError::NoTargetLoop`.
 
 ---
 
@@ -108,7 +108,9 @@ int main(int argc, char** argv)
 
     // Blocks until the worker's EventLoop is ready.
     const auto workerThreadId = ready.get_future().get();
-    receiver->moveToThread(workerThreadId);
+    if (const auto moved = receiver->moveToThread(workerThreadId); moved.isErr()) {
+        // moved.error() says why: no EventLoop yet, retired worker, parent elsewhere...
+    }
 
     // ── Connect signal using NodePtr (lifetime tracking) ─────────────
     NodePtr<Receiver> ptr(receiver);
@@ -220,7 +222,9 @@ The `Application` owns two pools with different jobs:
 // Heavy work off the main thread; the result comes back as a signal.
 auto job = std::make_shared<ParseJob>(data);
 job->finished.connect(NodePtr<Ui>(ui), &Ui::onParsed);  // Auto: runs on ui's thread
-snf::TaskPool::globalInstance()->start(job);
+if (auto started = snf::TaskPool::globalInstance()->start(job); started.isErr()) {
+    // snf::PoolError::Stopped once the pool has shut down
+}
 ```
 
 A `TaskPool` worker cannot host ordinary nodes: constructing a root `Node`
@@ -341,11 +345,11 @@ thread-safe. Connections to a lambda without a receiver node are always
 **Calling `moveToThread` before the worker registers its EventLoop**
 `moveToThread` looks up the target EventLoop by thread ID at call time. If the
 worker hasn't called `getOrCreateCurrentThreadEventLoop()` yet, the call fails
-silently (returns `false`).
+with `MoveError::NoTargetLoop`. Check the returned `Result`.
 
 **Moving a node to a worker of a pool that has shut down**
 After `ThreadPool::shutdown()` its worker loops are retired: they never run
-again. `moveToThread` to one of those workers returns `false`, and an
+again. `moveToThread` to one of those workers returns `MoveError::TargetRetired`, and an
 asynchronous request whose target is retired before it applies is dropped, so
 the node stays where it was.
 

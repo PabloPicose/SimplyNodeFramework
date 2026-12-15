@@ -15,6 +15,12 @@ exact signatures. Everything is in `namespace snf` (widgets in `snf::widgets`).
 - The default `ConnectionType` is `Auto`: direct on the receiver's thread, queued from any other.
   Pass a `NodePtr` receiver, otherwise the slot runs on the emitter's thread.
 - Never block an event loop. Heavy work goes to `TaskPool`.
+- Errors: a call that can fail for a reason the caller can act on returns `Result<T, E>` (`listen`, `bind`,
+  `File::open`, `JsonDocument::load`, `Process::start`, `moveToThread`, `ThreadPool::start`...). It is
+  `[[nodiscard]]`: check it, or write `(void)` when ignoring is intended. `E` says why: `NetworkError`,
+  `File::Error`, `PoolError`, `MoveError`... Failures that happen later, on an event loop, arrive through the
+  `errorOccurred` signal. A plain `bool` is only for yes/no answers and for operations with one failure cause
+  (`remove`, `Logger::flush`).
 - `moveToThreadPool()` pins a node to one thread. To spread work, derive from `PooledNode` and call
   `moveToTaskPool()`. `Process` cannot live in a `PooledNode`.
 
