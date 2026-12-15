@@ -1,0 +1,148 @@
+# Plan: política de tamaño en SNFWidgets (`QSizePolicy`)
+
+Estado: redactado, sin empezar. Sigue a [../guides/qt-parity.md](../guides/qt-parity.md): los tamaños mínimos ya están hechos y esto completa el resto del modelo de tamaño de Qt.
+
+## Objetivo
+
+Que cada widget declare cómo puede crecer y encogerse, y que los layouts repartan el espacio como Qt. Hoy el único dato es el stretch que se pasa a `addWidget`, más `sizeHint()` y `minimumSizeHint()`. Faltan la política por widget, el tamaño máximo y los tamaños fijados a mano. Se puede romper la API.
+
+## Cómo lo hace Qt
+
+Lo de esta sección sale de la documentación de Qt 6.12 (`qsizepolicy.html` y `layout.html`), leída para este plan.
+
+- Una política tiene siete valores, y cada uno es una combinación de cuatro banderas: `GrowFlag` (puede crecer más allá de `sizeHint()`), `ShrinkFlag` (puede encogerse por debajo), `ExpandFlag` (quiere el máximo espacio posible) e `IgnoreFlag` (se ignora `sizeHint()`).
+
+| Política | Banderas | Significado |
+|---|---|---|
+| `Fixed` | ninguna | `sizeHint()` es la única medida válida |
+| `Minimum` | Grow | `sizeHint()` es el mínimo; puede crecer |
+| `Maximum` | Shrink | `sizeHint()` es el máximo; puede encogerse |
+| `Preferred` | Grow, Shrink | `sizeHint()` es lo mejor, pero puede crecer o encogerse |
+| `Expanding` | Grow, Shrink, Expand | como `Preferred`, y quiere el espacio sobrante |
+| `MinimumExpanding` | Grow, Expand | como `Minimum`, y quiere el espacio sobrante |
+| `Ignored` | Grow, Shrink, Ignore | se ignora `sizeHint()`; recibe todo el espacio posible |
+
+- La política se declara por eje (horizontal y vertical). `QWidget` usa `Preferred` por defecto.
+- El stretch va de 0 a 255, por eje. Un 2 y un 1 dan al primero el doble de tamaño.
+- Un `QBoxLayout` reparte el espacio en este orden:
+  1. Cada widget recibe espacio según su política y su `sizeHint()`.
+  2. Los widgets con stretch mayor que 0 reciben el sobrante en proporción a su stretch, pero nunca menos que su mínimo.
+  3. Los de stretch 0 solo reciben más si nadie más lo quiere, y los `Expanding` van primero.
+  4. Un widget con menos que su mínimo recibe su mínimo, y uno con más que su máximo recibe su máximo.
+- Un widget con tamaño mínimo explícito usa ese; si no, usa `minimumSizeHint()`. Con el máximo pasa igual.
+
+Lo que sigue **no** está en la documentación leída y sale de mi conocimiento del código de Qt. Hay que comprobarlo en el código fuente antes de la fase 2:
+
+- El algoritmo exacto de reparto, `qGeomCalc` en `qlayoutengine.cpp`. Resumen que uso aquí: si el espacio no llega a la suma de los mínimos, cada uno recibe su mínimo; entre la suma de mínimos y la de preferidos, cada uno cede en proporción a `sizeHint - mínimo`; si hay más espacio, el sobrante va a los que pueden crecer, primero por stretch, luego a los `Expanding`, y si no hay ninguno, a todos los que pueden crecer a partes iguales.
+- Las políticas por defecto de cada widget, que están en el constructor de cada clase y no en la documentación de `QSizePolicy`.
+
+## Qué hay hoy en SNF
+
+- `sizeHint()` devuelve 0 en un eje cuando no hay preferencia. `minimumSizeHint()` ya existe y los contenedores lo suman.
+- `Layout::addWidget(widget, stretch)` guarda el stretch por elemento. No hay política, ni máximo, ni mínimo fijado a mano.
+- `VBoxLayout`: un widget sin stretch recibe su alto preferido; con stretch recibe su parte del sobrante, nunca menos que su mínimo. Sobrante sin stretch queda vacío al final.
+- `HBoxLayout`: los anchos salen de los preferidos y se encogen hasta el mínimo. Los hijos se pintan con su alto preferido, no con el alto de la fila.
+- `Splitter` tiene `setMinimumSizes()`. `Window` tiene `setMinimumSize()` pero no máximo.
+
+## Diseño
+
+### Tipos y estado de `Widget`
+
+```cpp
+enum class SizePolicy { Fixed, Minimum, Maximum, Preferred, Expanding, MinimumExpanding, Ignored };
+
+// Widget
+void setSizePolicy(SizePolicy horizontal, SizePolicy vertical);
+SizePolicy horizontalPolicy() const;
+SizePolicy verticalPolicy() const;
+
+void setMinimumSize(Size size);   // 0 en un eje = sin mínimo explícito
+void setMaximumSize(Size size);   // kNoLimit en un eje = sin máximo
+void setFixedSize(Size size);     // mínimo = máximo
+Size minimumSize() const;         // el explícito, o minimumSizeHint()
+Size maximumSize() const;         // el explícito, o sin límite
+```
+
+Las banderas se consultan con funciones libres (`canGrow`, `canShrink`, `wantsExpand`, `ignoresHint`) para que el motor no dependa de cómo se guarde la política. El stretch sigue siendo el de `addWidget`, que en Qt también manda sobre el de la política.
+
+### Motor de reparto
+
+Una función pura, sin ImGui, que recibe los elementos de un eje y el espacio, y devuelve los tamaños. Cada elemento lleva preferido, mínimo, máximo, banderas y stretch. Los separadores fijos y los `addStretch()` entran como elementos con mínimo 0, y el segundo con stretch.
+
+1. Se acotan los límites: el preferido se encaja en [mínimo, máximo], y `Fixed` fija mínimo y máximo al preferido.
+2. Espacio menor o igual que la suma de mínimos: cada elemento recibe su mínimo.
+3. Espacio menor que la suma de preferidos: cada elemento que puede encogerse cede en proporción a `preferido - mínimo`, sin bajar del mínimo.
+4. Espacio mayor que la suma de preferidos: el sobrante va a los que pueden crecer. Si alguno tiene stretch, solo los que tienen stretch lo reparten en proporción. Si no, lo reparten los `Expanding`. Si no hay ninguno, todos los que pueden crecer a partes iguales. Un elemento que llega a su máximo se fija ahí y el resto reparte lo que queda, como ya hace `VBoxLayout` con los mínimos.
+5. Lo que sobre después de los máximos queda vacío al final.
+
+Al ser una función pura, se prueba con tablas de casos calculados a mano, sin abrir ImGui.
+
+### Dónde se usa
+
+- `VBoxLayout` y `HBoxLayout` llaman al motor en su eje principal. En el eje cruzado, un hijo `Expanding` ocupa todo el alto de la fila y los demás conservan su preferido. Esto corrige el hueco actual de `HBoxLayout`, que pinta los hijos con su alto preferido.
+- `FormLayout` usa el motor vertical para sus filas, en vez del reparto propio de esta semana.
+- `Window::setMaximumSize()` y el máximo del layout pasan a `SetNextWindowSizeConstraints`.
+- `ScrollArea` limita el contenido por el máximo del widget.
+- `Splitter`, `Tabs` y `StackedWidget` son `Expanding` en los dos ejes. Un panel de `Splitter` ignora la política de su contenido, como en Qt.
+
+### Políticas por defecto
+
+Las de Qt salen de mi conocimiento del código, no de la documentación leída. Se comprueban en la fase 5 contra el código fuente.
+
+| Widget | Horizontal | Vertical |
+|---|---|---|
+| `PushButton`, `FileOpenButton`, `FileSaveButton`, `CheckBox`, `RadioButton` | `Minimum` | `Fixed` |
+| `Label` | `Preferred` | `Fixed` (ver decisión 1) |
+| `LineEdit`, `Slider`, `ProgressBar` | `Expanding` | `Fixed` |
+| `SpinBox`, `ComboBox` | `Minimum` | `Fixed` |
+| `TextEdit`, `TableView`, `ScrollArea` | `Expanding` | `Expanding` |
+| `Tabs`, `StackedWidget`, `Splitter` | `Expanding` | `Expanding` |
+| `VBoxLayout`, `HBoxLayout`, `FormLayout` | según sus hijos | según sus hijos |
+
+## Decisiones a confirmar
+
+1. **`Label` vertical.** En Qt es `Preferred` y el texto queda centrado en el hueco. En SNF el texto se pinta arriba, así que una etiqueta que crece se ve igual pero separa más las filas. Propongo `Fixed` vertical, que es una diferencia consciente con Qt.
+2. **Cambio de comportamiento visible.** Hoy el sobrante sin stretch queda vacío. Con las políticas de Qt, una pantalla sin stretch reparte el sobrante entre los widgets que pueden crecer. Propongo aceptarlo, y que la fase 5 revise las pantallas y los ejemplos.
+3. **Fuera de alcance:** `heightForWidth` (etiquetas con salto de línea) y `retainSizeWhenHidden`.
+
+## Fases
+
+Cada fase empieza con el test que falla. Los tests de reglas de Qt van en `QtParityTests.cpp` con el patrón de [qt-parity.md](../guides/qt-parity.md).
+
+### 1. Tipos y estado en `Widget`
+
+- [ ] Tests: `setSizePolicy` y los getters; `setFixedSize` fija mínimo y máximo; `minimumSize()` usa el explícito y si no `minimumSizeHint()`; `maximumSize()` sin límite por defecto.
+- [ ] Código: `SizePolicy`, las funciones de banderas y el estado en `Widget`. Sin cambio de comportamiento: la política por defecto reproduce lo de hoy.
+
+### 2. Motor de reparto
+
+- [ ] Verificar el algoritmo de Qt contra el código fuente y anotar la diferencia, si la hay.
+- [ ] Tests de la función pura, por tabla: espacio menor que los mínimos, entre mínimos y preferidos, con sobrante por stretch, por `Expanding`, a partes iguales, con máximos que se alcanzan, `Fixed`, `Ignored`, y separadores.
+- [ ] Código: `distributeSpace` en un archivo propio dentro de `SNFWidgets`.
+
+### 3. `VBoxLayout` y `HBoxLayout`
+
+- [ ] Tests de paridad: un `Fixed` nunca crece; un `Minimum` crece pero no encoge; un `Maximum` encoge pero no crece; el stretch manda sobre la política; un `Expanding` recibe el sobrante antes que un `Preferred`; un máximo limita el crecimiento y el resto queda vacío; en una fila, un hijo `Expanding` ocupa el alto de la fila.
+- [ ] Código: los dos layouts usan el motor y quitan su reparto propio. Los tests de mínimos existentes siguen pasando.
+
+### 4. `FormLayout`
+
+- [ ] Tests: las filas `Fixed` no crecen; una fila `Expanding` toma el sobrante; las filas encogen igual que hoy.
+- [ ] Código: el reparto de filas usa el motor.
+
+### 5. Políticas por defecto
+
+- [ ] Verificar la tabla contra el código de Qt.
+- [ ] Tests: uno por widget con su política por defecto.
+- [ ] Código: cada widget fija su política. Revisar pantallas, ejemplos y tests que cambien y anotar cada cambio en el commit.
+
+### 6. Máximos en ventana y áreas de scroll
+
+- [ ] Tests: `Window::setMaximumSize` detiene el arrastre del grip; el máximo del layout también; el contenido de un `ScrollArea` no supera el máximo del widget.
+- [ ] Código: `SetNextWindowSizeConstraints` con máximo, y el límite en `ScrollArea`.
+
+### 7. Comprobador, guías y demo
+
+- [ ] `checkLayout` avisa de un widget mayor que su máximo (incidencia nueva, con test).
+- [ ] La matriz de `LayoutCheckTests` recorre las políticas, no solo los widgets.
+- [ ] Actualizar `qt-parity.md` y `widget-layout-testing.md`, y añadir a `demo3` una pestaña que muestre las políticas.
