@@ -479,7 +479,8 @@ int connectAndSend(std::uint16_t port, const std::string& data)
 TEST_F(TcpServerFixture, burstLargerThanTheQueueLosesNoConnection)
 {
     // With the default limit of 30 and a backlog that does not depend on it.
-    constexpr int kClients = 150;
+    // Below 128, the default net.core.somaxconn of kernels older than 5.4.
+    constexpr int kClients = 100;
     TcpServer server;
     ASSERT_TRUE(server.listen(HostAddress::LocalHost, 0));
 

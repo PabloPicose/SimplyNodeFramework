@@ -9,6 +9,7 @@
 
 #include <cerrno>
 #include <cstring>
+#include <limits>
 
 #include "SNFCore/EventLoop.h"
 #include "SNFCore/Executor.h"
@@ -18,6 +19,9 @@
 namespace snf {
 
 namespace {
+
+// The kernel lowers it to net.core.somaxconn. SOMAXCONN is only 128 in the headers of older systems.
+constexpr int kListenBacklog = std::numeric_limits<int>::max();
 
 constexpr std::size_t kMaxUnixPathLength = sizeof(sockaddr_un::sun_path) - 1;
 
@@ -84,7 +88,7 @@ Result<void, NetworkError> LocalServer::listen(const std::string& path)
         return Result<void, NetworkError>::err(failWithErrno("bind() failed", errorCode));
     }
 
-    if (::listen(fd, SOMAXCONN) < 0) {
+    if (::listen(fd, kListenBacklog) < 0) {
         const int errorCode = errno;
         ::unlink(path.c_str());
         ::close(fd);

@@ -8,6 +8,7 @@
 
 #include <cerrno>
 #include <cstring>
+#include <limits>
 
 #include "SNFCore/EventLoop.h"
 #include "SNFCore/Executor.h"
@@ -18,6 +19,9 @@
 namespace snf {
 
 namespace {
+
+// The kernel lowers it to net.core.somaxconn. SOMAXCONN is only 128 in the headers of older systems.
+constexpr int kListenBacklog = std::numeric_limits<int>::max();
 
 int setBlockingMode(int fd, bool blocking)
 {
@@ -114,7 +118,7 @@ Result<void, NetworkError> TcpServer::listen(const HostAddress& address, std::ui
             continue;
         }
 
-        if (::listen(candidateFd, SOMAXCONN) < 0) {
+        if (::listen(candidateFd, kListenBacklog) < 0) {
             lastError = errno;
             ::close(candidateFd);
             continue;
