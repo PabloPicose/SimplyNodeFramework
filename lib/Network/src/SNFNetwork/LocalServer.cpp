@@ -84,7 +84,7 @@ Result<void, NetworkError> LocalServer::listen(const std::string& path)
         return Result<void, NetworkError>::err(failWithErrno("bind() failed", errorCode));
     }
 
-    if (::listen(fd, static_cast<int>(m_maxPendingConnections)) < 0) {
+    if (::listen(fd, SOMAXCONN) < 0) {
         const int errorCode = errno;
         ::unlink(path.c_str());
         ::close(fd);
@@ -98,6 +98,7 @@ Result<void, NetworkError> LocalServer::listen(const std::string& path)
     }
 
     setDescriptor(fd);
+    updateAccepting();
     start();
 
     {
@@ -163,21 +164,30 @@ LocalSocket* LocalServer::nextPendingConnection()
         return nullptr;
     }
 
-    std::lock_guard<std::mutex> lock(m_mutex);
-    if (m_pendingConnections.empty()) {
-        return nullptr;
+    LocalSocket* socket = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_pendingConnections.empty()) {
+            return nullptr;
+        }
+
+        socket = m_pendingConnections.front();
+        m_pendingConnections.pop_front();
+        socket->setParent(nullptr);
     }
 
-    LocalSocket* socket = m_pendingConnections.front();
-    m_pendingConnections.pop_front();
-    socket->setParent(nullptr);
+    updateAccepting();
     return socket;
 }
 
 void LocalServer::setMaxPendingConnections(std::size_t maxPendingConnections)
 {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    m_maxPendingConnections = maxPendingConnections == 0 ? 1 : maxPendingConnections;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_maxPendingConnections = maxPendingConnections == 0 ? 1 : maxPendingConnections;
+    }
+
+    updateAccepting();
 }
 
 std::size_t LocalServer::maxPendingConnections() const
@@ -213,6 +223,11 @@ void LocalServer::acceptPendingConnections()
     }
 
     while (true) {
+        if (isQueueFull()) {
+            updateAccepting();
+            return;
+        }
+
         const int acceptedFd = ::accept4(listenFd, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
 
         if (acceptedFd < 0) {
@@ -227,25 +242,41 @@ void LocalServer::acceptPendingConnections()
             return;
         }
 
-        bool canQueue = false;
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            canQueue = m_pendingConnections.size() < m_maxPendingConnections;
-        }
-
-        if (!canQueue) {
-            ::close(acceptedFd);
-            continue;
-        }
-
         auto* acceptedSocket = new LocalSocket(acceptedFd, false, this);
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_pendingConnections.push_back(acceptedSocket);
         }
 
+        // A slot may close or destroy the server.
+        const NodePtr<LocalServer> self(this);
         emitNewConnection();
+        if (! self || descriptor() != listenFd) {
+            return;
+        }
     }
+}
+
+bool LocalServer::isQueueFull() const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_pendingConnections.size() >= m_maxPendingConnections;
+}
+
+void LocalServer::updateAccepting()
+{
+    if (Executor* owner = ownerExecutor(); owner && ! owner->isCurrent()) {
+        owner->post([self = NodePtr<LocalServer>(this)]() {
+            if (self) {
+                self->updateAccepting();
+            }
+        });
+        return;
+    }
+
+    // The watch is level-triggered: connections that waited meanwhile are reported when Read is back.
+    const IOEventFlags always = IOEventFlags::Error | IOEventFlags::HangUp;
+    setInterest(! isQueueFull() ? always | IOEventFlags::Read : always);
 }
 
 void LocalServer::emitNewConnection()

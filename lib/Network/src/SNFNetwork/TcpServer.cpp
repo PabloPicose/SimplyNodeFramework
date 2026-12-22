@@ -114,7 +114,7 @@ Result<void, NetworkError> TcpServer::listen(const HostAddress& address, std::ui
             continue;
         }
 
-        if (::listen(candidateFd, static_cast<int>(m_maxPendingConnections)) < 0) {
+        if (::listen(candidateFd, SOMAXCONN) < 0) {
             lastError = errno;
             ::close(candidateFd);
             continue;
@@ -137,6 +137,7 @@ Result<void, NetworkError> TcpServer::listen(const HostAddress& address, std::ui
     }
 
     setDescriptor(fd);
+    updateAccepting();
     start();
 
     std::uint16_t actualPort = 0;
@@ -207,21 +208,30 @@ TcpSocket* TcpServer::nextPendingConnection()
         return nullptr;
     }
 
-    std::lock_guard<std::mutex> lock(m_mutex);
-    if (m_pendingConnections.empty()) {
-        return nullptr;
+    TcpSocket* socket = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_pendingConnections.empty()) {
+            return nullptr;
+        }
+
+        socket = m_pendingConnections.front();
+        m_pendingConnections.pop_front();
+        socket->setParent(nullptr);
     }
 
-    TcpSocket* socket = m_pendingConnections.front();
-    m_pendingConnections.pop_front();
-    socket->setParent(nullptr);
+    updateAccepting();
     return socket;
 }
 
 void TcpServer::setMaxPendingConnections(std::size_t maxPendingConnections)
 {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    m_maxPendingConnections = maxPendingConnections == 0 ? 1 : maxPendingConnections;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_maxPendingConnections = maxPendingConnections == 0 ? 1 : maxPendingConnections;
+    }
+
+    updateAccepting();
 }
 
 std::size_t TcpServer::maxPendingConnections() const
@@ -263,6 +273,11 @@ void TcpServer::acceptPendingConnections()
     }
 
     while (true) {
+        if (queuedConnections() >= maxPendingConnections()) {
+            updateAccepting();
+            return;
+        }
+
         sockaddr_in peerAddress{};
         socklen_t peerLength = sizeof(peerAddress);
         const int acceptedFd = ::accept4(listenFd,
@@ -280,11 +295,6 @@ void TcpServer::acceptPendingConnections()
 
             failWithErrno("accept4() failed", errno);
             return;
-        }
-
-        if (queuedConnections() >= maxPendingConnections()) {
-            ::close(acceptedFd);
-            continue;
         }
 
         TcpSocket* acceptedSocket = createSocket(acceptedFd);
@@ -315,6 +325,22 @@ std::size_t TcpServer::queuedConnections() const
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     return m_pendingConnections.size();
+}
+
+void TcpServer::updateAccepting()
+{
+    if (Executor* owner = ownerExecutor(); owner && ! owner->isCurrent()) {
+        owner->post([self = NodePtr<TcpServer>(this)]() {
+            if (self) {
+                self->updateAccepting();
+            }
+        });
+        return;
+    }
+
+    // The watch is level-triggered: connections that waited meanwhile are reported when Read is back.
+    const IOEventFlags always = IOEventFlags::Error | IOEventFlags::HangUp;
+    setInterest(queuedConnections() < maxPendingConnections() ? always | IOEventFlags::Read : always);
 }
 
 TcpSocket* TcpServer::createSocket(int acceptedFd) { return new TcpSocket(acceptedFd, false); }

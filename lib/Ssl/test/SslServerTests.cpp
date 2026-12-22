@@ -268,6 +268,25 @@ TEST_F(SslServerFixture, dropsASlowHandshakeAndFreesItsSlot)
     EXPECT_TRUE(peer->isEncrypted());
 }
 
+TEST_F(SslServerFixture, connectionWaitsForTheSlotOfAFailedHandshake)
+{
+    listen(serverConfiguration(pki().leaf));
+    server->setMaxPendingConnections(1);
+    server->setHandshakeTimeout(200ms);
+    bool started = false;
+    server->startedEncryptionHandshake.connect([&started](SslSocket*) { started = true; });
+
+    TcpSocket silent;
+    silent.connectToHost("127.0.0.1", server->serverPort());
+    ASSERT_TRUE(pumpUntil([&]() { return started; }));
+
+    // The only slot is taken: this one is neither closed nor accepted until the first times out.
+    connect();
+    ASSERT_TRUE(pumpUntil([&]() { return static_cast<bool>(peer); })) << clientError << serverError;
+    EXPECT_EQ(serverError, "TLS handshake timed out");
+    EXPECT_FALSE(clientDisconnected);
+}
+
 TEST_F(SslServerFixture, rejectsPlaintextClients)
 {
     listen(serverConfiguration(pki().leaf));

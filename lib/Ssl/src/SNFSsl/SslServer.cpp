@@ -113,6 +113,7 @@ void SslServer::abortHandshake(SslSocket* socket, const std::string& reason)
                        m_handshakes.end(),
                        [socket](const NodePtr<SslSocket>& other) { return ! other || other.get() == socket; }),
         m_handshakes.end());
+    updateAccepting();
     socket->close();
     socket->deleteLater();
     errorOccurred.emit(reason);

@@ -12,6 +12,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstddef>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -471,7 +472,7 @@ TEST_F(LocalServerFixture, maxPendingConnectionsLimitsQueue)
     armShutdown(t, 2s);
     app->run();
 
-    // The app-level queue is capped at 2 — extra fds are closed by the server.
+    // The app-level queue is capped at 2: the others wait in the kernel's queue.
     int dequeuedCount = 0;
     while (LocalSocket* pending = server.nextPendingConnection()) {
         ++dequeuedCount;
@@ -479,11 +480,74 @@ TEST_F(LocalServerFixture, maxPendingConnectionsLimitsQueue)
         delete pending;
     }
 
-    EXPECT_LE(dequeuedCount, 2);
+    EXPECT_EQ(dequeuedCount, 2);
     EXPECT_EQ(dequeuedCount, signalCount);
 
     for (LocalSocket* c : clients) { delete c; }
     server.close();
+}
+
+TEST_F(LocalServerFixture, connectionsBeyondTheQueueAreAcceptedWhenThereIsRoom)
+{
+    constexpr int kClients = 40;
+    const std::string path = makeTempPath("burst");
+    LocalServer server;
+    server.setMaxPendingConnections(2);
+    ASSERT_TRUE(server.listen(path));
+
+    int announced = 0;
+    server.newConnection.connect([&announced]() { ++announced; });
+
+    std::vector<std::unique_ptr<LocalSocket>> clients;
+    int lost = 0;
+    for (int i = 0; i < kClients; ++i) {
+        clients.push_back(std::make_unique<LocalSocket>());
+        clients.back()->disconnected.connect([&lost]() { ++lost; });
+        clients.back()->errorOccurred.connect([&lost](const std::string&) { ++lost; });
+        clients.back()->connectToPath(path);
+    }
+
+    const auto pumpFor = [this](std::chrono::milliseconds duration) {
+        const auto deadline = std::chrono::steady_clock::now() + duration;
+        while (std::chrono::steady_clock::now() < deadline) {
+            app->getOrCreateCurrentThreadEventLoop()->runPendingWork();
+            std::this_thread::sleep_for(1ms);
+        }
+    };
+    pumpFor(50ms);
+    EXPECT_EQ(announced, 2);
+    EXPECT_FALSE(hasAny(server.interest(), IOEventFlags::Read));
+
+    std::vector<std::unique_ptr<LocalSocket>> peers;
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (peers.size() < kClients && std::chrono::steady_clock::now() < deadline) {
+        while (LocalSocket* peer = server.nextPendingConnection()) {
+            peers.emplace_back(peer);
+        }
+        pumpFor(1ms);
+    }
+    EXPECT_EQ(peers.size(), static_cast<std::size_t>(kClients));
+    EXPECT_EQ(announced, kClients);
+    EXPECT_EQ(lost, 0);
+}
+
+TEST_F(LocalServerFixture, slotCanDestroyTheServerDuringABurst)
+{
+    const std::string path = makeTempPath("destroy");
+    auto server = std::make_unique<LocalServer>();
+    ASSERT_TRUE(server->listen(path));
+    server->newConnection.connect([&server]() { server.reset(); });
+
+    LocalSocket first;
+    LocalSocket second;
+    first.connectToPath(path);
+    second.connectToPath(path);
+
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (server && std::chrono::steady_clock::now() < deadline) {
+        app->getOrCreateCurrentThreadEventLoop()->runPendingWork();
+    }
+    EXPECT_FALSE(server);
 }
 
 TEST_F(LocalServerFixture, maxPendingConnectionsDefaultIs30)

@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstdint>
@@ -436,6 +437,144 @@ TEST_F(TcpServerFixture, acceptedSocketsMovedToThreadPoolReceiveClientMessages)
     app->loopOnce();
 }
 
+// Pumps the current thread's loop until the predicate holds.
+template <typename Predicate>
+bool pumpUntil(Application* app, Predicate predicate, std::chrono::milliseconds timeout = 5s)
+{
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (! predicate()) {
+        if (std::chrono::steady_clock::now() > deadline) {
+            return false;
+        }
+        app->getOrCreateCurrentThreadEventLoop()->runPendingWork();
+        std::this_thread::sleep_for(1ms);
+    }
+    return true;
+}
+
+void pumpFor(Application* app, std::chrono::milliseconds duration)
+{
+    pumpUntil(app, []() { return false; }, duration);
+}
+
+// Plain blocking client that writes at once, like a login. Returns -1 on failure.
+int connectAndSend(std::uint16_t port, const std::string& data)
+{
+    const int fd = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    timeval timeout{5, 0};
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(port);
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (::connect(fd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0 ||
+        ::send(fd, data.data(), data.size(), MSG_NOSIGNAL) != static_cast<ssize_t>(data.size())) {
+        ::close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+TEST_F(TcpServerFixture, burstLargerThanTheQueueLosesNoConnection)
+{
+    // With the default limit of 30 and a backlog that does not depend on it.
+    constexpr int kClients = 150;
+    TcpServer server;
+    ASSERT_TRUE(server.listen(HostAddress::LocalHost, 0));
+
+    // They all connect and write before the server runs, so they fit only in the kernel's queue.
+    std::vector<int> clients;
+    for (int i = 0; i < kClients; ++i) {
+        const int fd = connectAndSend(server.serverPort(), "login");
+        ASSERT_GE(fd, 0) << "client " << i;
+        clients.push_back(fd);
+    }
+
+    int served = 0;
+    std::vector<std::unique_ptr<TcpSocket>> peers;
+    server.newConnection.connect([&]() {
+        TcpSocket* peer = server.nextPendingConnection();
+        ASSERT_NE(peer, nullptr);
+        peers.emplace_back(peer);
+        peer->readyRead.connect([peer, &served]() {
+            peer->write(peer->readAll());
+            ++served;
+        });
+    });
+
+    EXPECT_TRUE(pumpUntil(app, [&]() { return served == kClients; })) << served;
+
+    for (const int fd : clients) {
+        char buffer[5] = {};
+        EXPECT_EQ(::recv(fd, buffer, sizeof(buffer), MSG_WAITALL), 5);
+        ::close(fd);
+    }
+}
+
+TEST_F(TcpServerFixture, fullQueuePausesAcceptingUntilThereIsRoom)
+{
+    TcpServer server;
+    server.setMaxPendingConnections(2);
+    ASSERT_TRUE(server.listen(HostAddress::LocalHost, 0));
+
+    int announced = 0;
+    server.newConnection.connect([&announced]() { ++announced; });
+
+    std::vector<int> clients;
+    for (int i = 0; i < 5; ++i) {
+        clients.push_back(connectAndSend(server.serverPort(), "x"));
+        ASSERT_GE(clients.back(), 0);
+    }
+
+    ASSERT_TRUE(pumpUntil(app, [&]() { return announced == 2; }));
+    pumpFor(app, 50ms);
+    EXPECT_EQ(announced, 2);
+    EXPECT_FALSE(hasAny(server.interest(), IOEventFlags::Read));  // or the loop would spin
+
+    // Taking one lets exactly one more in.
+    std::vector<std::unique_ptr<TcpSocket>> peers;
+    peers.emplace_back(server.nextPendingConnection());
+    ASSERT_TRUE(pumpUntil(app, [&]() { return announced == 3; }));
+    pumpFor(app, 50ms);
+    EXPECT_EQ(announced, 3);
+
+    // So does raising the limit.
+    server.setMaxPendingConnections(10);
+    ASSERT_TRUE(pumpUntil(app, [&]() { return announced == 5; }));
+    EXPECT_TRUE(hasAny(server.interest(), IOEventFlags::Read));
+
+    while (TcpSocket* peer = server.nextPendingConnection()) {
+        peers.emplace_back(peer);
+    }
+    EXPECT_EQ(peers.size(), 5u);
+
+    // None was closed by the server.
+    for (const int fd : clients) {
+        char byte = 0;
+        EXPECT_EQ(::recv(fd, &byte, 1, MSG_DONTWAIT), -1);
+        EXPECT_TRUE(errno == EAGAIN || errno == EWOULDBLOCK);
+        ::close(fd);
+    }
+}
+
+TEST_F(TcpServerFixture, listenAgainAcceptsAfterClosingWithAFullQueue)
+{
+    TcpServer server;
+    server.setMaxPendingConnections(1);
+    int announced = 0;
+    server.newConnection.connect([&announced]() { ++announced; });
+
+    for (int round = 1; round <= 2; ++round) {
+        ASSERT_TRUE(server.listen(HostAddress::LocalHost, 0));
+        const int fd = connectAndSend(server.serverPort(), "x");
+        ASSERT_GE(fd, 0);
+        EXPECT_TRUE(pumpUntil(app, [&]() { return announced == round; })) << "round " << round;
+        server.close();
+        ::close(fd);
+    }
+}
+
 TEST_F(TcpServerFixture, queueOverflowBehavior)
 {
     TcpServer server;
@@ -473,8 +612,8 @@ TEST_F(TcpServerFixture, queueOverflowBehavior)
     app->run();
 
     EXPECT_TRUE(serverError.empty());
-    // Should have accepted at least the first 2 (potentially more if queue+backlog allows)
-    EXPECT_GE(acceptedCount, 2);
+    // The other 3 wait in the kernel's queue.
+    EXPECT_EQ(acceptedCount, 2);
 
     // Dequeue pending connections
     int dequeuedCount = 0;

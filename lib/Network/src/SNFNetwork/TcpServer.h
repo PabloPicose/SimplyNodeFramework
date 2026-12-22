@@ -89,8 +89,10 @@ public:
     TcpSocket* nextPendingConnection();
 
     /**
-     * @brief Sets the maximum number of connections to queue internally
-     *        before dropping new ones.
+     * @brief Sets the maximum number of accepted connections to queue internally.
+     *
+     * With the queue full the server stops accepting: further connections wait in
+     * the kernel's queue until `nextPendingConnection()` makes room. None is closed.
      *
      * Defaults to 30.
      */
@@ -135,9 +137,13 @@ protected:
     /**
      * @brief Connections counted against `maxPendingConnections()`.
      *
-     * Overrides add the sockets they are still preparing.
+     * Overrides add the sockets they are still preparing, and call
+     * `updateAccepting()` when one of them is dropped.
      */
     virtual std::size_t queuedConnections() const;
+
+    /** @brief Accepts connections only while `queuedConnections()` is below `maxPendingConnections()`. */
+    void updateAccepting();
 
 private:
     void acceptPendingConnections();
