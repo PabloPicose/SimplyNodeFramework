@@ -95,6 +95,14 @@ Before submitting your Pull Request, check that:
 - Formatting changes are not mixed with unrelated code changes.
 - There is a .clang-format in the repository, and your code is formatted according to it.
 
+Enable the Git hooks of the repository once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+They reject commits whose staged C++ lines do not follow `.clang-format`, and commit messages with AI attribution lines such as `Co-Authored-By: Claude`.
+
 ## Tests
 
 If the project includes tests, run them before opening the Pull Request.

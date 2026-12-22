@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Rejects commit messages with AI attribution lines (Co-Authored-By: Claude, "Generated with ...").
+set -euo pipefail
+
+ai='claude|anthropic|copilot|chatgpt|openai|codex|gemini|cursor|devin|aider'
+# git drops what follows the scissors line and the lines that start with '#'.
+found=$(sed '/^# -* >8 -*$/,$d; /^#/d' "$1" |
+    grep -iE "^[[:space:]]*(co-authored-by|signed-off-by|assisted-by|generated-by):.*\b($ai)\b|generated (with|by) .*\b($ai)\b" || true)
+
+if [ -n "$found" ]; then
+    echo "commit-msg: remove the AI attribution from the message:" >&2
+    echo "$found" >&2
+    exit 1
+fi
