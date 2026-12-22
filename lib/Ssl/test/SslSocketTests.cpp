@@ -1,5 +1,8 @@
 #include <SNFCore/Application.h>
 #include <SNFCore/EventLoop.h>
+#include <SNFCore/Executor.h>
+#include <SNFCore/PooledNode.h>
+#include <SNFCore/TaskPool.h>
 #include <SNFCore/ThreadPool.h>
 #include <SNFSsl/SslSocket.h>
 #include <arpa/inet.h>
@@ -22,6 +25,7 @@
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -360,6 +364,73 @@ TEST_F(SslSocketFixture, errorOccurredFollowsTheSocket)
     const NodePtr<SslSocket> alive(socket.get());
     socket.release()->deleteLater();
     ASSERT_TRUE(pumpUntil([&]() { return ! alive; }));
+}
+
+TEST_F(SslSocketFixture, encryptedConnectionSurvivesMoving)
+{
+    class Holder final : public PooledNode
+    {
+    };
+    // Larger than the socket buffers, so that it also needs write readiness in the new owner.
+    const std::string payload(1024 * 1024, 'x');
+
+    for (const bool toTaskPool : {true, false}) {
+        for (const bool duringHandshake : {true, false}) {
+            SCOPED_TRACE(std::string(toTaskPool ? "TaskPool" : "Thread") + (duringHandshake ? ", handshaking" : ""));
+            TaskPool tasks(2);
+            ThreadPool threads(1);
+            TlsServer server(pki().leaf);
+            std::atomic<bool> encrypted{false};
+            std::atomic<int> offOwner{0};
+            std::mutex mutex;
+            std::string echoed;
+            std::string failure;
+
+            auto* holder = new Holder();
+            auto* moved = new SslSocket(holder);
+            moved->setSslConfiguration(socket->sslConfiguration());
+            moved->encrypted.connect([&encrypted]() { encrypted = true; });
+            moved->errorOccurred.connect([&](const std::string& message) {
+                std::lock_guard<std::mutex> lock(mutex);
+                failure = message;
+            });
+            moved->readyRead.connect([&, moved]() {
+                offOwner += moved->ownerExecutor()->isCurrent() ? 0 : 1;
+                std::lock_guard<std::mutex> lock(mutex);
+                echoed += moved->readAll().toString();
+            });
+
+            moved->connectToHostEncrypted("127.0.0.1", server.port(), "localhost");
+            if (! duringHandshake) {
+                ASSERT_TRUE(pumpUntil([&]() { return encrypted.load(); }));
+            }
+            if (toTaskPool) {
+                ASSERT_TRUE(holder->moveToTaskPool(&tasks));
+            } else {
+                ASSERT_TRUE(holder->moveToThread(threads.workerThreadIds().at(0)));
+            }
+            moved->ownerExecutor()->post([moved, &payload]() { moved->write(payload); });
+
+            const bool complete = pumpUntil([&]() {
+                std::lock_guard<std::mutex> lock(mutex);
+                return echoed.size() >= payload.size();
+            });
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                EXPECT_TRUE(complete) << echoed.size() << " " << failure;
+                EXPECT_TRUE(echoed == payload);
+            }
+            EXPECT_TRUE(encrypted.load());
+            EXPECT_EQ(offOwner.load(), 0);
+
+            std::atomic<bool> destroyed{false};
+            holder->ownerExecutor()->post([holder, &destroyed]() {
+                delete holder;
+                destroyed = true;
+            });
+            EXPECT_TRUE(pumpUntil([&]() { return destroyed.load(); }));
+        }
+    }
 }
 
 TEST_F(SslSocketFixture, transfersLargePayloads)
