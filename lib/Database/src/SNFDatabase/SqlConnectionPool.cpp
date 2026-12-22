@@ -27,6 +27,7 @@ SqlConnectionPool::SqlConnectionPool(Factory factory, Options options)
     // Jobs are posted to a chosen loop, so that a slow one does not delay those that another thread could run.
     for (const std::thread::id id : m_threads.workerThreadIds()) {
         Worker worker;
+        worker.thread = id;
         worker.loop = application->getEventLoopByThreadId(id);
         m_workers.push_back(std::move(worker));
     }
@@ -41,6 +42,30 @@ std::size_t SqlConnectionPool::pendingCount() const
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     return m_queue.size() + m_running;
+}
+
+bool SqlConnectionPool::waitForIdle(std::chrono::milliseconds timeout)
+{
+    const auto isCaller = [](const Worker& worker) { return worker.thread == std::this_thread::get_id(); };
+    if (std::any_of(m_workers.begin(), m_workers.end(), isCaller)) {
+        throw std::logic_error("SqlConnectionPool::waitForIdle() called from one of its own jobs");
+    }
+
+    std::unique_lock<std::mutex> lock(m_mutex);
+    return waitUntilIdle(lock, timeout);
+}
+
+bool SqlConnectionPool::isIdle() const
+{
+    // A worker stays busy until it has delivered the result of its job.
+    return m_queue.empty() && std::none_of(m_workers.begin(), m_workers.end(), [](const Worker& w) { return w.busy; });
+}
+
+bool SqlConnectionPool::waitUntilIdle(std::unique_lock<std::mutex>& lock, std::chrono::milliseconds timeout)
+{
+    // Bounded, so that a huge timeout does not overflow the deadline.
+    const std::chrono::milliseconds limit = std::chrono::hours(24 * 365);
+    return m_idle.wait_for(lock, std::min(timeout, limit), [this]() { return isIdle(); });
 }
 
 bool SqlConnectionPool::enqueue(std::string key, Job job)
@@ -161,18 +186,10 @@ bool SqlConnectionPool::stop(std::optional<std::chrono::milliseconds> timeout)
             return true;
         }
         m_stopping = true;
-        const auto idle = [this]() {
-            return m_queue.empty()
-                && std::none_of(m_workers.begin(), m_workers.end(), [](const Worker& w) { return w.busy; });
-        };
-        if (timeout) {
-            // Bounded, so that a huge timeout does not overflow the deadline.
-            const std::chrono::milliseconds limit = std::chrono::hours(24 * 365);
-            if (! m_idle.wait_for(lock, std::min(*timeout, limit), idle)) {
-                dropped.swap(m_queue);
-            }
+        if (timeout && ! waitUntilIdle(lock, *timeout)) {
+            dropped.swap(m_queue);
         }
-        m_idle.wait(lock, idle);
+        m_idle.wait(lock, [this]() { return isIdle(); });
     }
 
     // Nodes are destroyed on their own thread.

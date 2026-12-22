@@ -21,6 +21,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <type_traits>
 #include <unordered_set>
 #include <utility>
@@ -188,6 +189,20 @@ public:
     std::size_t pendingCount() const;
 
     /**
+     * @brief Blocks until no job is queued or running, without closing the pool. Thread-safe.
+     *
+     * On `true` the results of those jobs are already posted to their receivers, which `pendingCount()` does not
+     * tell: it goes down before the delivery. A receiver still has to run its loop to get them. The jobs dropped by
+     * a `shutdown(timeout)` in progress on another thread are the exception: they may be delivered later.
+     *
+     * Jobs submitted during the wait are waited for too.
+     *
+     * @return `false` if @p timeout passes first.
+     * @throws std::logic_error if called from a job of this pool, which would wait for itself.
+     */
+    bool waitForIdle(std::chrono::milliseconds timeout);
+
+    /**
      * @brief Rejects new jobs, runs the accepted ones and closes the connections.
      *
      * Blocks until done. The destructor calls it.
@@ -214,6 +229,7 @@ private:
     };
 
     struct Worker {
+        std::thread::id thread;
         EventLoop* loop = nullptr;
         std::unique_ptr<SqlDatabase> database;  ///< Only touched on the worker thread.
         bool busy = false;
@@ -263,6 +279,10 @@ private:
     std::deque<QueuedJob>::iterator nextRunnable();
     // Posts runNext() to an idle worker, if any. Needs m_mutex.
     void wakeIdleWorker();
+    // No job queued, running or being delivered. Needs m_mutex.
+    bool isIdle() const;
+    // Waits on m_idle until isIdle() or @p timeout. @p lock holds m_mutex.
+    bool waitUntilIdle(std::unique_lock<std::mutex>& lock, std::chrono::milliseconds timeout);
     bool stop(std::optional<std::chrono::milliseconds> timeout);
     void runNext(std::size_t index);
     std::string openConnection(Worker& worker);

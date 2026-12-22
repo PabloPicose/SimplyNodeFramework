@@ -1,14 +1,5 @@
 #include <gtest/gtest.h>
 
-#include "PooledDatabaseWorker.h"
-#include "SNFCore/Application.h"
-#include "SNFCore/Executor.h"
-#include "SNFCore/TempFile.h"
-#include "SNFCore/Timer.h"
-#include "SNFDatabase/SqlConnectionPool.h"
-#include "SNFDatabase/SqlQuery.h"
-#include "SNFDatabase/SqliteDatabase.h"
-
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -21,6 +12,16 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+#include "PooledDatabaseWorker.h"
+#include "SNFCore/Application.h"
+#include "SNFCore/EventLoop.h"
+#include "SNFCore/Executor.h"
+#include "SNFCore/TempFile.h"
+#include "SNFCore/Timer.h"
+#include "SNFDatabase/SqlConnectionPool.h"
+#include "SNFDatabase/SqlQuery.h"
+#include "SNFDatabase/SqliteDatabase.h"
 
 using namespace snf;
 using namespace std::chrono_literals;
@@ -663,6 +664,90 @@ TEST_F(SqlConnectionPoolTest, TimedShutdownDropsQueuedJobsWithAnError)
     EXPECT_EQ(errors[0], "");
     EXPECT_FALSE(errors[1].empty());
     EXPECT_FALSE(errors[2].empty());
+}
+
+TEST_F(SqlConnectionPoolTest, WaitForIdleReturnsAtOnceWithoutJobs)
+{
+    SqlConnectionPool pool(factory());
+    EXPECT_TRUE(pool.waitForIdle(0ms));
+    EXPECT_TRUE(pool.waitForIdle(std::chrono::milliseconds::max()));
+
+    pool.shutdown();
+    EXPECT_TRUE(pool.waitForIdle(0ms));
+}
+
+TEST_F(SqlConnectionPoolTest, WaitForIdleReturnsWithEveryResultPosted)
+{
+    SqlConnectionPool pool(factory(), {4, 0});
+    // Many short rounds: the window between the end of a job and its delivery is small.
+    for (int round = 0; round < 500; ++round) {
+        int received = 0;
+        for (int i = 0; i < 4; ++i) {
+            ASSERT_TRUE(pool.submit(
+                i % 2 ? "key" : "", receiver, [](SqlDatabase&) {}, [&](SqlPoolResult<void>) { ++received; }));
+        }
+        ASSERT_TRUE(pool.waitForIdle(5s));
+        EXPECT_EQ(received, 0);  // Posted, not run.
+
+        // Behind the results in the queue of this thread.
+        bool reached = false;
+        app->getOrCreateCurrentThreadEventLoop()->post([&]() {
+            reached = true;
+            EXPECT_EQ(received, 4) << "round " << round;
+        });
+        ASSERT_TRUE(loopUntil([&]() { return reached && received == 4; }));
+    }
+}
+
+TEST_F(SqlConnectionPoolTest, WaitForIdleTimesOutAndThePoolKeepsWorking)
+{
+    SqlConnectionPool pool(factory(), {1, 0});
+    Gate gate;
+    std::atomic<int> ran{0};
+    const auto work = [&ran, opened = gate.opened](SqlDatabase&) {
+        opened.wait();
+        ++ran;
+    };
+    ASSERT_TRUE(pool.submit(receiver, work, [](SqlPoolResult<void>) {}));  // Running.
+    ASSERT_TRUE(pool.submit(receiver, work, [](SqlPoolResult<void>) {}));  // Waiting.
+
+    const auto begin = std::chrono::steady_clock::now();
+    EXPECT_FALSE(pool.waitForIdle(50ms));
+    EXPECT_GE(std::chrono::steady_clock::now() - begin, 50ms);
+    EXPECT_FALSE(pool.waitForIdle(0ms));
+
+    // Nothing was dropped nor closed.
+    gate.open.set_value();
+    EXPECT_TRUE(pool.waitForIdle(5s));
+    EXPECT_EQ(ran.load(), 2);
+    EXPECT_EQ(run(pool, [](SqlDatabase& database) { return scalar(database, "SELECT 5"); }).value(), "5");
+    EXPECT_EQ(created.load(), 1);
+}
+
+TEST_F(SqlConnectionPoolTest, SeveralThreadsCanWaitForIdle)
+{
+    SqlConnectionPool pool(factory(), {2, 0});
+    Gate gate;
+    ASSERT_TRUE(
+        pool.submit(receiver, [opened = gate.opened](SqlDatabase&) { opened.wait(); }, [](SqlPoolResult<void>) {}));
+
+    std::vector<std::future<bool>> waiters;
+    for (int i = 0; i < 4; ++i) {
+        waiters.push_back(std::async(std::launch::async, [&pool]() { return pool.waitForIdle(5s); }));
+    }
+    EXPECT_EQ(waiters.front().wait_for(20ms), std::future_status::timeout);
+    gate.open.set_value();
+    for (std::future<bool>& waiter : waiters) {
+        EXPECT_TRUE(waiter.get());
+    }
+}
+
+TEST_F(SqlConnectionPoolTest, WaitForIdleFromAJobThrows)
+{
+    SqlConnectionPool pool(factory(), {2, 0});
+    const auto result = run(pool, [&pool](SqlDatabase&) { return pool.waitForIdle(1ms); });
+    ASSERT_FALSE(result.isOk());
+    EXPECT_NE(result.error().find("waitForIdle"), std::string::npos) << result.error();
 }
 
 TEST(SqlConnectionPoolWithoutApplication, ConstructionThrows)
