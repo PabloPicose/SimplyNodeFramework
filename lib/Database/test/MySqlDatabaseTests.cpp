@@ -1,26 +1,15 @@
-#include <gtest/gtest.h>
-
-#include "SNFCore/Application.h"
-#include "SNFCore/EventLoop.h"
-#include "SNFCore/Node.h"
-#include "SNFCore/ThreadPool.h"
-#include "SNFDatabase/MySqlDatabase.h"
-#include "SNFDatabase/MySqlDatabaseManager.h"
-#include "SNFDatabase/SqlTableModel.h"
-#include "SNFDatabase/SqlConnectionPool.h"
-#include "SNFDatabase/SqlQuery.h"
-#include "PooledDatabaseWorker.h"
-#include "SNFCore/Runnable.h"
-#include "SNFCore/TaskPool.h"
-
 #include <arpa/inet.h>
+#include <gtest/gtest.h>
+#include <netdb.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
 #include <atomic>
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <future>
 #include <limits>
 #include <memory>
@@ -29,6 +18,19 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+#include "PooledDatabaseWorker.h"
+#include "SNFCore/Application.h"
+#include "SNFCore/EventLoop.h"
+#include "SNFCore/Node.h"
+#include "SNFCore/Runnable.h"
+#include "SNFCore/TaskPool.h"
+#include "SNFCore/ThreadPool.h"
+#include "SNFDatabase/MySqlDatabase.h"
+#include "SNFDatabase/MySqlDatabaseManager.h"
+#include "SNFDatabase/SqlConnectionPool.h"
+#include "SNFDatabase/SqlQuery.h"
+#include "SNFDatabase/SqlTableModel.h"
 
 using namespace snf;
 using namespace std::chrono_literals;
@@ -682,6 +684,8 @@ public:
     }
 
     ~SilentServer() { ::close(m_socket); }
+
+    int socket() const { return m_socket; }
 
     unsigned int port = 0;
 
@@ -1617,4 +1621,1003 @@ TEST_F(MySqlDatabaseTest, SlotMayDeleteTheDatabaseWhileAQueryFailsOnALostConnect
     }
 
     EXPECT_FALSE(watch);
+}
+
+namespace {
+
+constexpr int AccessDenied = 1045;        // ER_ACCESS_DENIED_ERROR
+constexpr int SslConnectionError = 2026;  // CR_SSL_CONNECTION_ERROR
+
+// Greets as a MySQL server without the TLS capability and refuses any login with ER_ACCESS_DENIED_ERROR.
+class NoTlsServer
+{
+public:
+    NoTlsServer() : m_thread([this]() { run(); }) {}
+
+    ~NoTlsServer()
+    {
+        m_stop = true;
+        m_thread.join();
+    }
+
+    unsigned int port() const { return m_listener.port; }
+
+    static std::string packet(char sequence, const std::string& payload)
+    {
+        return std::string{static_cast<char>(payload.size()), '\0', '\0', sequence} + payload;
+    }
+
+    static std::string greeting()
+    {
+        // LONG_PASSWORD, CONNECT_WITH_DB, PROTOCOL_41, SECURE_CONNECTION and PLUGIN_AUTH; not SSL (0x0800).
+        std::string payload = std::string("\x0a") + "8.4.0-no-tls" + '\0';
+        payload += std::string("\x01\x00\x00\x00", 4) + "abcdefgh" + '\0';
+        payload += std::string("\x09\x82\x21\x02\x00\x08\x00\x15", 8) + std::string(10, '\0');
+        payload += std::string("ijklmnopqrst") + '\0' + "mysql_native_password" + '\0';
+        return packet(0, payload);
+    }
+
+private:
+    bool waitReadable(int socket) const
+    {
+        while (! m_stop) {
+            pollfd entry{socket, POLLIN, 0};
+            if (::poll(&entry, 1, 20) > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void run()
+    {
+        while (waitReadable(m_listener.socket())) {
+            const int client = ::accept(m_listener.socket(), nullptr, nullptr);
+            if (client < 0) {
+                continue;
+            }
+            const std::string hello = greeting();
+            (void) ::send(client, hello.data(), hello.size(), MSG_NOSIGNAL);
+            char buffer[1024];
+            if (waitReadable(client) && ::recv(client, buffer, sizeof(buffer), 0) > 0) {
+                const std::string refusal = packet(2, "\xff\x15\x04#28000Access denied");
+                (void) ::send(client, refusal.data(), refusal.size(), MSG_NOSIGNAL);
+            }
+            ::close(client);
+        }
+    }
+
+    SilentServer m_listener;
+    std::atomic<bool> m_stop{false};
+    std::thread m_thread;
+};
+
+std::string tlsCipher(MySqlDatabase& database)
+{
+    SqlQuery query(database);
+    return query.exec("SHOW SESSION STATUS LIKE 'Ssl_cipher'") && query.next() ? query.value(1) : "query failed";
+}
+
+// SNF_MYSQL_TLS_DIR holds the ca.pem, client-cert.pem and client-key.pem of the test server (from its data
+// directory) and capath, a directory with ca.pem prepared with `openssl rehash`.
+std::string tlsFile(const std::string& name)
+{
+    const std::string directory = envOr("SNF_MYSQL_TLS_DIR", "");
+    return directory.empty() ? directory : directory + "/" + name;
+}
+
+bool hasSslMode()
+{
+    auto options = testOptions();
+    options.hostName = "127.0.0.1";
+    options.port = 1;
+    options.sslMode = MySqlDatabase::SslMode::Required;
+    MySqlDatabase database(options);
+    return database.open().error().message.find("MYSQL_OPT_SSL_MODE") == std::string::npos;
+}
+
+class MySqlTlsTest : public MySqlDatabaseTest
+{
+public:
+    using SslMode = MySqlDatabase::SslMode;
+
+    void SetUp() override
+    {
+        MySqlDatabaseTest::SetUp();
+        if (! hasSslMode()) {
+            GTEST_SKIP() << "The client library has no MYSQL_OPT_SSL_MODE";
+        }
+    }
+};
+
+}  // namespace
+
+TEST_F(MySqlDatabaseTest, TlsOptionsAreNotSetByDefault)
+{
+    const MySqlDatabase::ConnectionOptions options;
+    EXPECT_EQ(options.sslMode, MySqlDatabase::SslMode::Default);
+    EXPECT_TRUE(options.sslCa.empty());
+    EXPECT_TRUE(options.sslCaPath.empty());
+    EXPECT_TRUE(options.sslCert.empty());
+    EXPECT_TRUE(options.sslKey.empty());
+    EXPECT_TRUE(options.sslCipher.empty());
+}
+
+TEST_F(MySqlDatabaseTest, UnsupportedTlsOptionFailsOpen)
+{
+    auto options = testOptions();
+    // No client library knows this mode. MariaDB Connector/C rejects every mode.
+    options.sslMode = static_cast<MySqlDatabase::SslMode>(99);
+    MySqlDatabase database(options);
+    std::vector<std::string> errors;
+    database.errorOccurred.connect([&](const std::string& message) { errors.push_back(message); });
+
+    const auto result = database.open();
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_FALSE(database.isOpen());
+    EXPECT_EQ(result.error().code, SqlDatabase::DatabaseError::OpenFailed);
+    EXPECT_NE(result.error().message.find("MYSQL_OPT_SSL_MODE"), std::string::npos) << result.error().message;
+    EXPECT_EQ(errors, std::vector<std::string>{result.error().message});
+}
+
+TEST_F(MySqlDatabaseTest, DefaultModeConnectsWithoutTlsToAServerWithoutTls)
+{
+    NoTlsServer server;
+    auto options = testOptions();
+    options.hostName = "127.0.0.1";
+    options.port = server.port();
+    MySqlDatabase database(options);
+
+    const auto result = database.open();
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().nativeCode, AccessDenied) << result.error().message;  // the login was sent
+}
+
+TEST_F(MySqlTlsTest, OnlyTheMandatoryModesRejectAServerWithoutTls)
+{
+    NoTlsServer server;
+    auto options = testOptions();
+    options.hostName = "127.0.0.1";
+    options.port = server.port();
+    options.sslCa = tlsFile("ca.pem");
+
+    for (const SslMode mode : {SslMode::Disabled, SslMode::Preferred}) {
+        options.sslMode = mode;
+        MySqlDatabase database(options);
+        const auto result = database.open();
+        ASSERT_TRUE(result.isErr());
+        EXPECT_EQ(result.error().nativeCode, AccessDenied) << static_cast<int>(mode) << result.error().message;
+    }
+    for (const SslMode mode : {SslMode::Required, SslMode::VerifyCa, SslMode::VerifyIdentity}) {
+        options.sslMode = mode;
+        MySqlDatabase database(options);
+        const auto result = database.open();
+        ASSERT_TRUE(result.isErr());
+        EXPECT_FALSE(database.isOpen());
+        EXPECT_EQ(result.error().code, SqlDatabase::DatabaseError::OpenFailed);
+        EXPECT_EQ(result.error().nativeCode, SslConnectionError) << static_cast<int>(mode) << result.error().message;
+    }
+}
+
+TEST_F(MySqlTlsTest, RequiredEncryptsTheConnectionAndDisabledDoesNot)
+{
+    auto options = testOptions();
+    options.sslMode = SslMode::Required;
+    MySqlDatabase encrypted(options);
+    ASSERT_TRUE(encrypted.open()) << encrypted.errorString();
+    EXPECT_NE(tlsCipher(encrypted), "");
+
+    // The login above left the password in the server cache, which caching_sha2_password needs without TLS.
+    options.sslMode = SslMode::Disabled;
+    MySqlDatabase plain(options);
+    ASSERT_TRUE(plain.open()) << plain.errorString();
+    EXPECT_EQ(tlsCipher(plain), "");
+}
+
+TEST_F(MySqlTlsTest, VerifyCaNeedsACa)
+{
+    auto options = testOptions();
+    options.sslMode = SslMode::VerifyCa;
+    MySqlDatabase database(options);
+
+    const auto result = database.open();
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().nativeCode, SslConnectionError) << result.error().message;
+}
+
+TEST_F(MySqlTlsTest, EveryFileAndCipherOptionReachesTheLibrary)
+{
+    using Options = MySqlDatabase::ConnectionOptions;
+    const std::string missing = "/nonexistent/snf-tls.pem";
+
+    for (std::string Options::*const option :
+         {&Options::sslCa, &Options::sslCert, &Options::sslKey, &Options::sslCipher}) {
+        auto options = testOptions();
+        options.sslMode = SslMode::Required;
+        options.*option = missing;
+        MySqlDatabase database(options);
+        const auto result = database.open();
+        ASSERT_TRUE(result.isErr());
+        EXPECT_EQ(result.error().nativeCode, SslConnectionError) << result.error().message;
+    }
+}
+
+TEST_F(MySqlTlsTest, CipherIsUsed)
+{
+    auto options = testOptions();
+    options.sslMode = SslMode::Required;
+    // sslCipher does not apply to TLS 1.3, so a server with TLS 1.3 may choose another cipher.
+    options.sslCipher = "ECDHE-RSA-AES256-GCM-SHA384";
+    MySqlDatabase database(options);
+    ASSERT_TRUE(database.open()) << database.errorString();
+    const std::string cipher = tlsCipher(database);
+    EXPECT_TRUE(cipher == options.sslCipher || cipher.rfind("TLS_", 0) == 0) << cipher;
+}
+
+TEST_F(MySqlTlsTest, ServerCertificateIsVerified)
+{
+    auto options = testOptions();
+    options.sslCa = tlsFile("ca.pem");
+    if (options.sslCa.empty()) {
+        GTEST_SKIP() << "SNF_MYSQL_TLS_DIR is not set";
+    }
+
+    options.sslMode = SslMode::VerifyCa;
+    MySqlDatabase trusted(options);
+    ASSERT_TRUE(trusted.open()) << trusted.errorString();
+    EXPECT_NE(tlsCipher(trusted), "");
+
+    // The certificate that MySQL generates does not carry the host name.
+    options.sslMode = SslMode::VerifyIdentity;
+    MySqlDatabase identity(options);
+    const auto mismatch = identity.open();
+    ASSERT_TRUE(mismatch.isErr());
+    EXPECT_EQ(mismatch.error().nativeCode, SslConnectionError) << mismatch.error().message;
+
+    // A valid certificate, but not of the CA that signed the server one.
+    options.sslMode = SslMode::VerifyCa;
+    options.sslCa = tlsFile("client-cert.pem");
+    MySqlDatabase untrusted(options);
+    const auto refused = untrusted.open();
+    ASSERT_TRUE(refused.isErr());
+    EXPECT_EQ(refused.error().nativeCode, SslConnectionError) << refused.error().message;
+}
+
+TEST_F(MySqlTlsTest, CaPathIsUsedToVerifyTheServer)
+{
+    const std::string directory = tlsFile("capath");
+    if (directory.empty()) {
+        GTEST_SKIP() << "SNF_MYSQL_TLS_DIR is not set";
+    }
+
+    auto options = testOptions();
+    options.sslMode = SslMode::VerifyCa;
+    options.sslCaPath = directory;
+    MySqlDatabase database(options);
+    ASSERT_TRUE(database.open()) << database.errorString();
+
+    options.sslCaPath = "/nonexistent";
+    MySqlDatabase refused(options);
+    EXPECT_FALSE(refused.open());
+}
+
+TEST_F(MySqlTlsTest, ClientCertificateIsAccepted)
+{
+    auto options = testOptions();
+    options.sslMode = SslMode::VerifyCa;
+    options.sslCa = tlsFile("ca.pem");
+    options.sslCert = tlsFile("client-cert.pem");
+    options.sslKey = tlsFile("client-key.pem");
+    if (options.sslCa.empty()) {
+        GTEST_SKIP() << "SNF_MYSQL_TLS_DIR is not set";
+    }
+
+    MySqlDatabase database(options);
+    ASSERT_TRUE(database.open()) << database.errorString();
+    EXPECT_NE(tlsCipher(database), "");
+}
+
+namespace {
+
+// Forwards TCP connections to the test server, and can go down and come back on the same port.
+class ServerProxy
+{
+public:
+    ServerProxy() { start(); }
+    ~ServerProxy() { stop(); }
+
+    void start()
+    {
+        m_listener = ::socket(AF_INET, SOCK_STREAM, 0);
+        const int reuse = 1;
+        ::setsockopt(m_listener, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        address.sin_port = htons(static_cast<std::uint16_t>(port));
+        socklen_t length = sizeof(address);
+        if (::bind(m_listener, reinterpret_cast<sockaddr*>(&address), length) != 0 || ::listen(m_listener, 4) != 0 ||
+            ::getsockname(m_listener, reinterpret_cast<sockaddr*>(&address), &length) != 0) {
+            ADD_FAILURE() << "The proxy cannot listen";
+        }
+        port = ntohs(address.sin_port);
+        m_stop = false;
+        m_thread = std::thread([this]() { run(); });
+    }
+
+    void stop()
+    {
+        if (m_thread.joinable()) {
+            m_stop = true;
+            m_thread.join();
+        }
+    }
+
+    unsigned int port = 0;
+
+private:
+    static int connectToServer()
+    {
+        const auto options = testOptions();
+        addrinfo hints{};
+        hints.ai_family = AF_INET;
+        hints.ai_socktype = SOCK_STREAM;
+        addrinfo* found = nullptr;
+        if (::getaddrinfo(options.hostName.c_str(), std::to_string(options.port).c_str(), &hints, &found) != 0) {
+            return -1;
+        }
+        const int server = ::socket(AF_INET, SOCK_STREAM, 0);
+        const bool connected = ::connect(server, found->ai_addr, found->ai_addrlen) == 0;
+        ::freeaddrinfo(found);
+        if (! connected) {
+            ::close(server);
+            return -1;
+        }
+        return server;
+    }
+
+    static bool forward(int from, int to)
+    {
+        char buffer[4096];
+        const ssize_t size = ::recv(from, buffer, sizeof(buffer), 0);
+        return size > 0 && ::send(to, buffer, static_cast<std::size_t>(size), MSG_NOSIGNAL) == size;
+    }
+
+    void run()
+    {
+        std::vector<std::pair<int, int>> links;
+        while (! m_stop) {
+            std::vector<pollfd> entries{{m_listener, POLLIN, 0}};
+            for (const auto& [client, server] : links) {
+                entries.push_back({client, POLLIN, 0});
+                entries.push_back({server, POLLIN, 0});
+            }
+            if (::poll(entries.data(), entries.size(), 10) <= 0) {
+                continue;
+            }
+            for (std::size_t i = links.size(); i-- > 0;) {
+                const auto [client, server] = links[i];
+                if ((entries[1 + 2 * i].revents != 0 && ! forward(client, server)) ||
+                    (entries[2 + 2 * i].revents != 0 && ! forward(server, client))) {
+                    ::close(client);
+                    ::close(server);
+                    links.erase(links.begin() + static_cast<std::ptrdiff_t>(i));
+                }
+            }
+            if (entries[0].revents != 0) {
+                const int client = ::accept(m_listener, nullptr, nullptr);
+                const int server = connectToServer();
+                if (server < 0) {
+                    ::close(client);
+                } else {
+                    links.emplace_back(client, server);
+                }
+            }
+        }
+        for (const auto& [client, server] : links) {
+            ::close(client);
+            ::close(server);
+        }
+        ::close(m_listener);
+    }
+
+    int m_listener = -1;
+    std::atomic<bool> m_stop{false};
+    std::thread m_thread;
+};
+
+}  // namespace
+
+TEST_F(MySqlDatabaseTest, TextCallReturnsItsRowsAndLeavesTheConnectionUsable)
+{
+    MySqlDatabase database(testOptions());
+    ASSERT_TRUE(database.open()) << database.errorString();
+    ASSERT_TRUE(database.execute("DROP PROCEDURE IF EXISTS snf_text_call"));
+    ASSERT_TRUE(database.execute("CREATE PROCEDURE snf_text_call() BEGIN SELECT 1; SELECT 2; END"))
+        << database.errorString();
+
+    SqlQuery query(database);
+    ASSERT_TRUE(query.exec("CALL snf_text_call()")) << query.errorString();
+    ASSERT_TRUE(query.next());
+    EXPECT_EQ(query.value(0), "1");
+    EXPECT_FALSE(query.next());
+
+    EXPECT_TRUE(database.execute("SELECT 1")) << database.errorString();
+    EXPECT_TRUE(database.execute("DROP PROCEDURE snf_text_call"));
+}
+
+TEST_F(MySqlDatabaseTest, TextCallReportsAnErrorAfterItsFirstResult)
+{
+    MySqlDatabase database(testOptions());
+    ASSERT_TRUE(database.open()) << database.errorString();
+    ASSERT_TRUE(database.execute("DROP PROCEDURE IF EXISTS snf_text_fail"));
+    ASSERT_TRUE(
+        database.execute("CREATE PROCEDURE snf_text_fail() BEGIN SELECT 1; "
+                         "SIGNAL SQLSTATE '45000' SET MYSQL_ERRNO = 1644, MESSAGE_TEXT = 'late'; END"))
+        << database.errorString();
+
+    const auto result = database.execute("CALL snf_text_fail()");
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().nativeCode, 1644);
+    EXPECT_EQ(result.error().message, "late");
+
+    EXPECT_TRUE(database.execute("SELECT 1")) << database.errorString();
+    EXPECT_TRUE(database.execute("DROP PROCEDURE snf_text_fail"));
+}
+
+TEST_F(MySqlDatabaseTest, IdleConnectionClosedByTheServerIsDetectedByTheFirstQuery)
+{
+    for (const bool prepared : {false, true}) {
+        MySqlDatabase database(testOptions());
+        ASSERT_TRUE(database.open()) << database.errorString();
+        SqlQuery query(database);
+        if (prepared) {
+            ASSERT_TRUE(query.prepare("SELECT 1")) << query.errorString();
+        }
+        ASSERT_TRUE(database.execute("SET SESSION wait_timeout = 1")) << database.errorString();
+        std::this_thread::sleep_for(2500ms);
+
+        EXPECT_FALSE(prepared ? query.exec() : query.exec("SELECT 1"));
+        EXPECT_FALSE(database.isOpen()) << query.nativeError() << " " << query.errorString();
+    }
+}
+
+TEST_F(MySqlDatabaseTest, AutoReconnectKeepsTryingUntilTheServerComesBack)
+{
+    ServerProxy proxy;
+    auto options = testOptions();
+    options.hostName = "127.0.0.1";
+    options.port = proxy.port;
+    MySqlDatabase database(options);
+    database.setPingInterval(20ms);
+    database.enableFeature(MySqlDatabase::PingTimeout | MySqlDatabase::AutoReconnect);
+    ASSERT_TRUE(database.open()) << database.errorString();
+    int errors = 0;
+    database.errorOccurred.connect([&](const std::string&) { ++errors; });
+
+    proxy.stop();
+    ASSERT_TRUE(loopUntil(*app, [&]() { return errors >= 2; }));
+    // Attempts after 20, 40 and 80 ms fail with the same error, which is not emitted again.
+    const auto deadline = std::chrono::steady_clock::now() + 200ms;
+    loopUntil(*app, [&]() { return std::chrono::steady_clock::now() > deadline; });
+    EXPECT_EQ(errors, 2);  // the lost connection and the first failed attempt
+    EXPECT_FALSE(database.isOpen());
+    EXPECT_TRUE(database.isReconnecting());
+
+    proxy.start();
+    EXPECT_TRUE(loopUntil(*app, [&]() { return database.isOpen(); }));
+    EXPECT_FALSE(database.isReconnecting());
+    EXPECT_TRUE(database.execute("SELECT 1")) << database.errorString();
+}
+
+TEST_F(MySqlDatabaseTest, CloseStopsTheReconnectAttempts)
+{
+    ServerProxy proxy;
+    auto options = testOptions();
+    options.hostName = "127.0.0.1";
+    options.port = proxy.port;
+    MySqlDatabase database(options);
+    database.setPingInterval(20ms);
+    database.enableFeature(MySqlDatabase::PingTimeout | MySqlDatabase::AutoReconnect);
+    ASSERT_TRUE(database.open()) << database.errorString();
+    int errors = 0;
+    database.errorOccurred.connect([&](const std::string&) { ++errors; });
+    proxy.stop();
+    ASSERT_TRUE(loopUntil(*app, [&]() { return errors >= 2; }));
+
+    database.close();
+    proxy.start();
+
+    const int before = errors;
+    const auto deadline = std::chrono::steady_clock::now() + 200ms;
+    EXPECT_FALSE(loopUntil(*app, [&]() { return database.isOpen() || std::chrono::steady_clock::now() > deadline; }) &&
+                 database.isOpen());
+    EXPECT_EQ(errors, before);
+}
+
+namespace {
+
+const auto KeepConnected = MySqlDatabase::PingTimeout | MySqlDatabase::AutoReconnect;
+
+// Accepts connections as a TLS server and drops them during the handshake, as a server that is going down.
+class DroppingTlsServer
+{
+public:
+    DroppingTlsServer() : m_thread([this]() { run(); }) {}
+    ~DroppingTlsServer()
+    {
+        m_stop = true;
+        m_thread.join();
+    }
+
+    unsigned int port() const { return m_listener.port; }
+
+private:
+    void run()
+    {
+        std::string hello = NoTlsServer::greeting();
+        hello[4 + 1 + 13 + 4 + 9 + 1] = '\x8a';  // adds CLIENT_SSL to the high byte of the capabilities
+        while (! m_stop) {
+            pollfd entry{m_listener.socket(), POLLIN, 0};
+            if (::poll(&entry, 1, 10) <= 0) {
+                continue;
+            }
+            const int client = ::accept(m_listener.socket(), nullptr, nullptr);
+            (void) ::send(client, hello.data(), hello.size(), MSG_NOSIGNAL);
+            char request[36];
+            (void) ::recv(client, request, sizeof(request), MSG_WAITALL);
+            ::close(client);
+        }
+    }
+
+    SilentServer m_listener;
+    std::atomic<bool> m_stop{false};
+    std::thread m_thread;
+};
+
+}  // namespace
+
+TEST_F(MySqlDatabaseTest, FirstOpenIsTriedAgainUntilTheServerIsThere)
+{
+    ServerProxy proxy;
+    proxy.stop();
+    auto options = testOptions();
+    options.hostName = "127.0.0.1";
+    options.port = proxy.port;
+    MySqlDatabase database(options);
+    database.setPingInterval(20ms);
+    database.enableFeature(KeepConnected);
+    std::vector<bool> reconnecting;
+    database.errorOccurred.connect([&](const std::string&) { reconnecting.push_back(database.isReconnecting()); });
+
+    const auto result = database.open();
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_TRUE(result.error().willReconnect);
+    EXPECT_TRUE(database.isReconnecting());
+    EXPECT_EQ(reconnecting, std::vector<bool>{true});
+
+    const auto query = database.execute("SELECT 1");
+    ASSERT_TRUE(query.isErr());
+    EXPECT_TRUE(query.error().willReconnect);
+
+    proxy.start();
+    EXPECT_TRUE(loopUntil(*app, [&]() { return database.isOpen(); }));
+    EXPECT_FALSE(database.isReconnecting());
+}
+
+TEST_F(MySqlDatabaseTest, FailedOpenIsNotTriedAgainWithoutBothFeatures)
+{
+    auto options = testOptions();
+    options.hostName = "127.0.0.1";
+    options.port = 1;
+    for (const auto features : {MySqlDatabase::NoFeatures, MySqlDatabase::PingTimeout, MySqlDatabase::AutoReconnect}) {
+        MySqlDatabase database(options);
+        database.enableFeature(features);
+        const auto result = database.open();
+        ASSERT_TRUE(result.isErr());
+        EXPECT_FALSE(result.error().willReconnect) << features;
+        EXPECT_FALSE(database.isReconnecting()) << features;
+    }
+}
+
+TEST_F(MySqlDatabaseTest, DisablingAFeatureStopsTheAttempts)
+{
+    auto options = testOptions();
+    options.hostName = "127.0.0.1";
+    options.port = 1;
+    for (const auto feature : {MySqlDatabase::PingTimeout, MySqlDatabase::AutoReconnect}) {
+        MySqlDatabase database(options);
+        database.enableFeature(KeepConnected);
+        ASSERT_TRUE(database.open().error().willReconnect);
+        database.disableFeature(feature);
+        EXPECT_FALSE(database.isReconnecting()) << feature;
+    }
+}
+
+TEST_F(MySqlDatabaseTest, WrongPasswordIsNotTriedAgain)
+{
+    auto options = testOptions();
+    MySqlDatabase probe(options);
+    if (! probe.open()) {
+        GTEST_SKIP() << "MySQL test database is not available: " << probe.errorString();
+    }
+    options.password = "definitely-wrong";
+    MySqlDatabase database(options);
+    database.setPingInterval(10ms);
+    database.enableFeature(KeepConnected);
+    int errors = 0;
+    database.errorOccurred.connect([&](const std::string&) { ++errors; });
+
+    const auto result = database.open();
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().nativeCode, AccessDenied);
+    EXPECT_FALSE(result.error().willReconnect);
+    const auto deadline = std::chrono::steady_clock::now() + 100ms;
+    loopUntil(*app, [&]() { return std::chrono::steady_clock::now() > deadline; });
+    EXPECT_EQ(errors, 1);
+}
+
+TEST_F(MySqlDatabaseTest, AttemptsStopWhenTheServerRefusesTheLogin)
+{
+    unsigned int port = 0;
+    std::vector<bool> reconnecting;
+    MySqlDatabase database;
+    database.setPingInterval(20ms);
+    database.enableFeature(KeepConnected);
+    database.errorOccurred.connect([&](const std::string&) { reconnecting.push_back(database.isReconnecting()); });
+    {
+        SilentServer reserved;
+        port = reserved.port;
+    }
+    auto options = testOptions();
+    options.hostName = "127.0.0.1";
+    options.port = port;
+    database.setConnectionOptions(options);
+    ASSERT_TRUE(database.open().error().willReconnect);
+
+    // The options may change between attempts: the next one reaches a server that refuses the login.
+    NoTlsServer server;
+    options.port = server.port();
+    database.setConnectionOptions(options);
+
+    EXPECT_TRUE(loopUntil(*app, [&]() { return ! database.isReconnecting(); }));
+    EXPECT_EQ(reconnecting, (std::vector<bool>{true, false}));
+    EXPECT_EQ(database.nativeError(), AccessDenied);
+}
+
+TEST_F(MySqlDatabaseTest, AutomaticAttemptsAreBoundedWithoutAConnectTimeout)
+{
+    SilentServer silent;
+    for (const auto timeout : {0s, 1s}) {
+        auto options = testOptions();
+        options.hostName = "127.0.0.1";
+        options.port = 1;
+        options.connectTimeout = timeout;
+        MySqlDatabase database(options);
+        database.setPingInterval(10ms);
+        database.enableFeature(KeepConnected);
+        ASSERT_TRUE(database.open().error().willReconnect);
+        int errors = 0;
+        database.errorOccurred.connect([&](const std::string&) { ++errors; });
+        options.port = silent.port;  // accepts the connection and never answers
+        database.setConnectionOptions(options);
+
+        const auto start = std::chrono::steady_clock::now();
+        EXPECT_TRUE(loopUntil(*app, [&]() { return errors == 1; }));
+
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        const std::chrono::seconds expected = timeout == 0s ? 5s : timeout;
+        EXPECT_GE(elapsed, expected - 500ms);
+        EXPECT_LT(elapsed, expected + 2s);
+        EXPECT_TRUE(database.isReconnecting());
+    }
+}
+
+namespace {
+
+// Runs @p work on the owner thread of @p node and waits for it.
+void runOnOwner(Node& node, const std::function<void()>& work)
+{
+    std::promise<void> done;
+    node.ownerEventLoop()->post([&]() {
+        work();
+        done.set_value();
+    });
+    done.get_future().wait();
+}
+
+}  // namespace
+
+TEST_F(MySqlDatabaseTest, OpenConnectionIsUsableAfterMovingToAThreadPoolAndBack)
+{
+    OwnerThreadNode<MySqlDatabase> database(new MySqlDatabase(testOptions()));
+    ASSERT_TRUE(database->open()) << database->errorString();
+    const std::string connectionId = serverConnectionId(*database);
+    ASSERT_TRUE(database->execute("SET @snf_moved = 7")) << database->errorString();
+    const std::thread::id mainThread = std::this_thread::get_id();
+
+    ASSERT_TRUE(database->moveToThreadPool());
+    ASSERT_NE(database->ownerThreadId(), mainThread);
+    std::string workerId;
+    std::string variable;
+    bool prepared = false;
+    runOnOwner(*database, [&]() {
+        workerId = serverConnectionId(*database);
+        SqlQuery query(*database);
+        if (query.exec("SELECT @snf_moved") && query.next()) {
+            variable = query.value(0);
+        }
+        SqlQuery statement(*database);
+        prepared = statement.prepare("SELECT ?") && statement.bindValue(0, Variant(std::string("x"))) &&
+                   statement.exec() && statement.next();
+    });
+    EXPECT_EQ(workerId, connectionId);  // the same connection, with its session state
+    EXPECT_EQ(variable, "7");
+    EXPECT_TRUE(prepared);
+
+    ASSERT_TRUE(database->moveToThread(mainThread));
+    ASSERT_TRUE(loopUntil(*app, [&]() { return database->ownerThreadId() == mainThread; }));
+    EXPECT_EQ(serverConnectionId(*database), connectionId);
+}
+
+TEST_F(MySqlDatabaseTest, AttemptsContinueOnTheWorkerAfterMoving)
+{
+    ServerProxy proxy;
+    proxy.stop();
+    auto options = testOptions();
+    options.hostName = "127.0.0.1";
+    options.port = proxy.port;
+    std::promise<std::thread::id> connectedOn;
+    std::atomic<int> connections{0};
+    OwnerThreadNode<MySqlDatabase> database(new MySqlDatabase(options));
+    database->setPingInterval(20ms);
+    database->enableFeature(KeepConnected);
+    database->connectionChanged.connect([&](bool connected) {
+        if (connected && ++connections == 1) {
+            connectedOn.set_value(std::this_thread::get_id());
+        }
+    });
+    ASSERT_TRUE(database->open().error().willReconnect);
+
+    ASSERT_TRUE(database->moveToThreadPool());
+    const std::thread::id worker = database->ownerThreadId();
+    proxy.start();
+
+    auto connected = connectedOn.get_future();
+    ASSERT_EQ(connected.wait_for(5s), std::future_status::ready);
+    EXPECT_EQ(connected.get(), worker);
+    bool queried = false;
+    runOnOwner(*database, [&]() { queried = database->execute("SELECT 1").isOk(); });
+    EXPECT_TRUE(queried);
+}
+
+TEST_F(MySqlDatabaseTest, AttemptsContinueInATaskPoolAfterMoving)
+{
+    ServerProxy proxy;
+    proxy.stop();
+    auto options = testOptions();
+    options.hostName = "127.0.0.1";
+    options.port = proxy.port;
+    std::atomic<bool> isConnected{false};
+    PooledDatabaseHandle worker;
+    auto* database = new MySqlDatabase(options, worker.get());
+    database->setPingInterval(20ms);
+    database->enableFeature(KeepConnected);
+    database->connectionChanged.connect([&](bool connected) { isConnected = connected; });
+    ASSERT_TRUE(database->open().error().willReconnect);
+
+    ASSERT_TRUE(worker.get()->moveToTaskPool());
+    proxy.start();
+
+    EXPECT_TRUE(loopUntil(*app, [&]() { return isConnected.load(); }));
+}
+
+TEST_F(MySqlDatabaseTest, MovingRepeatedlyKeepsTheConnectionWithTheTimerRunning)
+{
+    ThreadPool threads(3);
+    const std::vector<std::thread::id> workers = threads.workerThreadIds();
+    ASSERT_EQ(workers.size(), 3U);
+    std::atomic<int> changes{0};
+    OwnerThreadNode<MySqlDatabase> database(new MySqlDatabase(testOptions()));
+    ASSERT_TRUE(database->open()) << database->errorString();
+    database->connectionChanged.connect([&](bool) { ++changes; });
+    const std::string connectionId = serverConnectionId(*database);
+    database->setPingInterval(1ms);
+    database->enableFeature(KeepConnected);
+
+    for (std::size_t i = 0; i < 150; ++i) {
+        const std::thread::id target = workers[i % workers.size()];
+        ASSERT_TRUE(database->moveToThread(target));
+        ASSERT_TRUE(loopUntil(*app, [&]() { return database->ownerThreadId() == target; }));
+    }
+
+    std::string lastId;
+    runOnOwner(*database, [&]() { lastId = serverConnectionId(*database); });
+    EXPECT_EQ(lastId, connectionId);
+    EXPECT_EQ(changes, 0);
+}
+
+TEST_F(MySqlDatabaseTest, PingTellsWhetherMoreAttemptsFollow)
+{
+    ServerProxy proxy;
+    auto options = testOptions();
+    options.hostName = "127.0.0.1";
+    options.port = proxy.port;
+    MySqlDatabase database(options);
+    ASSERT_TRUE(database.open()) << database.errorString();
+    database.enableFeature(KeepConnected);
+
+    proxy.stop();
+    const auto down = database.ping();
+    ASSERT_TRUE(down.isErr());
+    EXPECT_TRUE(down.error().willReconnect);
+
+    proxy.start();
+    ASSERT_TRUE(database.open()) << database.errorString();
+    ASSERT_TRUE(killConnection(serverConnectionId(database)));
+    const auto restored = database.ping();
+    ASSERT_TRUE(restored.isErr());
+    EXPECT_FALSE(restored.error().willReconnect);
+    EXPECT_TRUE(database.isOpen());
+}
+
+TEST_F(MySqlTlsTest, InvalidTlsSetupIsNotTriedAgain)
+{
+    auto options = testOptions();
+    options.sslMode = SslMode::VerifyCa;
+    std::vector<std::string> authorities{"", "/nonexistent/snf-tls.pem"};
+    if (! tlsFile("client-cert.pem").empty()) {
+        authorities.push_back(tlsFile("client-cert.pem"));  // not the CA of the server
+    }
+    for (const std::string& authority : authorities) {
+        options.sslCa = authority;
+        MySqlDatabase database(options);
+        database.enableFeature(KeepConnected);
+        const auto result = database.open();
+        ASSERT_TRUE(result.isErr());
+        EXPECT_EQ(result.error().nativeCode, SslConnectionError);
+        EXPECT_FALSE(result.error().willReconnect) << result.error().message;
+    }
+}
+
+TEST_F(MySqlTlsTest, ServerLostDuringTheTlsHandshakeIsTriedAgain)
+{
+    DroppingTlsServer server;
+    auto options = testOptions();
+    options.hostName = "127.0.0.1";
+    options.port = server.port();
+    options.sslMode = SslMode::Required;
+    MySqlDatabase database(options);
+    database.enableFeature(KeepConnected);
+
+    const auto result = database.open();
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().nativeCode, SslConnectionError) << result.error().message;
+    EXPECT_TRUE(result.error().willReconnect) << result.error().message;
+}
+
+TEST_F(MySqlDatabaseTest, EmptyDatabaseNameIsEmittedAsAnError)
+{
+    MySqlDatabase database;
+    int errors = 0;
+    database.errorOccurred.connect([&](const std::string&) { ++errors; });
+    EXPECT_FALSE(database.open());
+    EXPECT_EQ(errors, 1);
+}
+
+TEST_F(MySqlDatabaseTest, SlotMayDeleteTheDatabaseWhileOpenFails)
+{
+    auto options = testOptions();
+    options.hostName = "127.0.0.1";
+    options.port = 1;
+    auto* database = new MySqlDatabase(options);
+    NodePtr<MySqlDatabase> watch(database);
+    database->errorOccurred.connect([database](const std::string&) { delete database; });
+
+    const auto result = database->open();
+
+    ASSERT_TRUE(result.isErr());
+    EXPECT_EQ(result.error().code, SqlDatabase::DatabaseError::OpenFailed);
+    EXPECT_FALSE(watch);
+}
+
+TEST_F(MySqlDatabaseTest, SlotMayDeleteTheDatabaseWhenItOpens)
+{
+    auto* database = new MySqlDatabase(testOptions());
+    NodePtr<MySqlDatabase> watch(database);
+    database->connectionChanged.connect([database](bool) { delete database; });
+
+    const auto result = database->open();
+
+    if (watch) {
+        delete database;
+        GTEST_SKIP() << "MySQL test database is not available";
+    }
+    EXPECT_TRUE(result.isErr());  // nothing is left open
+}
+
+TEST_F(MySqlDatabaseTest, SlotMayDeleteTheDatabaseWhenPingFindsALostConnection)
+{
+    for (const bool fromError : {false, true}) {
+        auto* database = new MySqlDatabase(testOptions());
+        NodePtr<MySqlDatabase> watch(database);
+        std::string skipReason;
+        if (! openAndKill(*database, skipReason)) {
+            delete database;
+            GTEST_SKIP() << skipReason;
+        }
+        if (fromError) {
+            database->errorOccurred.connect([database](const std::string&) { delete database; });
+        } else {
+            database->connectionChanged.connect([database](bool) { delete database; });
+        }
+
+        EXPECT_TRUE(database->ping().isErr());
+        EXPECT_FALSE(watch);
+    }
+}
+
+TEST_F(MySqlDatabaseTest, SlotMayDeleteTheDatabaseWhenThePingTimerFails)
+{
+    auto* database = new MySqlDatabase(testOptions());
+    NodePtr<MySqlDatabase> watch(database);
+    std::string skipReason;
+    if (! openAndKill(*database, skipReason)) {
+        delete database;
+        GTEST_SKIP() << skipReason;
+    }
+    database->errorOccurred.connect([database](const std::string&) { delete database; });
+    database->setPingInterval(10ms);
+    database->enableFeature(MySqlDatabase::PingTimeout | MySqlDatabase::AutoReconnect);
+
+    EXPECT_TRUE(loopUntil(*app, [&]() { return ! watch; }));
+}
+
+TEST_F(MySqlDatabaseTest, SlotMayCloseTheDatabaseToCancelTheReconnection)
+{
+    MySqlDatabase database(testOptions());
+    std::string skipReason;
+    if (! openAndKill(database, skipReason)) {
+        GTEST_SKIP() << skipReason;
+    }
+    database.enableFeature(MySqlDatabase::AutoReconnect);
+    database.errorOccurred.connect([&](const std::string&) { database.close(); });
+
+    EXPECT_FALSE(database.ping());
+    EXPECT_FALSE(database.isOpen());
+}
+
+TEST_F(MySqlDatabaseTest, QueryMayOutliveItsDatabase)
+{
+    auto database = std::make_unique<MySqlDatabase>(testOptions());
+    ASSERT_TRUE(database->open()) << database->errorString();
+    SqlQuery text(*database);
+    ASSERT_TRUE(text.exec("SELECT 1")) << text.errorString();
+    SqlQuery prepared(*database);
+    ASSERT_TRUE(prepared.prepare("SELECT 1")) << prepared.errorString();
+    ASSERT_TRUE(prepared.exec()) << prepared.errorString();
+
+    database.reset();
+
+    EXPECT_FALSE(prepared.next());
+    EXPECT_FALSE(prepared.exec());
+    EXPECT_FALSE(text.exec("SELECT 1"));
+    EXPECT_EQ(text.lastError(), SqlDatabase::DatabaseError::InvalidOperation);
+}
+
+TEST_F(MySqlTlsTest, MissingCaDoesNotFallBackToAConnectionWithoutTls)
+{
+    for (const SslMode mode : {SslMode::Default, SslMode::Preferred}) {
+        auto options = testOptions();
+        options.sslMode = mode;
+        options.sslCa = "/nonexistent/snf-tls.pem";
+        MySqlDatabase database(options);
+        EXPECT_FALSE(database.open()) << static_cast<int>(mode) << " cipher: " << tlsCipher(database);
+    }
 }

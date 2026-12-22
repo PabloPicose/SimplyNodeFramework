@@ -81,6 +81,8 @@ if(SNF_ENABLE_MYSQL)
     foreach(_snf_mysql_pc mysqlclient libmariadb mariadb)
         pkg_check_modules(MYSQLCLIENT IMPORTED_TARGET ${_snf_mysql_pc})
         if(MYSQLCLIENT_FOUND)
+            # For SNFDatabaseConfig.cmake: whoever uses the installed library needs the same client library.
+            set(SNF_MYSQL_PC_MODULE "${_snf_mysql_pc}" CACHE INTERNAL "pkg-config module of the MySQL client library")
             break()
         endif()
     endforeach()

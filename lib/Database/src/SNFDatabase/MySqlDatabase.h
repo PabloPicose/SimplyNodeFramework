@@ -26,7 +26,12 @@ class MySqlQueryDriver;
  * @brief SQL database connection backed by libmysqlclient.
  *
  * It can be moved to a ThreadPool worker, or to a TaskPool as a child of a
- * PooledNode; an active ping timer moves with it.
+ * PooledNode. The open connection, the ping timer and the attempts to reconnect
+ * move with it, and its signals are then emitted on the new owner.
+ *
+ * As with any Node, use it only on its owner once it has moved: that includes
+ * isOpen(), isReconnecting() and the destructor. Destroy its SqlQuery objects
+ * before moving it, and do not move it from a slot of its own signals.
  */
 class MySqlDatabase : public SqlDatabase
 {
@@ -42,21 +47,52 @@ public:
     enum FeatureFlag : std::uint32_t {
         NoFeatures = 0,          /**< No optional features are enabled. */
         PingTimeout = 1U << 0,   /**< Enables periodic ping checks to verify the connection status. */
-        AutoReconnect = 1U << 1, /**< Enables automatic reconnection if the connection is lost. */
+        /** Reconnects once if the connection is lost. With PingTimeout, it also keeps trying after a failed attempt or
+            a failed open(), see isReconnecting(). Each attempt blocks
+            the owner thread for up to `connectTimeout`, or 5 seconds if it is zero. If that thread cannot wait, move
+            the database to a ThreadPool worker or use SqlConnectionPool. */
+        AutoReconnect = 1U << 1,
     };
 
     using FeatureFlags = std::uint32_t;
 
+    /**
+     * @enum SslMode
+     * @brief TLS policy of the connection. The values match the `ssl-mode` values of the MySQL client.
+     *
+     * Only `VerifyCa` and `VerifyIdentity` check the server certificate, and both need `sslCa` or `sslCaPath`.
+     * Any value other than `Default` needs a client library with `MYSQL_OPT_SSL_MODE`. MariaDB Connector/C does not
+     * have it, so `open()` fails there.
+     */
+    enum class SslMode {
+        Default,        /**< The option is not passed: the client library decides. */
+        Disabled,       /**< Never use TLS. */
+        Preferred,      /**< Use TLS if the server supports it, otherwise connect without it. */
+        Required,       /**< Fail if the server does not support TLS. */
+        VerifyCa,       /**< As `Required`, and the server certificate must be signed by a trusted CA. */
+        VerifyIdentity, /**< As `VerifyCa`, and the certificate must match the host name. */
+    };
+
     struct ConnectionOptions {
+        /// The client library uses the Unix socket, not `port`, for "localhost".
         std::string hostName = "127.0.0.1";
         unsigned int port = 3306;
         std::string databaseName;
         std::string userName;
         std::string password;
-        /// Timeouts passed to the client library. Zero keeps the library default.
+        /// Timeouts passed to the client library. Zero keeps the library default, except that the automatic attempts
+        /// to reconnect then use a connectTimeout of 5 seconds.
         std::chrono::seconds connectTimeout{0};
         std::chrono::seconds readTimeout{0};
         std::chrono::seconds writeTimeout{0};
+        /// TLS options passed to the client library. An empty string is not passed.
+        /// The files and the ciphers do not make TLS mandatory: set `sslMode` for that.
+        SslMode sslMode = SslMode::Default;
+        std::string sslCa;      ///< File with the trusted CA certificates (PEM).
+        std::string sslCaPath;  ///< Directory with the trusted CA certificates (PEM).
+        std::string sslCert;    ///< File with the client certificate (PEM).
+        std::string sslKey;     ///< File with the client private key (PEM).
+        std::string sslCipher;  ///< Allowed ciphers up to TLS 1.2, in OpenSSL format.
     };
 
     explicit MySqlDatabase(Node* parent = nullptr);
@@ -220,8 +256,9 @@ public:
      * If the connection is already open, it will verify the connection status.
      *
      * @return `Ok` if the connection is open, or an `Error` with code `OpenFailed` (empty database name, the client
-     *         could not be initialised, or the server refused; `nativeCode` is `mysql_errno()`). A failure is
-     *         also emitted through `errorOccurred`.
+     *         could not be initialised, the client library does not accept a TLS option, or the server refused;
+     *         `nativeCode` is `mysql_errno()`). `willReconnect` tells whether the database keeps trying by itself.
+     *         A failure is also emitted through `errorOccurred`.
      */
     Result<void, Error> open() override;
 
@@ -238,6 +275,19 @@ public:
      * @return True if the connection is open, false otherwise.
      */
     bool isOpen() const noexcept override;
+
+    /**
+     * @brief Tells whether the database is closed and will try to connect again by itself.
+     *
+     * It needs `AutoReconnect`, and `PingTimeout` to try more than once. Only failures that can go away are tried
+     * again: the server is unreachable, shutting down, not ready or out of connections. A refused login, an invalid
+     * certificate or a wrong option stops the attempts until open() is called. close() also stops them.
+     *
+     * The wait starts at pingInterval() and doubles up to 30 seconds, or pingInterval() if it is longer.
+     * `errorOccurred` is emitted when the error changes or when the attempts stop, not for each attempt. A slot can
+     * call this method to tell both cases apart. `connectionChanged` tells when the connection is back.
+     */
+    bool isReconnecting() const noexcept override;
     bool rollbackIfInTransaction() override;
 
     /**
@@ -246,7 +296,8 @@ public:
      * This method checks the connection status by sending a ping to the database server.
      *
      * @return `Ok` if the server answered, or an `Error`: `InvalidOperation` if the database is not open,
-     *         `OpenFailed` if the connection was lost and could not be restored (`nativeCode` is `mysql_errno()`).
+     *         `OpenFailed` if the connection was lost (`nativeCode` is `mysql_errno()`). It is an error also if
+     *         `AutoReconnect` opened a new connection, because the session state is lost: check `isOpen()`.
      */
     Result<void, Error> ping();
 
@@ -260,6 +311,10 @@ private:
     friend class MySqlQueryDriver;
 
     void* handle() const noexcept;
+    Result<void, Error> tryOpen(std::chrono::seconds connectTimeout);
+    Result<void, Error> reconnect();
+    void resetRetries();
+    Result<void, Error> failOpen(const std::string& message, int nativeCode = 0);
     void closeHandle(bool emitSignal);
     void configurePingTimer();
     void onPingTimeout();
@@ -273,6 +328,9 @@ private:
     Timer* m_pingTimer = nullptr;
     Timer::Duration m_pingInterval{std::chrono::milliseconds(30000)};
     FeatureFlags m_featureFlags = NoFeatures;
+    bool m_reconnecting = false;     ///< Closed, and another attempt to connect will follow.
+    Timer::Duration m_retryDelay{};  ///< Wait before the next attempt. Zero before the first failure.
+    int m_reportedError = 0;         ///< Native code of the last failed attempt that was emitted.
 };
 
 inline MySqlDatabase::FeatureFlags operator|(MySqlDatabase::FeatureFlag lhs, MySqlDatabase::FeatureFlag rhs)

@@ -1,11 +1,10 @@
 #include "SNFDatabase/MySqlDatabase.h"
 
-#include "SNFCore/NodePtr.h"
-#include "SNFDatabase/SqlQuery.h"
-
 #include <mysql/errmsg.h>
 #include <mysql/mysql.h>
+#include <mysql/mysqld_error.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -14,6 +13,9 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+#include "SNFCore/NodePtr.h"
+#include "SNFDatabase/SqlQuery.h"
 
 namespace snf {
 
@@ -31,10 +33,102 @@ std::string mysqlError(MYSQL* handle, const char* fallback)
         : std::string(fallback != nullptr ? fallback : "MySQL error");
 }
 
+// ER_CLIENT_INTERACTION_TIMEOUT: MySQL 8.0.24 and later send it before closing a connection idle for wait_timeout.
+// MariaDB Connector/C does not define it.
+constexpr unsigned int ClientInteractionTimeout = 4031;
+constexpr unsigned int ServerOfflineMode = 3032;  // ER_SERVER_OFFLINE_MODE, not in MariaDB either
+
+constexpr Timer::Duration MaxRetryDelay = std::chrono::seconds(30);
+constexpr std::chrono::seconds DefaultReconnectTimeout{5};
+
 bool isConnectionError(unsigned int error)
 {
-    return error == CR_SERVER_GONE_ERROR || error == CR_SERVER_LOST || error == CR_CONN_HOST_ERROR
-        || error == CR_CONNECTION_ERROR;
+    return error == CR_SERVER_GONE_ERROR || error == CR_SERVER_LOST || error == CR_CONN_HOST_ERROR ||
+           error == CR_CONNECTION_ERROR || error == CR_SERVER_LOST_EXTENDED || error == ClientInteractionTimeout;
+}
+
+bool setSslMode(MYSQL* database, MySqlDatabase::SslMode mode)
+{
+#ifdef MARIADB_BASE_VERSION
+    // MariaDB Connector/C has no MYSQL_OPT_SSL_MODE.
+    (void) database;
+    return mode == MySqlDatabase::SslMode::Default;
+#else
+    unsigned int value = 0;
+    switch (mode) {
+    case MySqlDatabase::SslMode::Default:
+        return true;
+    case MySqlDatabase::SslMode::Disabled:
+        value = SSL_MODE_DISABLED;
+        break;
+    case MySqlDatabase::SslMode::Preferred:
+        value = SSL_MODE_PREFERRED;
+        break;
+    case MySqlDatabase::SslMode::Required:
+        value = SSL_MODE_REQUIRED;
+        break;
+    case MySqlDatabase::SslMode::VerifyCa:
+        value = SSL_MODE_VERIFY_CA;
+        break;
+    case MySqlDatabase::SslMode::VerifyIdentity:
+        value = SSL_MODE_VERIFY_IDENTITY;
+        break;
+    }
+    // libmysqlclient accepts 0 without an error, so a value outside the enumeration must be rejected here.
+    return value != 0 && mysql_options(database, MYSQL_OPT_SSL_MODE, &value) == 0;
+#endif
+}
+
+// Returns the name of the first option that the client library does not accept, or nullptr.
+const char* setSslOptions(MYSQL* database, const MySqlDatabase::ConnectionOptions& options)
+{
+    if (! setSslMode(database, options.sslMode)) {
+        return "MYSQL_OPT_SSL_MODE";
+    }
+
+    struct Option {
+        mysql_option id;
+        const char* name;
+        const std::string& value;
+    };
+    for (const Option& option : {
+             Option{MYSQL_OPT_SSL_CA, "MYSQL_OPT_SSL_CA", options.sslCa},
+             Option{MYSQL_OPT_SSL_CAPATH, "MYSQL_OPT_SSL_CAPATH", options.sslCaPath},
+             Option{MYSQL_OPT_SSL_CERT, "MYSQL_OPT_SSL_CERT", options.sslCert},
+             Option{MYSQL_OPT_SSL_KEY, "MYSQL_OPT_SSL_KEY", options.sslKey},
+             Option{MYSQL_OPT_SSL_CIPHER, "MYSQL_OPT_SSL_CIPHER", options.sslCipher},
+         }) {
+        if (! option.value.empty() && mysql_options(database, option.id, option.value.c_str()) != 0) {
+            return option.name;
+        }
+    }
+    return nullptr;
+}
+
+// True if trying to connect again later can work without changing any option.
+bool isTemporaryOpenError(unsigned int error, const std::string& message)
+{
+    switch (error) {
+    case CR_CONNECTION_ERROR:
+    case CR_CONN_HOST_ERROR:
+    case CR_UNKNOWN_HOST:  // the DNS may not be ready, as when a machine starts
+    case CR_SERVER_GONE_ERROR:
+    case CR_SERVER_LOST:
+    case CR_SERVER_LOST_EXTENDED:
+    case ER_CON_COUNT_ERROR:
+    case ER_UNKNOWN_COM_ERROR:  // a Galera node that is not synchronized answers this
+    case ER_SERVER_SHUTDOWN:
+    case ER_TOO_MANY_USER_CONNECTIONS:
+    case ER_USER_LIMIT_REACHED:
+    case ServerOfflineMode:
+        return true;
+    case CR_SSL_CONNECTION_ERROR:
+        // The same code covers a bad certificate and a server that goes away during the TLS handshake. For the
+        // second, OpenSSL reports an end of file or, with no error of its own, the library number 0.
+        return message.find("unexpected eof") != std::string::npos || message.find("lib(0)") != std::string::npos;
+    default:
+        return false;
+    }
 }
 
 Variant valueToVariant(enum enum_field_types type, const std::string& text)
@@ -114,10 +208,7 @@ struct ColumnBuffer {
 class MySqlQueryDriver final : public SqlQueryDriver
 {
 public:
-    explicit MySqlQueryDriver(MySqlDatabase& database)
-        : m_database(database)
-    {
-    }
+    explicit MySqlQueryDriver(MySqlDatabase& database) : m_database(&database) {}
 
     ~MySqlQueryDriver() override { discard(); }
 
@@ -126,7 +217,7 @@ public:
         discard();
         clearError();
 
-        MYSQL* database = static_cast<MYSQL*>(m_database.handle());
+        MYSQL* database = m_database ? static_cast<MYSQL*>(m_database->handle()) : nullptr;
         if (database == nullptr) {
             setError(SqlDatabase::DatabaseError::InvalidOperation, "MySQL database is not open");
             return false;
@@ -136,16 +227,14 @@ public:
             return connectionFailure(database, "MySQL query failed");
         }
 
-        if (mysql_field_count(database) == 0) {
-            return true;
+        if (mysql_field_count(database) != 0) {
+            m_result = mysql_store_result(database);
+            if (m_result == nullptr) {
+                return connectionFailure(database, "Failed to store MySQL result");
+            }
         }
 
-        m_result = mysql_store_result(database);
-        if (m_result == nullptr) {
-            return connectionFailure(database, "Failed to store MySQL result");
-        }
-
-        return true;
+        return drainExtraResults(database);
     }
 
     bool prepare(const std::string& sql) override
@@ -153,7 +242,7 @@ public:
         discard();
         clearError();
 
-        MYSQL* database = static_cast<MYSQL*>(m_database.handle());
+        MYSQL* database = m_database ? static_cast<MYSQL*>(m_database->handle()) : nullptr;
         if (database == nullptr) {
             setError(SqlDatabase::DatabaseError::InvalidOperation, "MySQL database is not open");
             return false;
@@ -163,7 +252,7 @@ public:
         if (m_statement == nullptr) {
             return connectionFailure(database, "Failed to initialize MySQL statement");
         }
-        m_connectionId = m_database.m_connectionId;
+        m_connectionId = m_database->m_connectionId;
 
         if (mysql_stmt_prepare(m_statement, sql.data(), static_cast<unsigned long>(sql.size())) != 0) {
             statementFailure("Failed to prepare MySQL statement");
@@ -327,6 +416,25 @@ public:
     int nativeError() const noexcept override { return m_nativeError; }
 
 private:
+    // CALL returns more results after the first one. Until they are read, the connection rejects any other query.
+    bool drainExtraResults(MYSQL* database)
+    {
+        int status = 0;
+        while ((status = mysql_next_result(database)) == 0) {
+            MYSQL_RES* extra = mysql_store_result(database);
+            if (extra == nullptr && mysql_field_count(database) != 0) {
+                status = 1;
+                break;
+            }
+            mysql_free_result(extra);
+        }
+        if (status > 0) {
+            finish();
+            return connectionFailure(database, "Failed to read the MySQL results");
+        }
+        return true;
+    }
+
     static void bindParameter(const Variant& value, MYSQL_BIND& bind, ParameterBuffer& buffer)
     {
         switch (value.type()) {
@@ -490,7 +598,8 @@ private:
     // A statement is detached from the server once its connection is closed.
     bool statementConnected() const
     {
-        return m_statement != nullptr && m_database.isOpen() && m_connectionId == m_database.m_connectionId;
+        return m_statement != nullptr && m_database && m_database->isOpen() &&
+               m_connectionId == m_database->m_connectionId;
     }
 
     bool connectionFailure(MYSQL* database, const char* fallback)
@@ -508,8 +617,8 @@ private:
     bool failure(unsigned int error, const std::string& message)
     {
         setError(SqlDatabase::DatabaseError::QueryFailed, message, static_cast<int>(error));
-        if (isConnectionError(error)) {
-            m_database.handleConnectionLost(message);
+        if (m_database && isConnectionError(error)) {
+            m_database->handleConnectionLost(message);
         }
         return false;
     }
@@ -539,7 +648,7 @@ private:
     }
 
 private:
-    MySqlDatabase& m_database;
+    NodePtr<MySqlDatabase> m_database;  ///< Null once the database is deleted, also by one of its slots.
     MYSQL_RES* m_result = nullptr;  ///< Stored result, or result metadata of a prepared statement.
     MYSQL_STMT* m_statement = nullptr;
     bool m_executed = false;  ///< The current result belongs to m_statement.
@@ -667,6 +776,9 @@ void MySqlDatabase::setPingInterval(Timer::Duration interval)
     }
 
     m_pingInterval = interval;
+    if (m_reconnecting) {
+        m_retryDelay = interval;
+    }
     configurePingTimer();
 }
 
@@ -678,6 +790,9 @@ Timer::Duration MySqlDatabase::pingInterval() const noexcept
 void MySqlDatabase::setFeatureFlags(FeatureFlags flags)
 {
     m_featureFlags = flags;
+    if (! hasFeature(AutoReconnect) || ! hasFeature(PingTimeout)) {
+        m_reconnecting = false;
+    }
     configurePingTimer();
 }
 
@@ -703,6 +818,27 @@ bool MySqlDatabase::testFeature(FeatureFlag feature) const noexcept
 
 Result<void, SqlDatabase::Error> MySqlDatabase::open()
 {
+    resetRetries();
+    return tryOpen(m_options.connectTimeout);
+}
+
+Result<void, SqlDatabase::Error> MySqlDatabase::reconnect()
+{
+    // Nobody asked for this attempt now, so it must not block the thread for as long as the library wants.
+    const bool isSet = m_options.connectTimeout > std::chrono::seconds::zero();
+    return tryOpen(isSet ? m_options.connectTimeout : DefaultReconnectTimeout);
+}
+
+void MySqlDatabase::resetRetries()
+{
+    m_retryDelay = Timer::Duration::zero();
+    m_reportedError = 0;
+}
+
+Result<void, SqlDatabase::Error> MySqlDatabase::tryOpen(std::chrono::seconds connectTimeout)
+{
+    NodePtr<MySqlDatabase> self(this);
+
     if (isOpen()) {
         MYSQL* database = static_cast<MYSQL*>(handle());
         if (database != nullptr && mysql_ping(database) == 0) {
@@ -712,14 +848,18 @@ Result<void, SqlDatabase::Error> MySqlDatabase::open()
         }
 
         const std::string message = mysqlError(database, "MySQL ping failed");
-        setError(DatabaseError::OpenFailed, message, database != nullptr ? static_cast<int>(mysql_errno(database)) : 0);
+        auto result =
+            fail(DatabaseError::OpenFailed, message, database != nullptr ? static_cast<int>(mysql_errno(database)) : 0);
         closeHandle(true);
+        if (! self) {
+            return result;
+        }
     }
 
     closeHandle(false);
 
     if (m_options.databaseName.empty()) {
-        return fail(DatabaseError::OpenFailed, "MySQL database name is empty");
+        return failOpen("MySQL database name is empty");
     }
 
     // mysql_init() initializes the library on first use, but that is not thread-safe.
@@ -728,8 +868,7 @@ Result<void, SqlDatabase::Error> MySqlDatabase::open()
 
     MYSQL* database = mysql_init(nullptr);
     if (database == nullptr) {
-        errorOccurred.emit("Failed to initialize MySQL connection");
-        return fail(DatabaseError::OpenFailed, "Failed to initialize MySQL connection");
+        return failOpen("Failed to initialize MySQL connection");
     }
 
     const bool reconnect = false;
@@ -741,9 +880,16 @@ Result<void, SqlDatabase::Error> MySqlDatabase::open()
             mysql_options(database, option, &seconds);
         }
     };
-    setTimeout(MYSQL_OPT_CONNECT_TIMEOUT, m_options.connectTimeout);
+    setTimeout(MYSQL_OPT_CONNECT_TIMEOUT, connectTimeout);
     setTimeout(MYSQL_OPT_READ_TIMEOUT, m_options.readTimeout);
     setTimeout(MYSQL_OPT_WRITE_TIMEOUT, m_options.writeTimeout);
+
+    if (const char* rejected = setSslOptions(database, m_options)) {
+        const std::string message = std::string("The MySQL client library does not accept the option ") + rejected;
+        const int nativeCode = static_cast<int>(mysql_errno(database));
+        mysql_close(database);
+        return failOpen(message, nativeCode);
+    }
 
     if (mysql_real_connect(database,
                            m_options.hostName.c_str(),
@@ -758,22 +904,53 @@ Result<void, SqlDatabase::Error> MySqlDatabase::open()
         const std::string message = mysqlError(database, "Failed to open MySQL database");
         const int nativeCode = static_cast<int>(mysql_errno(database));
         mysql_close(database);
-        errorOccurred.emit(message);
-        return fail(DatabaseError::OpenFailed, message, nativeCode);
+        return failOpen(message, nativeCode);
     }
 
-    mysql_set_character_set(database, "utf8mb4");
+    // Without it, text would be stored and read in another encoding with no error.
+    if (mysql_set_character_set(database, "utf8mb4") != 0) {
+        const std::string message = mysqlError(database, "Failed to set the utf8mb4 character set");
+        const int nativeCode = static_cast<int>(mysql_errno(database));
+        mysql_close(database);
+        return failOpen(message, nativeCode);
+    }
 
     m_handle = database;
     ++m_connectionId;
+    m_reconnecting = false;
+    resetRetries();
     clearError();
-    connectionChanged.emit(true);
     configurePingTimer();
+    connectionChanged.emit(true);
+    if (! self) {
+        return Result<void, Error>::err(
+            Error{DatabaseError::OpenFailed, 0, "The MySQL database was deleted while it opened"});
+    }
     return Result<void, Error>::ok();
+}
+
+Result<void, SqlDatabase::Error> MySqlDatabase::failOpen(const std::string& message, int nativeCode)
+{
+    m_reconnecting = hasFeature(AutoReconnect) && hasFeature(PingTimeout) &&
+                     isTemporaryOpenError(static_cast<unsigned int>(nativeCode), message);
+    if (m_reconnecting) {
+        const Timer::Duration limit = std::max(m_pingInterval, MaxRetryDelay);
+        m_retryDelay = m_retryDelay == Timer::Duration::zero() ? m_pingInterval : std::min(m_retryDelay * 2, limit);
+    }
+    configurePingTimer();
+
+    // Recorded before the signal: a slot may delete the database.
+    auto result = fail(DatabaseError::OpenFailed, message, nativeCode);
+    if (! m_reconnecting || nativeCode != m_reportedError) {
+        m_reportedError = nativeCode;
+        errorOccurred.emit(message);
+    }
+    return result;
 }
 
 void MySqlDatabase::close()
 {
+    m_reconnecting = false;
     if (m_pingTimer != nullptr) {
         m_pingTimer->stop();
     }
@@ -784,6 +961,8 @@ bool MySqlDatabase::isOpen() const noexcept
 {
     return m_handle != nullptr;
 }
+
+bool MySqlDatabase::isReconnecting() const noexcept { return m_reconnecting; }
 
 bool MySqlDatabase::rollbackIfInTransaction()
 {
@@ -810,7 +989,12 @@ Result<void, SqlDatabase::Error> MySqlDatabase::ping()
 
     const std::string message = mysqlError(database, "MySQL ping failed");
     const int nativeCode = static_cast<int>(mysql_errno(database));
+    NodePtr<MySqlDatabase> self(this);
     handleConnectionLost(message);
+    if (! self) {
+        return Result<void, Error>::err(Error{DatabaseError::OpenFailed, nativeCode, message});
+    }
+    // After the attempt to reconnect, so that the error tells whether more will follow.
     return fail(DatabaseError::OpenFailed, message, nativeCode);
 }
 
@@ -843,12 +1027,12 @@ void MySqlDatabase::configurePingTimer()
         return;
     }
 
-    if (! isOpen() || ! hasFeature(PingTimeout)) {
+    if (! hasFeature(PingTimeout) || (! isOpen() && ! m_reconnecting)) {
         m_pingTimer->stop();
         return;
     }
 
-    m_pingTimer->setInterval(m_pingInterval);
+    m_pingTimer->setInterval(isOpen() ? m_pingInterval : m_retryDelay);
     if (! m_pingTimer->isActive()) {
         m_pingTimer->start();
     }
@@ -856,6 +1040,11 @@ void MySqlDatabase::configurePingTimer()
 
 void MySqlDatabase::onPingTimeout()
 {
+    if (m_reconnecting) {
+        (void) reconnect();  // sets the timer for the next attempt, if there is one
+        return;
+    }
+
     if (! hasFeature(PingTimeout) || ! isOpen()) {
         configurePingTimer();
         return;
@@ -866,18 +1055,23 @@ void MySqlDatabase::onPingTimeout()
 
 void MySqlDatabase::handleConnectionLost(std::string errorString)
 {
+    // A slot may delete the database: never touch `this` after a signal without checking.
+    NodePtr<MySqlDatabase> self(this);
     const bool wasOpen = isOpen();
     if (m_pingTimer != nullptr) {
         m_pingTimer->stop();
     }
+    resetRetries();
+    m_reconnecting = hasFeature(AutoReconnect);
     closeHandle(wasOpen);
-    const bool reconnect = hasFeature(AutoReconnect);
-    NodePtr<MySqlDatabase> self(this);
+    if (! self) {
+        return;
+    }
     errorOccurred.emit(errorString);
 
-    // A slot may have deleted the database: never touch `this` without checking.
-    if (reconnect && self) {
-        (void) open();  // a failure is reported through errorOccurred
+    // A slot may also have called close(), which cancels the reconnection.
+    if (self && m_reconnecting) {
+        (void) reconnect();  // a failure is reported through errorOccurred
     }
 }
 

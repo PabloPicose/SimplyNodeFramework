@@ -44,6 +44,8 @@ public:
         DatabaseError code = DatabaseError::NoError;
         int nativeCode = 0;
         std::string message;
+        /// The database is closed and keeps trying to reconnect by itself. False if someone must act: call open().
+        bool willReconnect = false;
     };
 
     explicit SqlDatabase(Node* parent = nullptr);
@@ -72,6 +74,13 @@ public:
      * @return True if the connection is open, false otherwise.
      */
     virtual bool isOpen() const noexcept = 0;
+
+    /**
+     * @brief Tells whether the database is closed and will try to connect again by itself.
+     *
+     * Always false in a database without automatic reconnection. See MySqlDatabase::AutoReconnect.
+     */
+    virtual bool isReconnecting() const noexcept;
 
     /**
      * @brief Executes an SQL query.

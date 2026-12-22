@@ -27,6 +27,8 @@ Result<void, SqlDatabase::Error> SqlDatabase::execute(const std::string& sql)
     return result;
 }
 
+bool SqlDatabase::isReconnecting() const noexcept { return false; }
+
 bool SqlDatabase::rollbackIfInTransaction()
 {
     return true;
@@ -65,7 +67,7 @@ void SqlDatabase::setError(DatabaseError error, std::string errorString, int nat
 Result<void, SqlDatabase::Error> SqlDatabase::fail(DatabaseError error, std::string message, int nativeCode) const
 {
     setError(error, message, nativeCode);
-    return Result<void, Error>::err(Error{error, nativeCode, std::move(message)});
+    return Result<void, Error>::err(Error{error, nativeCode, std::move(message), isReconnecting()});
 }
 
 }  // namespace snf

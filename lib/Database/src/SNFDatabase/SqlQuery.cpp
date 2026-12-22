@@ -185,7 +185,9 @@ void SqlQuery::setError(SqlDatabase::DatabaseError error, std::string errorStrin
 Result<void, SqlDatabase::Error> SqlQuery::fail(SqlDatabase::DatabaseError error, std::string message, int nativeCode)
 {
     setError(error, message, nativeCode);
-    return Result<void, SqlDatabase::Error>::err(SqlDatabase::Error{error, nativeCode, std::move(message)});
+    const bool willReconnect = m_database && m_database->isReconnecting();
+    return Result<void, SqlDatabase::Error>::err(
+        SqlDatabase::Error{error, nativeCode, std::move(message), willReconnect});
 }
 
 Result<void, SqlDatabase::Error> SqlQuery::failFromDriver()
