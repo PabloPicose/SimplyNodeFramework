@@ -17,6 +17,7 @@
 #include "SNFCore/Application.h"
 #include "SNFCore/EventLoop.h"
 #include "SNFCore/Executor.h"
+#include "SNFCore/TaskPool.h"
 #include "SNFCore/TempFile.h"
 #include "SNFCore/Timer.h"
 #include "SNFDatabase/SqlConnectionPool.h"
@@ -739,6 +740,74 @@ TEST_F(SqlConnectionPoolTest, SeveralThreadsCanWaitForIdle)
     gate.open.set_value();
     for (std::future<bool>& waiter : waiters) {
         EXPECT_TRUE(waiter.get());
+    }
+}
+
+TEST_F(SqlConnectionPoolTest, WaitForIdleCoversAReceiverInATaskPool)
+{
+    SqlConnectionPool pool(factory(), {4, 0});
+    PooledDatabaseHandle handle;
+    auto* node = handle.get();
+    ASSERT_TRUE(node->moveToTaskPool());
+
+    for (int round = 1; round <= 200; ++round) {
+        std::atomic<int> received{0};
+        std::atomic<int> offOwner{0};
+        for (int i = 0; i < 4; ++i) {
+            ASSERT_TRUE(pool.submit(
+                node,
+                [](SqlDatabase&) {},
+                [&, node](SqlPoolResult<void>) {
+                    offOwner += node->ownerExecutor()->isCurrent() ? 0 : 1;
+                    ++received;
+                }));
+        }
+        ASSERT_TRUE(pool.waitForIdle(5s));
+
+        // Behind the results in the strand.
+        int seen = -1;
+        ASSERT_TRUE(handle.run([&]() { seen = received; }));
+        ASSERT_EQ(seen, 4) << "round " << round;
+        ASSERT_EQ(offOwner.load(), 0);
+    }
+}
+
+TEST_F(SqlConnectionPoolTest, ResultsFollowAReceiverMovedAroundWaitForIdle)
+{
+    for (const bool moveWhileRunning : {true, false}) {
+        SCOPED_TRACE(moveWhileRunning ? "moved while the jobs run" : "moved with the results posted");
+        SqlConnectionPool pool(factory(), {1, 0});
+        PooledDatabaseHandle handle;
+        auto* node = handle.get();
+        Gate gate;
+        std::vector<int> received;  // only touched in the strand
+        std::atomic<int> offOwner{0};
+        for (int i = 0; i < 5; ++i) {
+            ASSERT_TRUE(pool.submit(
+                node,
+                [i, opened = gate.opened](SqlDatabase&) {
+                    opened.wait();
+                    return i;
+                },
+                [&, node](SqlPoolResult<int> result) {
+                    offOwner += TaskPool::isWorkerThread() && node->ownerExecutor()->isCurrent() ? 0 : 1;
+                    received.push_back(result.value());
+                }));
+        }
+
+        if (moveWhileRunning) {
+            ASSERT_TRUE(node->moveToTaskPool());
+        }
+        gate.open.set_value();
+        ASSERT_TRUE(pool.waitForIdle(5s));
+        if (! moveWhileRunning) {
+            ASSERT_TRUE(node->moveToTaskPool());  // main has not run its loop: nothing delivered yet
+        }
+
+        std::vector<int> seen;
+        ASSERT_TRUE(handle.run([&]() { seen = received; }));
+        EXPECT_EQ(seen, (std::vector<int>{0, 1, 2, 3, 4}));
+        EXPECT_EQ(offOwner.load(), 0);
     }
 }
 

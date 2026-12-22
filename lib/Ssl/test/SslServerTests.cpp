@@ -1,8 +1,13 @@
 #include <SNFCore/Application.h>
 #include <SNFCore/EventLoop.h>
+#include <SNFCore/Executor.h>
+#include <SNFCore/PooledNode.h>
+#include <SNFCore/TaskPool.h>
+#include <SNFCore/ThreadPool.h>
 #include <SNFSsl/SslServer.h>
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <memory>
@@ -349,4 +354,72 @@ TEST_F(SslServerFixture, startsServerEncryptionOnAnOpenConnection)
     client->write(std::string("hidden"));
     ASSERT_TRUE(pumpUntil([&]() { return received == "hidden"; })) << clientError;
     upgraded.reset();
+}
+
+TEST_F(SslServerFixture, handshakesInProgressMoveWithTheServer)
+{
+    constexpr int kClients = 8;
+    class Holder final : public PooledNode
+    {
+    };
+
+    for (const bool toTaskPool : {true, false}) {
+        SCOPED_TRACE(toTaskPool ? "TaskPool" : "Thread");
+        TaskPool tasks(2);
+        ThreadPool threads(1);
+        std::atomic<int> started{0};
+        std::atomic<int> delivered{0};
+        std::atomic<int> offOwner{0};
+
+        auto* holder = new Holder();
+        auto* moved = new SslServer(holder);
+        moved->setSslConfiguration(serverConfiguration(pki().leaf));
+        moved->setMaxPendingConnections(2);  // the other clients wait for a free slot, in the new owner
+        moved->startedEncryptionHandshake.connect([&started](SslSocket*) { ++started; });
+        moved->newConnection.connect([&, moved]() {
+            offOwner += moved->ownerExecutor()->isCurrent() ? 0 : 1;
+            while (auto* socket = static_cast<SslSocket*>(moved->nextPendingConnection())) {
+                socket->setParent(moved);
+                ++delivered;
+                const auto echo = [socket]() { socket->write(socket->readAll()); };
+                socket->readyRead.connect(echo);
+                echo();
+            }
+        });
+        ASSERT_TRUE(moved->listen("127.0.0.1", 0));
+
+        int echoed = 0;
+        std::vector<std::unique_ptr<SslSocket>> clients;
+        for (int i = 0; i < kClients; ++i) {
+            clients.push_back(std::make_unique<SslSocket>());
+            SslSocket* socket = clients.back().get();
+            socket->setSslConfiguration(clientConfiguration());
+            socket->readyRead.connect([socket, &echoed]() {
+                EXPECT_EQ(socket->readAll().toString(), "hello");
+                ++echoed;
+            });
+            socket->connectToHostEncrypted("127.0.0.1", moved->serverPort(), "localhost");
+            socket->write(std::string("hello"));
+        }
+
+        ASSERT_TRUE(pumpUntil([&]() { return started > 0; }));
+        ASSERT_EQ(delivered.load(), 0);
+        if (toTaskPool) {
+            ASSERT_TRUE(holder->moveToTaskPool(&tasks));
+        } else {
+            ASSERT_TRUE(holder->moveToThread(threads.workerThreadIds().at(0)));
+        }
+
+        EXPECT_TRUE(pumpUntil([&]() { return echoed == kClients; })) << echoed;
+        EXPECT_EQ(delivered.load(), kClients);
+        EXPECT_EQ(offOwner.load(), 0);
+
+        clients.clear();
+        std::atomic<bool> destroyed{false};
+        holder->ownerExecutor()->post([holder, &destroyed]() {
+            delete holder;
+            destroyed = true;
+        });
+        EXPECT_TRUE(pumpUntil([&]() { return destroyed.load(); }));
+    }
 }

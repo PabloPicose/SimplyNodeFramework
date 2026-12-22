@@ -10,6 +10,8 @@
 #include "SNFCore/Application.h"
 #include "SNFCore/EventLoop.h"
 #include "SNFCore/Executor.h"
+#include "SNFCore/PooledNode.h"
+#include "SNFCore/TaskPool.h"
 #include "SNFCore/ThreadPool.h"
 #include "SNFCore/Timer.h"
 #include "SNFHttpClient/HttpClient.h"
@@ -407,4 +409,99 @@ TEST_F(HttpClientTest, aRequestSentJustBeforeMovingRunsOnTheNewThread)
     EXPECT_TRUE(failedOnWorker.load());
     client->deleteLater();
     pool.shutdown();
+}
+
+namespace {
+
+// Client in a subtree that can live in a TaskPool, with thread-safe counters.
+class PooledClient final : public PooledNode
+{
+public:
+    PooledClient() : client(new HttpClient(this))
+    {
+        client->finished.connect([this](const HttpResponse& result) {
+            offOwner += ownerExecutor()->isCurrent() ? 0 : 1;
+            ok += result.statusCode == 200 && result.body == "pong" ? 1 : 0;
+            ++ended;
+        });
+        client->errorOccurred.connect([this](const std::string&) { ++ended; });
+    }
+
+    HttpClient* client;
+    std::atomic<int> ok{0};
+    std::atomic<int> ended{0};
+    std::atomic<int> offOwner{0};
+};
+
+template <typename Condition>
+bool loopUntil(Application* app, Condition condition)
+{
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (! condition() && std::chrono::steady_clock::now() < deadline) {
+        app->loopOnce();
+        std::this_thread::sleep_for(1ms);
+    }
+    return condition();
+}
+
+}  // namespace
+
+TEST_F(HttpClientTest, aClientInATaskPoolSendsRequestsFromItsStrand)
+{
+    HttpServer server;
+    server.get("/ping", [](const HttpRequest&) {
+        HttpResponse resp;
+        resp.body = "pong";
+        return resp;
+    });
+    ASSERT_TRUE(server.listen(HostAddress::LocalHost, 0));
+
+    TaskPool pool(2);
+    auto* node = new PooledClient();
+    ASSERT_TRUE(node->moveToTaskPool(&pool));
+
+    for (int i = 1; i <= 3; ++i) {
+        std::atomic<bool> sent{false};
+        const HttpClientRequest request = requestTo(server.serverPort(), "/ping");
+        node->ownerExecutor()->post([&, node]() { sent = static_cast<bool>(node->client->send(request)); });
+        ASSERT_TRUE(loopUntil(app, [&]() { return node->ended == i; })) << i;
+        EXPECT_TRUE(sent.load());
+        EXPECT_EQ(node->ok.load(), i);
+    }
+    EXPECT_EQ(node->offOwner.load(), 0);
+}
+
+TEST_F(HttpClientTest, aRequestInFlightFinishesInTheTaskPool)
+{
+    TcpServer server;
+    TcpSocket* peer = nullptr;
+    bool requested = false;
+    server.newConnection.connect([&]() {
+        peer = server.nextPendingConnection();
+        peer->readyRead.connect([&]() {
+            peer->readAll();
+            requested = true;
+        });
+    });
+    ASSERT_TRUE(server.listen(HostAddress::LocalHost, 0));
+
+    TaskPool pool(2);
+    auto* node = new PooledClient();
+    ASSERT_TRUE(node->client->send(requestTo(server.serverPort())));
+    ASSERT_TRUE(loopUntil(app, [&]() { return requested; }));
+
+    // Half of the response before the move and half after it.
+    peer->write(std::string("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\npo"));
+    for (int i = 0; i < 20; ++i) {
+        app->loopOnce();
+        std::this_thread::sleep_for(1ms);
+    }
+    ASSERT_EQ(node->ended.load(), 0);
+    ASSERT_TRUE(node->moveToTaskPool(&pool));
+    peer->write(std::string("ng"));
+
+    EXPECT_TRUE(loopUntil(app, [&]() { return node->ended == 1; }));
+    EXPECT_EQ(node->ok.load(), 1);
+    EXPECT_EQ(node->offOwner.load(), 0);
+    delete peer;
 }

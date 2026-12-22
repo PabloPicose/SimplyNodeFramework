@@ -1,24 +1,26 @@
 // Sockets owned by PooledNodes: their I/O is watched by the TaskPool's I/O
 // thread and their callbacks run inside the node's strand.
 
-#include <gtest/gtest.h>
-
 #include <SNFCore/Application.h>
 #include <SNFCore/EventLoop.h>
 #include <SNFCore/Executor.h>
 #include <SNFCore/NodePtr.h>
 #include <SNFCore/PooledNode.h>
 #include <SNFCore/TaskPool.h>
+#include <SNFCore/ThreadPool.h>
 #include <SNFNetwork/HostAddress.h>
+#include <SNFNetwork/LocalServer.h>
+#include <SNFNetwork/LocalSocket.h>
 #include <SNFNetwork/TcpServer.h>
 #include <SNFNetwork/TcpSocket.h>
 #include <SNFNetwork/UdpSocket.h>
-
 #include <arpa/inet.h>
+#include <gtest/gtest.h>
 #include <netinet/in.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -743,4 +745,250 @@ TEST_F(PooledSocketFixture, aSlowCallbackDoesNotMakeTheIoThreadSpin)
     EXPECT_EQ(receiveExactly(fd, 2), "ab");
     ::close(fd);
     EXPECT_LT(cpuUsed, std::chrono::microseconds(50000)) << "the I/O thread kept spinning";
+}
+
+// ── Local sockets, and servers moved with a full queue ─────────────────────
+
+namespace {
+
+class Holder final : public PooledNode
+{
+};
+
+enum class Destination {
+    TaskPool,
+    Thread
+};
+
+// The two kinds of owner a subtree can move to.
+class Owners
+{
+public:
+    bool take(PooledNode* node, Destination destination)
+    {
+        if (destination == Destination::TaskPool) {
+            return node->moveToTaskPool(&m_tasks);
+        }
+        return node->moveToThread(m_threads.workerThreadIds().at(0)).isOk();
+    }
+
+private:
+    TaskPool m_tasks{2};
+    ThreadPool m_threads{1};
+};
+
+std::string localPath(const std::string& tag)
+{
+    return "/tmp/snf_moved_" + tag + "_" + std::to_string(::getpid()) + ".sock";
+}
+
+// Runs @p work inside the owner of @p node and waits for it.
+bool runInOwner(Node* node, std::function<void()> work)
+{
+    auto done = std::make_shared<std::promise<void>>();
+    std::future<void> finished = done->get_future();
+    node->ownerExecutor()->post([work = std::move(work), done]() {
+        work();
+        done->set_value();
+    });
+    return finished.wait_for(5s) == std::future_status::ready;
+}
+
+// Destroys @p node inside its owner and waits until it is gone. A NodePtr is empty too soon: once it is marked.
+bool destroy(Node* node)
+{
+    return runInOwner(node, [node]() { delete node; });
+}
+
+void expectMovedLocalServerServes(Application* app, Destination destination, bool listenFirst)
+{
+    constexpr int kClients = 20;
+    const std::string path = localPath("echo");
+    Owners owners;
+    std::atomic<int> offOwner{0};
+    auto* holder = new Holder();
+    auto* server = new LocalServer(holder);
+    server->newConnection.connect([server, &offOwner]() {
+        while (LocalSocket* peer = server->nextPendingConnection()) {
+            peer->setParent(server);
+            peer->readyRead.connect([peer, &offOwner]() {
+                offOwner += peer->ownerExecutor()->isCurrent() ? 0 : 1;
+                peer->write(peer->readAll());
+            });
+        }
+        offOwner += server->ownerExecutor()->isCurrent() ? 0 : 1;
+    });
+
+    if (listenFirst) {
+        ASSERT_TRUE(server->listen(path));
+    }
+    ASSERT_TRUE(owners.take(holder, destination));
+    if (! listenFirst) {
+        ASSERT_TRUE(server->listen(path));  // from outside the new owner
+    }
+
+    int echoed = 0;
+    std::vector<std::unique_ptr<LocalSocket>> clients;
+    for (int i = 0; i < kClients; ++i) {
+        clients.push_back(std::make_unique<LocalSocket>());
+        LocalSocket* client = clients.back().get();
+        const std::string message = "client-" + std::to_string(i);
+        client->connected.connect([client, message]() { client->write(message); });
+        client->readyRead.connect([client, message, &echoed]() {
+            EXPECT_EQ(client->readAll().toString(), message);
+            ++echoed;
+        });
+        client->connectToPath(path);
+    }
+
+    EXPECT_TRUE(waitUntil([&]() { return echoed == kClients; }, 5s, [&]() { app->loopOnce(); })) << echoed;
+    EXPECT_EQ(offOwner.load(), 0);
+    clients.clear();
+    EXPECT_TRUE(destroy(holder));
+    EXPECT_NE(::access(path.c_str(), F_OK), 0) << "the socket file was left behind";
+}
+
+int connectLocal(const std::string& path)
+{
+    const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    timeval timeout{3, 0};
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    path.copy(address.sun_path, sizeof(address.sun_path) - 1);
+    if (::connect(fd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0) {
+        ::close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+// Fills the queue of @p server on main, moves it paused and checks that it goes on accepting there.
+template <typename Server, typename Connect>
+void expectPausedServerResumesAfterMoving(Application* app, Server* server, Destination destination, Connect connect)
+{
+    constexpr int kClients = 10;
+    Owners owners;
+    auto* holder = new Holder();
+    server->setParent(holder);
+    std::atomic<int> announced{0};
+    server->newConnection.connect([&announced]() { ++announced; });
+
+    std::vector<int> clients;
+    for (int i = 0; i < kClients; ++i) {
+        clients.push_back(connect());
+        ASSERT_GE(clients.back(), 0);
+    }
+    const auto pump = [app]() { app->loopOnce(); };
+    ASSERT_TRUE(waitUntil([&]() { return announced == 2; }, 5s, pump));
+
+    ASSERT_TRUE(owners.take(holder, destination));
+    std::this_thread::sleep_for(50ms);
+    EXPECT_EQ(announced.load(), 2);  // the pause moved with it
+
+    // Room made inside the new owner.
+    ASSERT_TRUE(runInOwner(server, [server]() { delete server->nextPendingConnection(); }));
+    EXPECT_TRUE(waitUntil([&]() { return announced == 3; }));
+    std::this_thread::sleep_for(50ms);
+    EXPECT_EQ(announced.load(), 3);
+
+    // Room made from outside it.
+    server->setMaxPendingConnections(kClients);
+    EXPECT_TRUE(waitUntil([&]() { return announced == kClients; })) << announced.load();
+
+    EXPECT_TRUE(destroy(holder));
+    for (const int fd : clients) {
+        ::close(fd);
+    }
+}
+
+}  // namespace
+
+TEST_F(PooledSocketFixture, listeningLocalServerServesInThePool)
+{
+    expectMovedLocalServerServes(app, Destination::TaskPool, true);
+}
+
+TEST_F(PooledSocketFixture, listeningLocalServerServesOnAnotherThread)
+{
+    expectMovedLocalServerServes(app, Destination::Thread, true);
+}
+
+TEST_F(PooledSocketFixture, localServerStartedFromOutsideAfterMovingIntoThePoolServes)
+{
+    expectMovedLocalServerServes(app, Destination::TaskPool, false);
+}
+
+TEST_F(PooledSocketFixture, localServerStartedFromOutsideAfterMovingToAThreadServes)
+{
+    expectMovedLocalServerServes(app, Destination::Thread, false);
+}
+
+TEST_F(PooledSocketFixture, connectedLocalSocketKeepsItsConnectionWhenItMoves)
+{
+    const std::string path = localPath("client");
+    LocalServer server;
+    std::unique_ptr<LocalSocket> peer;
+    server.newConnection.connect([&]() {
+        peer.reset(server.nextPendingConnection());
+        peer->readyRead.connect([&peer]() { peer->write(peer->readAll()); });
+    });
+    ASSERT_TRUE(server.listen(path));
+    const auto pump = [this]() { app->loopOnce(); };
+
+    for (const Destination destination : {Destination::TaskPool, Destination::Thread}) {
+        SCOPED_TRACE(destination == Destination::TaskPool ? "TaskPool" : "Thread");
+        Owners owners;
+        auto* holder = new Holder();
+        auto* client = new LocalSocket(false, holder);
+        std::mutex mutex;
+        std::string received;
+        std::atomic<bool> disconnected{false};
+        std::atomic<int> offOwner{0};
+        client->readyRead.connect([&, client]() {
+            offOwner += client->ownerExecutor()->isCurrent() ? 0 : 1;
+            std::lock_guard<std::mutex> lock(mutex);
+            received += client->readAll().toString();
+        });
+        client->disconnected.connect([&disconnected]() { disconnected = true; });
+        const auto got = [&](const std::string& expected) {
+            std::lock_guard<std::mutex> lock(mutex);
+            return received == expected;
+        };
+
+        client->connectToPath(path);
+        client->write(std::string("before"));
+        ASSERT_TRUE(waitUntil([&]() { return got("before"); }, 5s, pump));
+
+        ASSERT_TRUE(owners.take(holder, destination));
+        ASSERT_TRUE(runInOwner(client, [client]() { client->write(std::string("-after")); }));
+        EXPECT_TRUE(waitUntil([&]() { return got("before-after"); }, 5s, pump));
+        EXPECT_EQ(offOwner.load(), 0);
+        EXPECT_FALSE(disconnected.load());
+        EXPECT_TRUE(destroy(holder));
+    }
+}
+
+TEST_F(PooledSocketFixture, tcpServerMovedWithAFullQueueResumesThere)
+{
+    for (const Destination destination : {Destination::TaskPool, Destination::Thread}) {
+        SCOPED_TRACE(destination == Destination::TaskPool ? "TaskPool" : "Thread");
+        auto* server = new TcpServer();
+        server->setMaxPendingConnections(2);
+        ASSERT_TRUE(server->listen(HostAddress::LocalHost, 0));
+        const std::uint16_t port = server->serverPort();
+        expectPausedServerResumesAfterMoving(app, server, destination, [port]() { return connectTcp(port); });
+    }
+}
+
+TEST_F(PooledSocketFixture, localServerMovedWithAFullQueueResumesThere)
+{
+    for (const Destination destination : {Destination::TaskPool, Destination::Thread}) {
+        SCOPED_TRACE(destination == Destination::TaskPool ? "TaskPool" : "Thread");
+        const std::string path = localPath("paused");
+        auto* server = new LocalServer();
+        server->setMaxPendingConnections(2);
+        ASSERT_TRUE(server->listen(path));
+        expectPausedServerResumesAfterMoving(app, server, destination, [path]() { return connectLocal(path); });
+    }
 }
