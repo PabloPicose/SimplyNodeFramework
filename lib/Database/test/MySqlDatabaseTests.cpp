@@ -1833,8 +1833,7 @@ TEST_F(MySqlTlsTest, EveryFileAndCipherOptionReachesTheLibrary)
     using Options = MySqlDatabase::ConnectionOptions;
     const std::string missing = "/nonexistent/snf-tls.pem";
 
-    for (std::string Options::*const option :
-         {&Options::sslCa, &Options::sslCert, &Options::sslKey, &Options::sslCipher}) {
+    for (const auto option : {&Options::sslCa, &Options::sslCert, &Options::sslKey, &Options::sslCipher}) {
         auto options = testOptions();
         options.sslMode = SslMode::Required;
         options.*option = missing;
