@@ -33,6 +33,8 @@ StreamDevice::StreamDevice(bool blocking, Node* parent) : IODevice(parent), m_bl
     m_watcher->setInterest(IOEventFlags::Read | IOEventFlags::Error | IOEventFlags::HangUp);
 }
 
+StreamDevice::StreamDevice(Node* parent) : StreamDevice(false, parent) {}
+
 StreamDevice::~StreamDevice() = default;
 
 void StreamDevice::update() {}

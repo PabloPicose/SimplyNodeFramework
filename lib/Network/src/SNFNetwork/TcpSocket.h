@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "SNFCore/StreamDevice.h"
@@ -67,6 +68,13 @@ public:
      */
     explicit TcpSocket(bool blocking = false, Node* parent = nullptr);
 
+    /** @brief Constructs a non-blocking socket, child of @p parent. */
+    explicit TcpSocket(Node* parent);
+
+    /** @brief Any other pointer, also to a class only declared so far, would silently convert to `blocking`. */
+    template <typename T, std::enable_if_t<! std::is_convertible_v<T*, Node*>, int> = 0>
+    explicit TcpSocket(T* notANode, Node* parent = nullptr) = delete;
+
     /**
      * @brief Wraps an already-connected file descriptor (used by `TcpServer`).
      * @param adoptedFd An open, connected socket file descriptor.
@@ -74,6 +82,13 @@ public:
      * @param parent    Optional parent node.
      */
     explicit TcpSocket(int adoptedFd, bool blocking = false, Node* parent = nullptr);
+
+    /** @brief Wraps an already-connected file descriptor, set to non-blocking mode, as a child of @p parent. */
+    explicit TcpSocket(int adoptedFd, Node* parent);
+
+    template <typename T, std::enable_if_t<! std::is_convertible_v<T*, Node*>, int> = 0>
+    explicit TcpSocket(int adoptedFd, T* notANode, Node* parent = nullptr) = delete;
+
     ~TcpSocket() override;
 
     /**

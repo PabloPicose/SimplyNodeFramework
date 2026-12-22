@@ -106,6 +106,8 @@ UdpSocket::UdpSocket(bool blocking, Node* parent) : IOEvent(parent), m_blocking(
     setInterest(IOEventFlags::Read | IOEventFlags::Error);
 }
 
+UdpSocket::UdpSocket(Node* parent) : UdpSocket(false, parent) {}
+
 UdpSocket::~UdpSocket() { transitionToUnbound(); }
 
 void UdpSocket::setBlocking(bool blocking)

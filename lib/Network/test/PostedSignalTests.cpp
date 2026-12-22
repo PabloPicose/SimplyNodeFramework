@@ -6,14 +6,18 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <thread>
+#include <type_traits>
 
 #include "SNFCore/Application.h"
 #include "SNFCore/EventLoop.h"
 #include "SNFCore/Executor.h"
 #include "SNFCore/ThreadPool.h"
+#include "SNFCore/Timer.h"
+#include "SNFNetwork/LocalSocket.h"
 #include "SNFNetwork/TcpServer.h"
 #include "SNFNetwork/TcpSocket.h"
 #include "SNFNetwork/UdpSocket.h"
@@ -115,4 +119,60 @@ TEST_F(PostedSignalTest, udpErrorFollowsTheSocket)
     ASSERT_TRUE(waitUntil([&]() { return ran.load(); }));
     EXPECT_TRUE(ranOnWorker.load());
     socket->deleteLater();
+}
+
+// ── A parent must never be taken for the `blocking` flag ───────────────────
+
+namespace {
+
+class OnlyDeclared;
+
+template <typename Socket>
+void expectAPointerIsTheParent()
+{
+    static_assert(std::is_constructible_v<Socket>);
+    static_assert(std::is_constructible_v<Socket, bool>);
+    static_assert(std::is_constructible_v<Socket, bool, Node*>);
+    static_assert(std::is_constructible_v<Socket, std::nullptr_t>);
+    static_assert(! std::is_constructible_v<Socket, OnlyDeclared*>);
+    static_assert(! std::is_constructible_v<Socket, const char*>);
+    static_assert(! std::is_constructible_v<Socket, const Node*>);
+    static_assert(! std::is_constructible_v<Socket, OnlyDeclared*, Node*>);
+    static_assert(! std::is_constructible_v<Socket, int, OnlyDeclared*>);
+
+    Timer parent;  // a class derived from Node
+    auto* child = new Socket(&parent);
+    EXPECT_EQ(child->parent(), &parent);
+    EXPECT_FALSE(child->isBlocking());
+
+    const Socket orphan(nullptr);
+    EXPECT_EQ(orphan.parent(), nullptr);
+    EXPECT_FALSE(orphan.isBlocking());
+
+    const Socket blocking(true);
+    EXPECT_TRUE(blocking.isBlocking());
+}
+
+}  // namespace
+
+TEST_F(PostedSignalTest, aPointerGivenToASocketIsItsParent)
+{
+    expectAPointerIsTheParent<TcpSocket>();
+    expectAPointerIsTheParent<LocalSocket>();
+    expectAPointerIsTheParent<UdpSocket>();
+}
+
+TEST_F(PostedSignalTest, aPointerAfterAnAdoptedDescriptorIsTheParent)
+{
+    int fds[2];
+    ASSERT_EQ(::socketpair(AF_UNIX, SOCK_STREAM, 0, fds), 0);
+    Timer parent;
+    auto* child = new LocalSocket(fds[0], &parent);
+    EXPECT_EQ(child->parent(), &parent);
+    EXPECT_EQ(child->descriptor(), fds[0]);
+    EXPECT_FALSE(child->isBlocking());
+
+    const TcpSocket orphan(fds[1], nullptr);
+    EXPECT_EQ(orphan.descriptor(), fds[1]);
+    EXPECT_FALSE(orphan.isBlocking());
 }

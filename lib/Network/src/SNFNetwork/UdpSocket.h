@@ -6,17 +6,18 @@
  * @ingroup SNFNetwork_UDP
  */
 
-#include "SNFNetwork/ByteArray.h"
-#include "SNFNetwork/HostAddress.h"
-#include "SNFNetwork/IOEvent.h"
-#include "SNFNetwork/NetworkDatagram.h"
-
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
 #include <queue>
 #include <string>
+#include <type_traits>
 #include <vector>
+
+#include "SNFNetwork/ByteArray.h"
+#include "SNFNetwork/HostAddress.h"
+#include "SNFNetwork/IOEvent.h"
+#include "SNFNetwork/NetworkDatagram.h"
 
 namespace snf {
 
@@ -61,6 +62,13 @@ public:
      * @param parent   Optional parent node.
      */
     explicit UdpSocket(bool blocking = false, Node* parent = nullptr);
+
+    /** @brief Constructs a non-blocking socket, child of @p parent. */
+    explicit UdpSocket(Node* parent);
+
+    /** @brief Any other pointer, also to a class only declared so far, would silently convert to `blocking`. */
+    template <typename T, std::enable_if_t<! std::is_convertible_v<T*, Node*>, int> = 0>
+    explicit UdpSocket(T* notANode, Node* parent = nullptr) = delete;
     ~UdpSocket() override;
 
     /** @brief Switches the socket between blocking and non-blocking mode. */

@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "SNFCore/StreamDevice.h"
@@ -53,6 +54,13 @@ public:
      */
     explicit LocalSocket(bool blocking = false, Node* parent = nullptr);
 
+    /** @brief Constructs a non-blocking socket, child of @p parent. */
+    explicit LocalSocket(Node* parent);
+
+    /** @brief Any other pointer, also to a class only declared so far, would silently convert to `blocking`. */
+    template <typename T, std::enable_if_t<! std::is_convertible_v<T*, Node*>, int> = 0>
+    explicit LocalSocket(T* notANode, Node* parent = nullptr) = delete;
+
     /**
      * @brief Wraps an already-connected file descriptor (used by `LocalServer`).
      * @param adoptedFd An open, connected socket file descriptor.
@@ -60,6 +68,13 @@ public:
      * @param parent    Optional parent node.
      */
     explicit LocalSocket(int adoptedFd, bool blocking = false, Node* parent = nullptr);
+
+    /** @brief Wraps an already-connected file descriptor, set to non-blocking mode, as a child of @p parent. */
+    explicit LocalSocket(int adoptedFd, Node* parent);
+
+    template <typename T, std::enable_if_t<! std::is_convertible_v<T*, Node*>, int> = 0>
+    explicit LocalSocket(int adoptedFd, T* notANode, Node* parent = nullptr) = delete;
+
     ~LocalSocket() override;
 
     /**

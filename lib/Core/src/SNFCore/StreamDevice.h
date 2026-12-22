@@ -12,6 +12,7 @@
 #include <deque>
 #include <mutex>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "SNFCore/ByteArray.h"
@@ -81,6 +82,13 @@ protected:
     };
 
     explicit StreamDevice(bool blocking = false, Node* parent = nullptr);
+
+    /** @brief Constructs a non-blocking device, child of @p parent. */
+    explicit StreamDevice(Node* parent);
+
+    /** @brief Any other pointer, also to a class only declared so far, would silently convert to `blocking`. */
+    template <typename T, std::enable_if_t<! std::is_convertible_v<T*, Node*>, int> = 0>
+    explicit StreamDevice(T* notANode, Node* parent = nullptr) = delete;
 
     void update() override;
 

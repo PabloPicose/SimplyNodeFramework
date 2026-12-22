@@ -68,10 +68,14 @@ bool peerEndpoint(int fd, std::string& address, std::uint16_t& port)
 
 TcpSocket::TcpSocket(bool blocking, Node* parent) : StreamDevice(blocking, parent) {}
 
+TcpSocket::TcpSocket(Node* parent) : TcpSocket(false, parent) {}
+
 TcpSocket::TcpSocket(int adoptedFd, bool blocking, Node* parent) : StreamDevice(blocking, parent)
 {
     adoptDescriptor(adoptedFd);
 }
+
+TcpSocket::TcpSocket(int adoptedFd, Node* parent) : TcpSocket(adoptedFd, false, parent) {}
 
 TcpSocket::~TcpSocket() { close(); }
 

@@ -20,12 +20,16 @@ constexpr std::size_t kMaxUnixPathLength = sizeof(sockaddr_un::sun_path) - 1;
 
 LocalSocket::LocalSocket(bool blocking, Node* parent) : StreamDevice(blocking, parent) {}
 
+LocalSocket::LocalSocket(Node* parent) : LocalSocket(false, parent) {}
+
 LocalSocket::LocalSocket(int adoptedFd, bool blocking, Node* parent) : StreamDevice(blocking, parent)
 {
     if (adoptedFd >= 0) {
         adoptDescriptor(adoptedFd);
     }
 }
+
+LocalSocket::LocalSocket(int adoptedFd, Node* parent) : LocalSocket(adoptedFd, false, parent) {}
 
 LocalSocket::~LocalSocket() { close(); }
 
