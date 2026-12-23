@@ -21,8 +21,11 @@ class StreamDevice::Watcher final : public IOEvent
 public:
     explicit Watcher(StreamDevice* device) : IOEvent(device), m_device(device) {}
 
+    using IOEvent::tryStart;
+
 private:
     void handleEvents(std::uint32_t nativeEvents) override { m_device->handleEvents(nativeEvents); }
+    void handleWatchFailure(int errorCode) override { m_device->handleWatchFailure(errorCode); }
 
     StreamDevice* m_device;
 };
@@ -67,26 +70,44 @@ bool StreamDevice::openDescriptor(int fd)
     return true;
 }
 
-void StreamDevice::adoptDescriptor(int fd)
+bool StreamDevice::adoptDescriptor(int fd)
 {
     if (fd < 0) {
         failWithErrno("Invalid adopted descriptor", EINVAL);
-        return;
+        return false;
     }
 
     if (! openDescriptor(fd)) {
         failWithErrno("Failed to configure adopted descriptor", errno);
-        return;
+        return false;
     }
 
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        m_state = StreamState::Connected;
         m_readBuffer.clear();
     }
+    if (! enterWatchedState(StreamState::Connected)) {
+        const int errorCode = errno;
+        releaseDescriptor();
+        failWithErrno("Failed to watch adopted descriptor", errorCode);
+        return false;
+    }
+    return true;
+}
+
+bool StreamDevice::enterWatchedState(StreamState state)
+{
+    const StreamState previous = streamState();
+    setStreamState(state);
     // Set even if the flags are the default ones: a reused device may have other ones.
     updateInterestForState();
-    m_watcher->start();
+    const int errorCode = m_watcher->tryStart();
+    if (errorCode != 0) {
+        setStreamState(previous);
+        errno = errorCode;
+        return false;
+    }
+    return true;
 }
 
 void StreamDevice::releaseDescriptor()
@@ -96,11 +117,16 @@ void StreamDevice::releaseDescriptor()
     m_watcher->setDescriptor(-1);
 }
 
-void StreamDevice::waitForConnection()
+bool StreamDevice::waitForConnection() { return enterWatchedState(StreamState::Connecting); }
+
+void StreamDevice::handleWatchFailure(int errorCode)
 {
-    setStreamState(StreamState::Connecting);
-    updateInterestForState();
-    m_watcher->start();
+    // Without readiness events the device would stay silent for ever.
+    const NodePtr<StreamDevice> self(this);
+    emitErrorOccurred(std::string("Failed to watch the descriptor: ") + std::strerror(errorCode));
+    if (self) {
+        applyDisconnectedState(true);
+    }
 }
 
 void StreamDevice::onConnectFailed(int errorCode)
@@ -157,8 +183,8 @@ void StreamDevice::handleEvents(std::uint32_t nativeEvents)
 
         if (socketError != 0) {
             onConnectFailed(socketError);
-        } else {
-            applyConnectedState();
+        } else if (! applyConnectedState()) {
+            onConnectFailed(errno);
         }
         return;
     }
@@ -540,20 +566,18 @@ void StreamDevice::handleWritable()
     }
 }
 
-void StreamDevice::applyConnectedState()
+bool StreamDevice::applyConnectedState()
 {
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_state = StreamState::Connected;
+    if (! enterWatchedState(StreamState::Connected)) {
+        return false;
     }
 
-    updateInterestForState();
-    m_watcher->start();
     onConnectionEstablished();
     postSignal(&StreamDevice::connected);
 
     flushPendingWrites();
     updateInterestForState();
+    return true;
 }
 
 void StreamDevice::applyDisconnectedState(bool emitSignal)

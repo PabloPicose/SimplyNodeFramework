@@ -32,7 +32,11 @@ add_executable(SNFCoreTests
     ReparentTests.cpp
     HandoffTests.cpp
     IODeviceTests.cpp
+    ResourceFailureTests.cpp
+    ../../../test/support/SyscallFailure.cpp
 )
+
+target_include_directories(SNFCoreTests PRIVATE ../../../test/support)
 
 target_link_libraries(SNFCoreTests
     PRIVATE

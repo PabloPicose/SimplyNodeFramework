@@ -99,17 +99,23 @@ protected:
     /** @brief Applies the blocking mode to @p fd and takes it. Closes it and returns false on failure. */
     bool openDescriptor(int fd);
 
-    /** @brief Takes an already connected descriptor, without emitting `connected`. */
-    void adoptDescriptor(int fd);
+    /**
+     * @brief Takes an already connected descriptor, without emitting `connected`.
+     * @return False if it cannot be used: it is closed and the error is reported.
+     */
+    bool adoptDescriptor(int fd);
 
     /** @brief Closes the descriptor, keeping the state and the buffers. */
     void releaseDescriptor();
 
-    /** @brief Waits for a non-blocking connect() to complete. */
-    void waitForConnection();
+    /**
+     * @brief Waits for a non-blocking connect() to complete.
+     * @return False, with the cause in `errno` and the state unchanged, if the descriptor cannot be watched.
+     */
+    bool waitForConnection();
 
-    /** @brief Enters the connected state and emits `connected`. */
-    void applyConnectedState();
+    /** @brief Enters the connected state and emits `connected`. Fails like waitForConnection(). */
+    bool applyConnectedState();
 
     /** @brief Closes because of the peer or an error: received bytes can still be read. */
     void applyDisconnectedState(bool emitSignal);
@@ -164,6 +170,8 @@ private:
     class Watcher;
 
     void handleEvents(std::uint32_t nativeEvents);
+    void handleWatchFailure(int errorCode);
+    bool enterWatchedState(StreamState state);
     bool flushPendingWrites();
     void handleReadable();
     void handleWritable();

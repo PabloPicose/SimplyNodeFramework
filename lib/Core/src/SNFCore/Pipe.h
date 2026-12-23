@@ -22,11 +22,12 @@ public:
     explicit Pipe(Node* parent = nullptr);
     ~Pipe() override;
 
-    /** @brief Takes ownership of the read end of a pipe, closing the current descriptor. */
-    void openForReading(int fd);
+    /** @brief Takes ownership of the read end of a pipe, closing the current descriptor. False if it cannot be used. */
+    bool openForReading(int fd);
 
-    /** @brief Takes ownership of the write end of a pipe, closing the current descriptor. */
-    void openForWriting(int fd);
+    /** @brief Takes ownership of the write end of a pipe, closing the current descriptor. False if it cannot be used.
+     */
+    bool openForWriting(int fd);
 
     /** @brief Closes the descriptor like a peer that went away: the bytes not yet read stay readable. */
     void finish();

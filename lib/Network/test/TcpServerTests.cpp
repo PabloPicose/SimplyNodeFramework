@@ -29,7 +29,7 @@
 #include <thread>
 #include <vector>
 
-#include "AcceptFailure.h"
+#include "SyscallFailure.h"
 
 using namespace snf;
 using namespace std::chrono_literals;
@@ -595,7 +595,7 @@ TEST_F(TcpServerFixture, withoutDescriptorsItPausesAndReportsOncePerEpisode)
         ASSERT_GE(client, 0);
         wakeups = 0;
         {
-            const AcceptFailure failure(episode == 1 ? EMFILE : ENOBUFS);
+            const SyscallFailure failure(Syscall::Accept, episode == 1 ? EMFILE : ENOBUFS);
             ASSERT_TRUE(pumpUntil(app, [&]() { return errors.size() == episode; }));
             EXPECT_FALSE(hasAny(server.interest(), IOEventFlags::Read));  // or the loop would spin
 
@@ -629,7 +629,7 @@ TEST_F(TcpServerFixture, listenAgainAcceptsAtOnceAfterClosingWithoutDescriptors)
     const int first = connectAndSend(server.serverPort(), "x");
     ASSERT_GE(first, 0);
     {
-        const AcceptFailure failure(EMFILE);
+        const SyscallFailure failure(Syscall::Accept, EMFILE);
         ASSERT_TRUE(pumpUntil(app, [&]() { return failed == 1; }));
     }
     server.close();

@@ -95,6 +95,10 @@ public:
     /**
      * @brief Registers the file descriptor with the EventLoop using the
      *        current interest flags.
+     *
+     * Throws `std::system_error` if the system cannot watch it, for example because
+     * there are no epoll watches left; the node then stays stopped. Called from
+     * outside the owner it emits `error` there instead.
      */
     void start();
 
@@ -120,6 +124,17 @@ protected:
      */
     virtual void handleEvents(std::uint32_t nativeEvents);
 
+    /** @brief Like start(), but returns the `errno` value of a failure, or 0. Call it from the owner. */
+    int tryStart();
+
+    /**
+     * @brief Called in the owner when the fd could not be watched and no caller can be told:
+     *        after a move, or a call from another thread. The node is stopped.
+     *
+     * Emits `error` by default.
+     */
+    virtual void handleWatchFailure(int errorCode);
+
     /** @brief Unregisters the fd from the old EventLoop before migration. */
     void onAboutToMoveToThread(EventLoop* newLoop) override;
 
@@ -131,6 +146,8 @@ private:
     std::uint32_t interestToNative(IOEventFlags flags) const;
     IOEventFlags nativeToInterest(std::uint32_t nativeEvents) const;
     void syncRegistration(bool wasActive);
+    // Throws like Executor::registerIO(), leaving the node stopped.
+    void registerWatch(Executor& owner, int fd, IOEventFlags flags, std::uint64_t generation);
     bool isRegistrationCurrent(int fd, std::uint64_t generation) const;
     std::function<void(std::uint32_t)> makeDispatchCallback(int fd, std::uint64_t generation);
 

@@ -15,6 +15,7 @@
 #include <cerrno>
 #include <iostream>
 #include <stdexcept>
+#include <system_error>
 #include <utility>
 
 #include "CommandLineParser.h"
@@ -129,15 +130,21 @@ bool Application::watchUnixSignals(const std::vector<int>& numbers)
             return false;
         }
         const int readEnd = signals->pipe[0];
+        try {
+            mainEventLoop()->registerIO(readEnd, EPOLLIN, [this, readEnd](std::uint32_t) {
+                unsigned char number = 0;
+                // One per pass: the loop calls again while there are more, and a slot may stop watching.
+                if (::read(readEnd, &number, 1) == 1) {
+                    m_unixSignal->emit(number);
+                }
+            });
+        } catch (const std::system_error&) {
+            ::close(signals->pipe[0]);
+            ::close(signals->pipe[1]);
+            return false;
+        }
         g_signalPipe.store(signals->pipe[1]);
         m_unixSignals = std::move(signals);
-        mainEventLoop()->registerIO(readEnd, EPOLLIN, [this, readEnd](std::uint32_t) {
-            unsigned char number = 0;
-            // One per pass: the loop calls again while there are more, and a slot may stop watching.
-            if (::read(readEnd, &number, 1) == 1) {
-                m_unixSignal->emit(number);
-            }
-        });
     }
 
     bool allWatched = true;

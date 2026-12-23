@@ -155,6 +155,7 @@ protected:
     void update() override;
 private:
     Result<void, Error> startImpl(std::string program, std::vector<std::string> arguments);
+    void reportPipeError(const std::string& message);
     Result<void, Error> failStart(ProcessError code, std::string message);
     void terminateImpl(bool forceKill);
     std::size_t writeImpl(ByteArray data);

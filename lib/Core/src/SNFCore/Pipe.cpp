@@ -14,18 +14,18 @@ Pipe::Pipe(Node* parent) : StreamDevice(false, parent) { setDirectSignals(); }
 
 Pipe::~Pipe() { close(); }
 
-void Pipe::openForReading(int fd)
+bool Pipe::openForReading(int fd)
 {
     close();
     setReadable(true);
-    adoptDescriptor(fd);
+    return adoptDescriptor(fd);
 }
 
-void Pipe::openForWriting(int fd)
+bool Pipe::openForWriting(int fd)
 {
     close();
     setReadable(false);
-    adoptDescriptor(fd);
+    return adoptDescriptor(fd);
 }
 
 void Pipe::finish() { applyDisconnectedState(true); }

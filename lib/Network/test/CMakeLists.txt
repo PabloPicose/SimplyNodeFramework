@@ -1,5 +1,5 @@
 add_executable(SNFNetworkTests
-    "${CMAKE_CURRENT_SOURCE_DIR}/AcceptFailure.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../../test/support/SyscallFailure.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/NetworkErrorTests.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/HostAddressTests.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/TcpSocketTests.cpp"
@@ -9,6 +9,7 @@ add_executable(SNFNetworkTests
     "${CMAKE_CURRENT_SOURCE_DIR}/UdpSocketTests.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/PooledSocketTests.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/PostedSignalTests.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/ResourceFailureTests.cpp"
 )
 
 target_link_libraries(SNFNetworkTests
@@ -20,6 +21,7 @@ target_link_libraries(SNFNetworkTests
 target_include_directories(SNFNetworkTests
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/../src"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../../test/support"
 )
 
 include(GoogleTest)

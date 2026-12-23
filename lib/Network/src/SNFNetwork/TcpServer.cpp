@@ -142,7 +142,10 @@ Result<void, NetworkError> TcpServer::listen(const HostAddress& address, std::ui
 
     setDescriptor(fd);
     updateAccepting();
-    start();
+    if (const int errorCode = tryStart(); errorCode != 0) {
+        setDescriptor(-1);
+        return Result<void, NetworkError>::err(failWithErrno("Failed to watch the listening socket", errorCode));
+    }
 
     std::uint16_t actualPort = 0;
     if (actualAddress.ss_family == AF_INET) {
@@ -302,13 +305,7 @@ void TcpServer::acceptPendingConnections()
             }
 
             if (detail::AcceptPause::isNeededFor(errorCode)) {
-                const bool isFirst = m_acceptPause.begin(this, [this]() {
-                    updateAccepting();
-                    // Not left to the watch: with an empty queue it would not tell that resources are back.
-                    acceptPendingConnections();
-                });
-                updateAccepting();
-                if (! isFirst) {
+                if (! pauseAccepting()) {
                     return;
                 }
             }
@@ -316,9 +313,18 @@ void TcpServer::acceptPendingConnections()
             failWithErrno("accept4() failed", errorCode);
             return;
         }
-        m_acceptPause.finish();
 
         TcpSocket* acceptedSocket = createSocket(acceptedFd);
+        if (acceptedSocket->descriptor() < 0) {
+            // It could not be watched. The next ones would fail too: leave them in the kernel's queue.
+            const std::string reason = acceptedSocket->errorString();
+            delete acceptedSocket;
+            if (pauseAccepting()) {
+                emitErrorOccurred("Accepted connection dropped: " + reason);
+            }
+            return;
+        }
+        m_acceptPause.finish();
         acceptedSocket->setParent(this);
 
         // An override may run slots that close or destroy the server.
@@ -346,6 +352,24 @@ std::size_t TcpServer::queuedConnections() const
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     return m_pendingConnections.size();
+}
+
+bool TcpServer::pauseAccepting()
+{
+    const bool isFirst = m_acceptPause.begin(this, [this]() {
+        updateAccepting();
+        // Not left to the watch: with an empty queue it would not tell that resources are back.
+        acceptPendingConnections();
+    });
+    updateAccepting();
+    return isFirst;
+}
+
+void TcpServer::handleWatchFailure(int errorCode)
+{
+    // Closed first: a slot may destroy the server.
+    close();
+    failWithErrno("Failed to watch the listening socket", errorCode);
 }
 
 void TcpServer::updateAccepting()

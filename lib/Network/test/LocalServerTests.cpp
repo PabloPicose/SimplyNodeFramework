@@ -18,7 +18,7 @@
 #include <thread>
 #include <vector>
 
-#include "AcceptFailure.h"
+#include "SyscallFailure.h"
 
 using namespace snf;
 using namespace std::chrono_literals;
@@ -556,7 +556,7 @@ TEST_F(LocalServerFixture, withoutDescriptorsItPausesAndAcceptsLater)
         }
     };
     {
-        const AcceptFailure failure(EMFILE);
+        const SyscallFailure failure(Syscall::Accept, EMFILE);
         pumpFor(1300ms);  // the first failure and one more attempt
         ASSERT_TRUE(server);
         EXPECT_EQ(failure.attempts(), 2);

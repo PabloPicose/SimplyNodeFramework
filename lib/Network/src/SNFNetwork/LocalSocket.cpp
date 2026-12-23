@@ -69,13 +69,13 @@ void LocalSocket::connectToPath(const std::string& path)
 
     const int result = ::connect(fd, reinterpret_cast<const sockaddr*>(&address), sizeof(address));
     if (result == 0) {
-        applyConnectedState();
-        return;
-    }
-
-    if (errno == EINPROGRESS && !isBlocking()) {
-        waitForConnection();
-        return;
+        if (applyConnectedState()) {
+            return;
+        }
+    } else if (errno == EINPROGRESS && ! isBlocking()) {
+        if (waitForConnection()) {
+            return;
+        }
     }
 
     const int errorCode = errno;

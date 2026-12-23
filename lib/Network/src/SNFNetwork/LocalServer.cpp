@@ -103,7 +103,11 @@ Result<void, NetworkError> LocalServer::listen(const std::string& path)
 
     setDescriptor(fd);
     updateAccepting();
-    start();
+    if (const int errorCode = tryStart(); errorCode != 0) {
+        setDescriptor(-1);
+        ::unlink(path.c_str());
+        return Result<void, NetworkError>::err(failWithErrno("Failed to watch the listening socket", errorCode));
+    }
 
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -247,13 +251,7 @@ void LocalServer::acceptPendingConnections()
             }
 
             if (detail::AcceptPause::isNeededFor(errorCode)) {
-                const bool isFirst = m_acceptPause.begin(this, [this]() {
-                    updateAccepting();
-                    // Not left to the watch: with an empty queue it would not tell that resources are back.
-                    acceptPendingConnections();
-                });
-                updateAccepting();
-                if (! isFirst) {
+                if (! pauseAccepting()) {
                     return;
                 }
             }
@@ -261,9 +259,18 @@ void LocalServer::acceptPendingConnections()
             failWithErrno("accept4() failed", errorCode);
             return;
         }
-        m_acceptPause.finish();
 
         auto* acceptedSocket = new LocalSocket(acceptedFd, false, this);
+        if (acceptedSocket->descriptor() < 0) {
+            // It could not be watched. The next ones would fail too: leave them in the kernel's queue.
+            const std::string reason = acceptedSocket->errorString();
+            delete acceptedSocket;
+            if (pauseAccepting()) {
+                emitErrorOccurred("Accepted connection dropped: " + reason);
+            }
+            return;
+        }
+        m_acceptPause.finish();
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_pendingConnections.push_back(acceptedSocket);
@@ -282,6 +289,24 @@ bool LocalServer::isQueueFull() const
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     return m_pendingConnections.size() >= m_maxPendingConnections;
+}
+
+bool LocalServer::pauseAccepting()
+{
+    const bool isFirst = m_acceptPause.begin(this, [this]() {
+        updateAccepting();
+        // Not left to the watch: with an empty queue it would not tell that resources are back.
+        acceptPendingConnections();
+    });
+    updateAccepting();
+    return isFirst;
+}
+
+void LocalServer::handleWatchFailure(int errorCode)
+{
+    // Closed first: a slot may destroy the server.
+    close();
+    failWithErrno("Failed to watch the listening socket", errorCode);
 }
 
 void LocalServer::updateAccepting()

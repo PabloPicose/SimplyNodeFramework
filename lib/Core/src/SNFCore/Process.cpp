@@ -87,15 +87,15 @@ Process::Process(Node* parent) : Node(parent)
     m_stdin->bytesWritten.connect(self,
                                   [](Process& process, std::size_t written) { process.emitBytesWritten(written); });
     m_stdin->errorOccurred.connect(
-        self, [](Process& process, const std::string& message) { process.emitErrorOccurred(message); });
+        self, [](Process& process, const std::string& message) { process.reportPipeError(message); });
     m_stdout = new Pipe(this);
     m_stdout->readyRead.connect(self, [](Process& process) { process.emitReadyReadStandardOutput(); });
     m_stdout->errorOccurred.connect(
-        self, [](Process& process, const std::string& message) { process.emitErrorOccurred(message); });
+        self, [](Process& process, const std::string& message) { process.reportPipeError(message); });
     m_stderr = new Pipe(this);
     m_stderr->readyRead.connect(self, [](Process& process) { process.emitReadyReadStandardError(); });
     m_stderr->errorOccurred.connect(
-        self, [](Process& process, const std::string& message) { process.emitErrorOccurred(message); });
+        self, [](Process& process, const std::string& message) { process.reportPipeError(message); });
     m_exitPollTimer = new Timer(this);
     m_exitPollTimer->setInterval(15);
     m_exitPollTimer->timeout.connect(NodePtr<Process>(this), [](Process& self) { self.pollChildExit(); });
@@ -414,6 +414,14 @@ int Process::processId() const
 
 void Process::update() {}
 
+void Process::reportPipeError(const std::string& message)
+{
+    // start() reports its own failures, once it has cleaned up.
+    if (m_state != ProcessState::Starting) {
+        emitErrorOccurred(message);
+    }
+}
+
 Result<void, Process::Error> Process::failStart(ProcessError code, std::string message)
 {
     emitErrorOccurred(message);
@@ -468,6 +476,30 @@ Result<void, Process::Error> Process::startImpl(std::string program, std::vector
         return failStart(ProcessError::PipeFailed, message);
     }
 
+    // Before fork(), so that a program whose pipes cannot be watched never runs.
+    m_stderr->close();  // Drops the output of the previous run, also when the channels are merged.
+    const auto adopt = [](Pipe* pipe, bool (Pipe::*open)(int), int& fd) {
+        return (pipe->*open)(std::exchange(fd, -1));
+    };
+    const Pipe* unusable = nullptr;
+    if (! adopt(m_stdin, &Pipe::openForWriting, stdinPipe[1])) {
+        unusable = m_stdin;
+    } else if (! adopt(m_stdout, &Pipe::openForReading, stdoutPipe[0])) {
+        unusable = m_stdout;
+    } else if (stderrPipe[0] >= 0 && ! adopt(m_stderr, &Pipe::openForReading, stderrPipe[0])) {
+        unusable = m_stderr;
+    }
+    if (unusable) {
+        const std::string message = "Failed to open process pipes: " + unusable->errorString();
+        cleanupProcessResources();
+        for (int* fds : {stdinPipe, stdoutPipe, stderrPipe, execErrorPipe}) {
+            closeFd(fds[0]);
+            closeFd(fds[1]);
+        }
+        setState(ProcessState::NotRunning);
+        return failStart(ProcessError::PipeFailed, message);
+    }
+
     std::vector<std::string> argvStorage;
     std::vector<char*> argv = makeArgv(program, arguments, argvStorage);
 
@@ -477,15 +509,13 @@ Result<void, Process::Error> Process::startImpl(std::string program, std::vector
 
     const pid_t pid = ::fork();
     if (pid < 0) {
+        const std::string message = std::string("fork() failed: ") + std::strerror(errno);
+        cleanupProcessResources();
         closeFd(stdinPipe[0]);
-        closeFd(stdinPipe[1]);
-        closeFd(stdoutPipe[0]);
         closeFd(stdoutPipe[1]);
-        closeFd(stderrPipe[0]);
         closeFd(stderrPipe[1]);
         closeFd(execErrorPipe[0]);
         closeFd(execErrorPipe[1]);
-        const std::string message = std::string("fork() failed: ") + std::strerror(errno);
         setState(ProcessState::NotRunning);
         return failStart(ProcessError::ForkFailed, message);
     }
@@ -527,9 +557,7 @@ Result<void, Process::Error> Process::startImpl(std::string program, std::vector
         int status = 0;
         while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
         }
-        closeFd(stdinPipe[1]);
-        closeFd(stdoutPipe[0]);
-        closeFd(stderrPipe[0]);
+        cleanupProcessResources();
         const std::string message = "Failed to start '" + program + "': " + std::strerror(execErrno);
         setState(ProcessState::NotRunning);
         return failStart(ProcessError::ExecFailed, message);
@@ -542,12 +570,6 @@ Result<void, Process::Error> Process::startImpl(std::string program, std::vector
         m_pid = static_cast<int>(pid);
     }
 
-    m_stderr->close();  // Drops the output of the previous run, also when the channels are merged.
-    m_stdin->openForWriting(stdinPipe[1]);
-    m_stdout->openForReading(stdoutPipe[0]);
-    if (stderrPipe[0] >= 0) {
-        m_stderr->openForReading(stderrPipe[0]);
-    }
     beginExitPolling();
     setState(ProcessState::Running);
     emitStarted();

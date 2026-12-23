@@ -225,8 +225,12 @@ Result<void, NetworkError> UdpSocket::bind(const HostAddress& hostAddress, std::
                 }
             }
 
-            applyBoundState();
-            return Res::ok();
+            lastError = applyBoundState();
+            if (lastError == 0) {
+                return Res::ok();
+            }
+            transitionToUnbound();
+            continue;
         }
 
         lastError = errno;
@@ -608,7 +612,7 @@ void UdpSocket::handleWritable()
     updateInterestForState();
 }
 
-void UdpSocket::applyBoundState()
+int UdpSocket::applyBoundState()
 {
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -616,7 +620,13 @@ void UdpSocket::applyBoundState()
     }
 
     updateInterestForState();
-    start();
+    return tryStart();
+}
+
+void UdpSocket::handleWatchFailure(int errorCode)
+{
+    transitionToUnbound();
+    failWithErrno("Failed to watch the socket", errorCode);
 }
 
 void UdpSocket::failWithErrno(const std::string& prefix, int errorCode)

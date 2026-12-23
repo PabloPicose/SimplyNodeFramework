@@ -127,13 +127,13 @@ void TcpSocket::connectNextCandidate(int lastError)
 
         const int result = ::connect(fd, address, socketAddressLength(candidate));
         if (result == 0) {
-            applyConnectedState();
-            return;
-        }
-
-        if (errno == EINPROGRESS && !isBlocking()) {
-            waitForConnection();
-            return;
+            if (applyConnectedState()) {
+                return;
+            }
+        } else if (errno == EINPROGRESS && ! isBlocking()) {
+            if (waitForConnection()) {
+                return;
+            }
         }
 
         lastError = errno;

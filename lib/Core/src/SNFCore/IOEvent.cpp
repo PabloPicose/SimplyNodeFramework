@@ -4,6 +4,7 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <system_error>
 
 #include "SNFCore/EventLoop.h"
 #include "SNFCore/Executor.h"
@@ -28,7 +29,11 @@ void IOEvent::setDescriptor(int fd)
     if (Executor* owner = ownerExecutor(); owner && ! owner->isCurrent()) {
         owner->post([self = NodePtr<IOEvent>(this), fd]() {
             if (self) {
-                self->setDescriptor(fd);
+                try {
+                    self->setDescriptor(fd);
+                } catch (const std::system_error& failure) {
+                    self->handleWatchFailure(failure.code().value());
+                }
             }
         });
         return;
@@ -52,18 +57,17 @@ void IOEvent::setDescriptor(int fd)
         currentFd = m_fd;
     }
 
-    if (Executor* owner = ownerExecutor(); owner) {
-        if (wasActive && previousFd >= 0) {
+    Executor* const owner = ownerExecutor();
+    if (previousFd >= 0) {
+        if (owner && wasActive) {
             owner->unregisterIO(previousFd);
         }
-
-        if (wasActive && currentFd >= 0) {
-            owner->registerIO(currentFd, interestToNative(interest()), makeDispatchCallback(currentFd, generation));
-        }
+        ::close(previousFd);
     }
 
-    if (previousFd >= 0) {
-        ::close(previousFd);
+    // Last: it may throw.
+    if (owner && wasActive && currentFd >= 0) {
+        registerWatch(*owner, currentFd, interest(), generation);
     }
 }
 
@@ -109,7 +113,9 @@ void IOEvent::start()
     if (Executor* owner = ownerExecutor(); owner && ! owner->isCurrent()) {
         owner->post([self = NodePtr<IOEvent>(this)]() {
             if (self) {
-                self->start();
+                if (const int errorCode = self->tryStart(); errorCode != 0) {
+                    self->handleWatchFailure(errorCode);
+                }
             }
         });
         return;
@@ -132,6 +138,16 @@ void IOEvent::start(IOEventFlags flags)
 {
     setInterest(flags);
     start();
+}
+
+int IOEvent::tryStart()
+{
+    try {
+        start();
+        return 0;
+    } catch (const std::system_error& failure) {
+        return failure.code().value();
+    }
 }
 
 void IOEvent::stop()
@@ -210,8 +226,33 @@ void IOEvent::onMovedToThread(EventLoop* /*oldLoop*/)
 
     if (active && fd >= 0) {
         if (Executor* owner = ownerExecutor()) {
-            owner->registerIO(fd, interestToNative(interestFlags), makeDispatchCallback(fd, generation));
+            try {
+                registerWatch(*owner, fd, interestFlags, generation);
+            } catch (const std::system_error& failure) {
+                // In a later turn: the rest of the subtree has not arrived yet, and a slot may destroy it.
+                detail::postToNodeOwner(NodePtr<IOEvent>(this),
+                                        [fd, errorCode = failure.code().value()](IOEvent& self) {
+                                            // Not if it was closed or watched again meanwhile.
+                                            if (self.descriptor() == fd && ! self.isActive()) {
+                                                self.handleWatchFailure(errorCode);
+                                            }
+                                        });
+            }
         }
+    }
+}
+
+void IOEvent::handleWatchFailure(int errorCode) { error.emit(errorCode); }
+
+void IOEvent::registerWatch(Executor& owner, int fd, IOEventFlags flags, std::uint64_t generation)
+{
+    try {
+        owner.registerIO(fd, interestToNative(flags), makeDispatchCallback(fd, generation));
+    } catch (...) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_active = false;
+        ++m_registrationGeneration;
+        throw;
     }
 }
 
@@ -289,7 +330,7 @@ void IOEvent::syncRegistration(bool wasActive)
         }
 
         if (active) {
-            owner->registerIO(fd, interestToNative(interestFlags), makeDispatchCallback(fd, generation));
+            registerWatch(*owner, fd, interestFlags, generation);
         }
     }
 }

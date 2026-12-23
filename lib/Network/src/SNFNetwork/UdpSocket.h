@@ -192,13 +192,14 @@ public:
 protected:
     /** @cond INTERNAL */
     void handleEvents(std::uint32_t nativeEvents) override;
+    void handleWatchFailure(int errorCode) override;
     /** @endcond */
 
 private:
     Result<void, NetworkError> sendDatagramToAddress(Span<const std::byte> data, const sockaddr_storage& destAddress);
     void handleReadable();
     void handleWritable();
-    void applyBoundState();
+    int applyBoundState();  // Returns the errno value of a failure, or 0.
     void failWithErrno(const std::string& prefix, int errorCode);
     void updateInterestForState();
     void emitReadyRead();

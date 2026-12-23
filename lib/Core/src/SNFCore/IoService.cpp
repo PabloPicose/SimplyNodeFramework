@@ -58,16 +58,16 @@ void IoService::registerIO(Strand* strand, int fd, std::uint32_t events, Callbac
     watch.registration = m_nextRegistration++;
     // Unlike a re-arm, a failure here is the caller's: the watch would never fire.
     try {
+#ifndef SNF_PLATFORM_WEB
+        if (! m_thread.joinable()) {
+            m_thread = std::thread([this]() { run(); });
+        }
+#endif
         m_poller->addOrUpdate(fd, events | kOneShot, tagOf(watch));
     } catch (const std::exception&) {
         m_watches.erase(fd);
         throw;
     }
-#ifndef SNF_PLATFORM_WEB
-    if (! m_thread.joinable()) {
-        m_thread = std::thread([this]() { run(); });
-    }
-#endif
 }
 
 void IoService::modifyIO(int fd, std::uint32_t events)

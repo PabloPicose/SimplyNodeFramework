@@ -1,12 +1,11 @@
 #include "SNFCore/EpollPoller.h"
 
-#include <cerrno>
-#include <cstring>
-#include <stdexcept>
-
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <unistd.h>
+
+#include <cerrno>
+#include <system_error>
 
 namespace snf {
 
@@ -20,26 +19,27 @@ EpollPoller::EpollPoller()
 {
     m_epollFd = ::epoll_create1(EPOLL_CLOEXEC);
     if (m_epollFd < 0) {
-        throw std::runtime_error(std::string("epoll_create1 failed: ") + std::strerror(errno));
+        throw std::system_error(errno, std::generic_category(), "epoll_create1 failed");
     }
 
     m_wakeupFd = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     if (m_wakeupFd < 0) {
+        const int errorCode = errno;
         ::close(m_epollFd);
         m_epollFd = -1;
-        throw std::runtime_error(std::string("eventfd failed: ") + std::strerror(errno));
+        throw std::system_error(errorCode, std::generic_category(), "eventfd failed");
     }
 
     epoll_event event{};
     event.events = EPOLLIN;
     event.data.u64 = static_cast<std::uint32_t>(m_wakeupFd);
     if (::epoll_ctl(m_epollFd, EPOLL_CTL_ADD, m_wakeupFd, &event) < 0) {
-        const std::string error = std::strerror(errno);
+        const int errorCode = errno;
         ::close(m_wakeupFd);
         ::close(m_epollFd);
         m_wakeupFd = -1;
         m_epollFd = -1;
-        throw std::runtime_error(std::string("epoll_ctl add wakeup fd failed: ") + error);
+        throw std::system_error(errorCode, std::generic_category(), "epoll_ctl add wakeup fd failed");
     }
 }
 
@@ -71,11 +71,11 @@ void EpollPoller::addOrUpdate(int fd, std::uint32_t events, std::uint32_t tag)
     }
 
     if (errno != ENOENT) {
-        throw std::runtime_error(std::string("epoll_ctl mod failed: ") + std::strerror(errno));
+        throw std::system_error(errno, std::generic_category(), "epoll_ctl mod failed");
     }
 
     if (::epoll_ctl(m_epollFd, EPOLL_CTL_ADD, fd, &event) < 0) {
-        throw std::runtime_error(std::string("epoll_ctl add failed: ") + std::strerror(errno));
+        throw std::system_error(errno, std::generic_category(), "epoll_ctl add failed");
     }
 }
 
@@ -93,7 +93,7 @@ void EpollPoller::remove(int fd)
         return;
     }
 
-    throw std::runtime_error(std::string("epoll_ctl del failed: ") + std::strerror(errno));
+    throw std::system_error(errno, std::generic_category(), "epoll_ctl del failed");
 }
 
 void EpollPoller::wakeUp()

@@ -104,17 +104,20 @@ public:
      *
      * When the process or the system runs out of descriptors or memory, the server stops
      * accepting and tries again every second. The error is emitted once, not on every
-     * attempt; the connections wait in the kernel's queue meanwhile.
+     * attempt; the connections wait in the kernel's queue meanwhile. If what is missing are
+     * epoll watches, each attempt drops the connection that it accepted.
      */
     Signal<std::string> errorOccurred;
 
 protected:
     /** @cond INTERNAL */
     void handleEvents(std::uint32_t nativeEvents) override;
+    void handleWatchFailure(int errorCode) override;
     /** @endcond */
 
 private:
     void acceptPendingConnections();
+    bool pauseAccepting();  // Whether it is a new pause, to report.
     bool isQueueFull() const;
     void updateAccepting();
     void emitNewConnection();
