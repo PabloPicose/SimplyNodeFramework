@@ -176,10 +176,20 @@ public:
     std::uint16_t peerPort() const;
 
     Signal<> connected;
+
+    /**
+     * @brief Emitted once when a connection that was open ends, for any reason.
+     *
+     * After a failure (connection reset, protocol error) it follows `errorOccurred`.
+     * A connection attempt that fails with an error emits only `errorOccurred`.
+     */
     Signal<> disconnected;
+
     Signal<std::string> textMessageReceived;
     Signal<std::vector<std::uint8_t>> binaryMessageReceived;
     Signal<std::vector<std::uint8_t>> pongReceived;
+
+    /** @brief Emitted with a message when the connection, or the attempt to connect, fails. */
     Signal<std::string> errorOccurred;
 
 private:

@@ -1,21 +1,24 @@
 // Protocol-level tests that drive WebSocketServer with a raw TCP client so the
 // exact frames on the wire can be controlled and inspected (RFC 6455).
 
-#include <gtest/gtest.h>
-
-#include <chrono>
-#include <cstdint>
-#include <string>
-#include <vector>
-
 #include <SNFCore/Application.h>
 #include <SNFCore/EventLoop.h>
 #include <SNFCore/Timer.h>
 #include <SNFNetwork/TcpSocket.h>
 #include <SNFWebSocket/WebSocket.h>
-#include <SNFWebSocket/WebSocketServer.h>
 #include <SNFWebSocket/WebSocketFrame.h>
 #include <SNFWebSocket/WebSocketHandshake.h>
+#include <SNFWebSocket/WebSocketServer.h>
+#include <arpa/inet.h>
+#include <gtest/gtest.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <cstdint>
+#include <string>
+#include <vector>
 
 using namespace snf;
 using namespace std::chrono_literals;
@@ -81,6 +84,7 @@ struct SessionResult {
     std::vector<std::string> serverTexts;                        // messages seen by the server peer
     std::vector<Bytes> serverBinaries;
     std::vector<std::string> serverErrors;                       // errors on the accepted WebSocket
+    std::vector<std::string> serverEvents;                       // "error" and "disconnected", in order
     std::vector<std::string> listenerErrors;                     // errors on WebSocketServer
     bool tcpClosedByServer = false;
 
@@ -137,7 +141,11 @@ public:
                     }
                 });
                 peer->binaryMessageReceived.connect([&](const Bytes& m) { result.serverBinaries.push_back(m); });
-                peer->errorOccurred.connect([&](const std::string& e) { result.serverErrors.push_back(e); });
+                peer->errorOccurred.connect([&](const std::string& e) {
+                    result.serverErrors.push_back(e);
+                    result.serverEvents.emplace_back("error");
+                });
+                peer->disconnected.connect([&]() { result.serverEvents.emplace_back("disconnected"); });
             }
         });
 
@@ -463,4 +471,54 @@ TEST_F(WebSocketProtocolFixture, RequestWithoutOriginIsAcceptedWhenAllowlistIsSe
     configureServer = [](WebSocketServer& s) { s.setAllowedOrigins({"http://127.0.0.1:8080"}); };
     const auto r = run({}, {}, requestWithOrigin(""), 300ms);
     EXPECT_TRUE(got101(r)) << r.handshakeResponse;
+}
+
+// ── End of the connection ────────────────────────────────────────────────────
+
+TEST_F(WebSocketProtocolFixture, ProtocolErrorEmitsDisconnectedAfterTheError)
+{
+    const auto r = run(rawFrame(true, OpCode::Text, text("not masked"), false));
+    ASSERT_TRUE(r.handshakeOk);
+    EXPECT_EQ(r.serverEvents, (std::vector<std::string>{"error", "disconnected"}));
+}
+
+TEST_F(WebSocketProtocolFixture, ConnectionResetEmitsDisconnectedAfterTheError)
+{
+    WebSocketServer server;
+    ASSERT_TRUE(server.listen(HostAddress::LocalHost, 0));
+
+    const int client = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(server.serverPort());
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    ASSERT_EQ(::connect(client, reinterpret_cast<const sockaddr*>(&address), sizeof(address)), 0);
+    const std::string request = websocket::detail::buildClientHandshakeRequest(
+        "127.0.0.1", server.serverPort(), "/", websocket::detail::createClientKey());
+    ASSERT_EQ(::send(client, request.data(), request.size(), 0), static_cast<ssize_t>(request.size()));
+
+    std::vector<std::string> events;
+    WebSocket* peer = nullptr;
+    server.newConnection.connect([&]() {
+        peer = server.nextPendingConnection();
+        acceptedSockets.push_back(peer);
+        peer->errorOccurred.connect([&](const std::string&) { events.emplace_back("error"); });
+        peer->disconnected.connect([&]() { events.emplace_back("disconnected"); });
+
+        const linger reset{1, 0};  // close() sends RST
+        ::setsockopt(client, SOL_SOCKET, SO_LINGER, &reset, sizeof(reset));
+        ::close(client);
+    });
+
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (events.size() < 2 && std::chrono::steady_clock::now() < deadline) {
+        app->getOrCreateCurrentThreadEventLoop()->runPendingWork();
+    }
+    ASSERT_NE(peer, nullptr);
+    peer->close();  // must not emit it again
+    for (int i = 0; i < 20; ++i) {
+        app->getOrCreateCurrentThreadEventLoop()->runPendingWork();
+    }
+    EXPECT_EQ(events, (std::vector<std::string>{"error", "disconnected"}));
+    EXPECT_EQ(peer->state(), WebSocketState::Error);
 }

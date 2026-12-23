@@ -145,6 +145,7 @@ private:
     WebSocket& m_owner;
     std::unique_ptr<TcpSocket> m_socket;
     WebSocketState m_state = WebSocketState::Closed;
+    bool m_disconnectedPending = false;  ///< The connection was open: `disconnected` must follow, also after an error.
     bool m_clientMode = true;
     bool m_handshakeComplete = false;
     bool m_closeFrameSent = false;
@@ -259,6 +260,7 @@ bool WebSocketImplNative::prepareConnect(const HostAddress& address, std::uint16
 void WebSocketImplNative::startConnect(std::unique_ptr<TcpSocket> socket)
 {
     m_socket = std::move(socket);
+    m_disconnectedPending = false;
     attachSocketSignals();
     setState(WebSocketState::Connecting);
 }
@@ -436,8 +438,13 @@ void WebSocketImplNative::handleTcpDisconnected()
         m_closeTimer->stop();
     }
 
-    // Already reported through errorOccurred.
+    const bool wasOpen = std::exchange(m_disconnectedPending, false);
+
+    // The error was already reported through errorOccurred, and the state keeps it.
     if (m_state == WebSocketState::Error) {
+        if (wasOpen) {
+            m_owner.disconnected.emit();
+        }
         return;
     }
 
@@ -757,6 +764,9 @@ void WebSocketImplNative::resetCloseState()
 void WebSocketImplNative::setState(WebSocketState state)
 {
     m_state = state;
+    if (state == WebSocketState::Open) {
+        m_disconnectedPending = true;
+    }
 }
 
 bool WebSocketImplNative::shouldMaskOutgoingFrames() const

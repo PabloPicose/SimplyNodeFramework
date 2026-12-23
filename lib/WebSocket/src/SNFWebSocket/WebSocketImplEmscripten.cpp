@@ -315,6 +315,7 @@ private:
 
     void handleOpen()
     {
+        m_disconnectedPending = true;
         setState(WebSocketState::Open);
         m_owner.connected.emit();
     }
@@ -339,9 +340,9 @@ private:
 
     void handleClose(const EmscriptenWebSocketCloseEvent&)
     {
-        const bool wasActive = m_state == WebSocketState::Connecting ||
-                               m_state == WebSocketState::Open ||
-                               m_state == WebSocketState::Closing;
+        // onError comes first when an open connection breaks, and leaves the state in Error.
+        const bool wasActive = std::exchange(m_disconnectedPending, false) || m_state == WebSocketState::Connecting ||
+                               m_state == WebSocketState::Open || m_state == WebSocketState::Closing;
         setState(WebSocketState::Closed);
         if (m_socket > 0) {
             emscripten_websocket_delete(m_socket);
@@ -364,6 +365,7 @@ private:
     WebSocket& m_owner;
     EMSCRIPTEN_WEBSOCKET_T m_socket = 0;
     WebSocketState m_state = WebSocketState::Closed;
+    bool m_disconnectedPending = false;  ///< The connection was open: `disconnected` must follow, also after an error.
     std::string m_url;
     HostAddress m_peerAddress;
     std::uint16_t m_peerPort = 0;
