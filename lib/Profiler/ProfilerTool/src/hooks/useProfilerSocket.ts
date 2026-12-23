@@ -68,6 +68,7 @@ interface ThreadsMessage {
 export interface UseProfilerSocketResult {
   stats: SpanStat[];
   resetStats: () => void;
+  clearMarks: () => void;
   threadNames: Record<string, string>;
   marks: MarkMessage[];
   spans: SpanMessage[];
@@ -77,8 +78,9 @@ export interface UseProfilerSocketResult {
   droppedEvents: number;  // total events lost on the server (ring buffer full)
 }
 
-const MAX_SPANS   = 8000;
-const MAX_SAMPLES = 300;
+const MAX_SPANS   = 40000;
+const MAX_MEM     = 3000;  // 5 minutes
+const MAX_SYS     = 120;   // 1 minute
 const MAX_MARKS   = 1000;
 // Same host and port that served the page (with `npm run dev`, Vite proxies /ws).
 const WS_URL      = `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/ws`;
@@ -173,11 +175,11 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
         }
         else if (msg.type === 'mem') {
           memBuf.current.push(msg as MemMessage);
-          trim(memBuf.current, MAX_SAMPLES);
+          trim(memBuf.current, MAX_MEM);
         }
         else if (msg.type === 'sys') {
           sysBuf.current.push(msg as SysMessage);
-          trim(sysBuf.current, MAX_SAMPLES);
+          trim(sysBuf.current, MAX_SYS);
         }
       } catch { /* ignore malformed */ }
     };
@@ -238,7 +240,7 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
         const batch = memBuf.current.splice(0);
         setMemSamples(prev => {
           const next = [...prev, ...batch];
-          return next.length > MAX_SAMPLES ? next.slice(-MAX_SAMPLES) : next;
+          return next.length > MAX_MEM ? next.slice(-MAX_MEM) : next;
         });
       }
       if (droppedBuf.current) {
@@ -250,7 +252,7 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
         const batch = sysBuf.current.splice(0);
         setSysSamples(prev => {
           const next = [...prev, ...batch];
-          return next.length > MAX_SAMPLES ? next.slice(-MAX_SAMPLES) : next;
+          return next.length > MAX_SYS ? next.slice(-MAX_SYS) : next;
         });
       }
     }, FLUSH_MS);
@@ -272,5 +274,10 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
     setStats([]);
   }, []);
 
-  return { stats, resetStats, threadNames, marks, spans, memSamples, sysSamples, connected, droppedEvents };
+  const clearMarks = useCallback(() => {
+    markBuf.current.length = 0;
+    setMarks([]);
+  }, []);
+
+  return { stats, resetStats, clearMarks, threadNames, marks, spans, memSamples, sysSamples, connected, droppedEvents };
 }

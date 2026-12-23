@@ -1,6 +1,7 @@
 import type { MarkMessage, MemMessage, SpanMessage, SysMessage } from './hooks/useProfilerSocket';
 import type { CompleteSpan } from './spanUtils';
 import type { SpanStat } from './spanStats';
+import { MAX_SLOWEST, isFramework } from './spanUtils.ts';
 import { SpanMatcher } from './spanMatcher.ts';
 import { SpanStats } from './spanStats.ts';
 
@@ -135,13 +136,30 @@ export class Recording {
         const bucket = bucketOf(i);
         if (bucket < cut || (bucket === cut && fromCut-- <= 0)) continue;
       }
-      const { cat, name } = this.names[this.spans.name[i]];
-      spans.push({
-        tid: this.spans.tid[i], cat, name, depth: this.spans.depth[i],
-        beginNs: begin[i], endNs: begin[i] + duration[i],
-      });
+      spans.push(this.span(i));
     }
     return { spans, total };
+  }
+
+  // Like slowestSpans(), without creating an object for every span.
+  slowest(of: { cat: string; name: string } | null): CompleteSpan[] {
+    const { duration, name, count } = this.spans;
+    const wanted = this.names.map(n => of ? n.cat === of.cat && n.name === of.name : !isFramework(n.cat));
+    const top: number[] = [];  // indexes, the longest first
+    for (let i = 0; i < count; i++) {
+      if (!wanted[name[i]]) continue;
+      if (top.length === MAX_SLOWEST && duration[i] <= duration[top[top.length - 1]]) continue;
+      let at = top.length;
+      while (at > 0 && duration[top[at - 1]] < duration[i]) at--;
+      top.splice(at, 0, i);
+      if (top.length > MAX_SLOWEST) top.pop();
+    }
+    return top.map(i => this.span(i));
+  }
+
+  private span(i: number): CompleteSpan {
+    const { begin, duration, name, tid, depth } = this.spans;
+    return { tid: tid[i], ...this.names[name[i]], depth: depth[i], beginNs: begin[i], endNs: begin[i] + duration[i] };
   }
 
   private feedHeader(header: { session: number; wall: number; ts: number }) {

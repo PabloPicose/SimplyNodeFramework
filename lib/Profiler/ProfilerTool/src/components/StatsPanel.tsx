@@ -5,6 +5,7 @@ import { describeSpan, fmtNs, spanColor } from '../spanUtils';
 interface Props {
   stats: SpanStat[];
   onReset?: () => void;   // live only
+  onPick: (name: { cat: string; name: string }) => void;
 }
 
 type Column = 'name' | 'cat' | 'calls' | 'totalNs' | 'selfNs' | 'avgNs' | 'p99Ns' | 'maxNs';
@@ -13,7 +14,7 @@ const COLUMNS: { key: Column; label: string; help: string }[] = [
   { key: 'name',    label: 'name',     help: 'The name given in TRACE_EVENT("category", "name")' },
   { key: 'cat',     label: 'category', help: 'The category given in TRACE_EVENT("category", "name")' },
   { key: 'calls',   label: 'calls',    help: 'How many times it ran' },
-  { key: 'totalNs', label: 'total',    help: 'Time of all the calls together, including what they call.\n\nWith several threads, or with functions that call themselves, it can be more than the time elapsed.' },
+  { key: 'totalNs', label: 'total',    help: 'Time of all the calls together, including what they call. Example: "make pizza" includes the time of "bake".\n\nWith several threads, or with functions that call themselves, it can be more than the time elapsed.' },
   { key: 'selfNs',  label: 'self',     help: 'Like total, but without the time of the measured code it calls: what it takes by itself.\n\nThe best column to find what to optimise.' },
   { key: 'avgNs',   label: 'avg',      help: 'What one call takes on average (total / calls)' },
   { key: 'p99Ns',   label: 'p99',      help: '99 of every 100 calls took this or less: the usual worst case, leaving out rare exceptions' },
@@ -25,7 +26,7 @@ function explain(s: SpanStat, key: Column): string {
   const time = (ns: number) => fmtNs(Math.round(ns));
   switch (key) {
     case 'name':
-    case 'cat':     return describeSpan(s.cat, s.name);
+    case 'cat':     return `${describeSpan(s.cat, s.name)}\n\nClick to go to its slowest call in the timeline`;
     case 'calls':   return `"${s.name}" ran ${s.calls.toLocaleString()} times`;
     case 'totalNs': return `The ${s.calls.toLocaleString()} calls to "${s.name}" took ${time(s.totalNs)} together, including what they call`;
     case 'selfNs':
@@ -34,13 +35,13 @@ function explain(s: SpanStat, key: Column): string {
         : `Of the ${time(s.totalNs)} of "${s.name}", ${time(s.selfNs)} (${(100 * s.selfNs / s.totalNs).toFixed(0)}%) are its own; the rest is measured code that it calls`;
     case 'avgNs':   return `One call to "${s.name}" takes ${time(s.avgNs)} on average`;
     case 'p99Ns':   return `99 of every 100 calls to "${s.name}" took ${time(s.p99Ns)} or less`;
-    case 'maxNs':   return `The slowest call to "${s.name}" took ${time(s.maxNs)}`;
+    case 'maxNs':   return `The slowest call to "${s.name}" took ${time(s.maxNs)}. Click to go to the slowest`;
   }
 }
 
 const MAX_ROWS = 200;
 
-export const StatsPanel: React.FC<Props> = ({ stats, onReset }) => {
+export const StatsPanel: React.FC<Props> = ({ stats, onReset, onPick }) => {
   const [sortBy, setSortBy] = useState<Column>('selfNs');
   const [descending, setDescending] = useState(true);
 
@@ -85,7 +86,7 @@ export const StatsPanel: React.FC<Props> = ({ stats, onReset }) => {
           </thead>
           <tbody>
             {rows.map(s => (
-              <tr key={`${s.cat}\0${s.name}`} style={{ borderTop: '1px solid #1e293b' }}>
+              <tr key={`${s.cat}\0${s.name}`} onClick={() => onPick(s)} style={{ borderTop: '1px solid #1e293b', cursor: 'pointer' }}>
                 <td data-tip={explain(s, 'name')} style={{ padding: '3px 8px', color: '#e2e8f0', wordBreak: 'break-all' }}>
                   <span style={{
                     display: 'inline-block', width: 7, height: 7, borderRadius: '50%',

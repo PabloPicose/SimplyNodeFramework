@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import type { MarkMessage } from '../hooks/useProfilerSocket';
 import { markColor, wallTime } from '../markUtils';
+import { Button } from './Section';
 import { useThreadLabel } from '../threads';
 
 interface Props {
@@ -10,6 +11,7 @@ interface Props {
   onFilter: (text: string) => void;
   showLogs: boolean;
   onShowLogs: (show: boolean) => void;
+  onClear?: () => void;   // live only
   selected: MarkMessage | null;
   onSelect: (m: MarkMessage | null) => void;
 }
@@ -18,7 +20,7 @@ const ROWS_STEP = 200;
 
 // TRACE_MARK events and log messages, newest first.
 export const EventsPanel: React.FC<Props> = ({
-  marks, total, filter, onFilter, showLogs, onShowLogs, selected, onSelect,
+  marks, total, filter, onFilter, showLogs, onShowLogs, onClear, selected, onSelect,
 }) => {
   const threadLabel = useThreadLabel();
   const [limit, setLimit] = useState(ROWS_STEP);
@@ -40,7 +42,10 @@ export const EventsPanel: React.FC<Props> = ({
         <label data-tip="Show also the messages of the Logger, not only those of TRACE_MARK" style={{ cursor: 'pointer' }}>
           <input type="checkbox" checked={showLogs} onChange={e => onShowLogs(e.target.checked)} /> logs
         </label>
-        <span data-tip="Shown with this filter, of all those kept">{marks.length} of {total}</span>
+        <span data-tip={`Shown with this filter, of all those kept${onClear ? '. The page keeps the last 1,000' : ''}`}>
+          {marks.length} of {total}
+        </span>
+        {onClear && <Button data-tip="Forget these and start with an empty list" onClick={onClear}>Clear</Button>}
       </div>
 
       <div style={{ height: 190, overflowY: 'auto' }}>

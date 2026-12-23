@@ -11,7 +11,11 @@ import { CallStackPanel } from '../components/CallStackPanel';
 import { EventsPanel } from '../components/EventsPanel';
 import { MemoryGraph } from '../components/MemoryGraph';
 import { Navigator } from '../components/Navigator';
-import type { TimeWindow } from '../components/Navigator';
+import { TimeControls } from '../components/TimeControls';
+import { useFixedTime } from '../hooks/useTimeControl';
+import { SlowestCalls } from '../components/SlowestCalls';
+import { useSlowest } from '../hooks/useSlowest';
+import { around, centered } from '../timeView';
 import { Section } from '../components/Section';
 import { StatsPanel } from '../components/StatsPanel';
 import { SysMonitor } from '../components/SysMonitor';
@@ -19,15 +23,15 @@ import { TraceTimeline } from '../components/TraceTimeline';
 
 // What the timeline can draw without becoming slow.
 const MAX_SPANS = 3000;
-const MAX_POINTS = 600;
 const MAX_SYS_POINTS = 120;
 // System samples come every 500 ms: show at least this much around.
 const MIN_SYS_NS = 30e9;
 
 export const RecordingView: React.FC<{ recording: Recording }> = ({ recording }) => {
   // Starts at the end: what happened last is usually what matters.
-  const [view, setView] = useState<TimeWindow>(() =>
-    ({ from: Math.max(0, recording.endNs - 1e9), to: Math.max(recording.endNs, 1) }));
+  const time = useFixedTime(1e9, recording.endNs,
+    ts => new Date(recording.startWall + ts / 1e6).toLocaleTimeString());
+  const { view } = time;
   const [filter, setFilter] = useState('');
   const [showLogs, setShowLogs] = useState(true);
   const [selectedMark, setSelectedMark] = useState<MarkMessage | null>(null);
@@ -35,22 +39,22 @@ export const RecordingView: React.FC<{ recording: Recording }> = ({ recording })
 
   const marks = useMemo(() => filterMarks(recording.marks, filter, showLogs), [recording, filter, showLogs]);
   const { spans, total } = useMemo(() => recording.spansIn(view.from, view.to, MAX_SPANS), [recording, view]);
-  const marksInView = useMemo(() => marks.filter(m => m.ts >= view.from && m.ts <= view.to), [marks, view]);
-  const mem = useMemo(() => samplesIn(recording.mem, view.from, view.to, MAX_POINTS, s => s.bytes), [recording, view]);
   const sys = useMemo(() => {
     const extra = Math.max(0, MIN_SYS_NS - (view.to - view.from)) / 2;
     return samplesIn(recording.sys, view.from - extra, view.to + extra, MAX_SYS_POINTS,
       s => s.cpu.reduce((a, b) => a + b, 0));
   }, [recording, view]);
 
-  const selectMark = (m: MarkMessage | null) => {
+  const goTo = (ts: number) => time.setView(centered(ts, view.to - view.from));
+  const goToMark = (m: MarkMessage | null) => {
     setSelectedMark(m);
-    if (!m || (m.ts >= view.from && m.ts <= view.to)) return;
-    // Bring it to the middle.
-    const width = view.to - view.from;
-    const from = Math.min(Math.max(m.ts - width / 2, 0), Math.max(recording.endNs - width, 0));
-    setView({ from, to: from + width });
+    if (m) goTo(m.ts);
   };
+
+  const slowest = useSlowest(of => recording.slowest(of), s => {
+    setSelectedSpan(s);
+    time.setView(around(s));
+  });
 
   const notes = [
     `${recording.events.toLocaleString()} trace events`,
@@ -66,37 +70,41 @@ export const RecordingView: React.FC<{ recording: Recording }> = ({ recording })
       <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start' }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <Section title="Recording" help={HELP.recording}>
-            <Navigator recording={recording} marks={marks} window={view} onWindow={setView} />
+            <Navigator recording={recording} marks={marks} window={view} onWindow={time.setView} />
           </Section>
 
           <Section title={total > spans.length
             ? `Trace Timeline (the ${spans.length.toLocaleString()} longest of ${total.toLocaleString()} bars: zoom in to see all)`
-            : 'Trace Timeline'} help={HELP.timeline} scrollX>
+            : 'Trace Timeline'} help={HELP.timeline}>
+            <SlowestCalls slowest={slowest} names={recording.stats} />
+            <TimeControls time={time} widths={[1e7, 1e8, 1e9, 1e10]} />
             <TraceTimeline
-              completeSpans={spans} selectedSpan={selectedSpan} onSelectSpan={setSelectedSpan}
-              marks={marksInView} selectedMark={selectedMark} onSelectMark={selectMark} range={view}
+              spans={spans} time={time} selectedSpan={selectedSpan} onSelectSpan={setSelectedSpan}
+              marks={marks} selectedMark={selectedMark} onSelectMark={setSelectedMark}
+            />
+          </Section>
+
+          <Section title="Memory" help={HELP.memory}>
+            <MemoryGraph
+              samples={recording.mem} time={time} marks={marks} selectedMark={selectedMark}
+              onSelectMark={goToMark} onGoTo={goTo}
             />
           </Section>
 
           <Section title="Events" help={HELP.events}>
             <EventsPanel
               marks={marks} total={recording.marks.length} filter={filter} onFilter={setFilter}
-              showLogs={showLogs} onShowLogs={setShowLogs} selected={selectedMark} onSelect={selectMark}
+              showLogs={showLogs} onShowLogs={setShowLogs} selected={selectedMark} onSelect={goToMark}
             />
           </Section>
 
           <Section title="Statistics" help={HELP.statistics}>
-            <StatsPanel stats={recording.stats} />
+            <StatsPanel stats={recording.stats} onPick={slowest.start} />
           </Section>
 
-          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-            <Section title="Memory" help={HELP.memory} flex="1 1 460px">
-              <MemoryGraph samples={mem} marks={marksInView} selectedMark={selectedMark} onSelectMark={selectMark} />
-            </Section>
-            <Section title="System" help={HELP.system} flex="1 1 360px">
-              <SysMonitor samples={sys} average />
-            </Section>
-          </div>
+          <Section title="System" help={HELP.system}>
+            <SysMonitor samples={sys} average />
+          </Section>
         </div>
 
         {selectedSpan && (

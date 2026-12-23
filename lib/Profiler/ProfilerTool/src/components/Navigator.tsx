@@ -4,12 +4,8 @@ import type { Recording } from '../recording';
 import { samplesIn } from '../recording';
 import { markColor } from '../markUtils';
 import { fmtNs } from '../spanUtils';
+import type { TimeWindow } from '../timeView';
 import { Button } from './Section';
-
-export interface TimeWindow {
-  from: number;
-  to: number;
-}
 
 interface Props {
   recording: Recording;

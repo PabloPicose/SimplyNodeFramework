@@ -1,5 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import { HAS_SERVER, useProfilerSocket } from '../hooks/useProfilerSocket';
+import { useLiveTime } from '../hooks/useTimeControl';
+import { SlowestCalls } from '../components/SlowestCalls';
+import { useSlowest } from '../hooks/useSlowest';
+import { around, centered } from '../timeView';
+import { TimeControls } from '../components/TimeControls';
 import { HELP } from '../help';
 import { Help, Tooltips } from '../components/Tooltips';
 import { filterMarks } from '../markUtils';
@@ -7,7 +12,7 @@ import type { Recording } from '../recording';
 import { RecordingView } from './RecordingView';
 import { RecordingPicker } from '../components/RecordingPicker';
 import { Button, Section } from '../components/Section';
-import { buildSpans } from '../spanUtils';
+import { buildSpans, slowestSpans } from '../spanUtils';
 import type { CompleteSpan } from '../spanUtils';
 import type { MarkMessage } from '../hooks/useProfilerSocket';
 import { StatsPanel } from '../components/StatsPanel';
@@ -21,7 +26,7 @@ import { CallStackPanel } from '../components/CallStackPanel';
 export const ProfilerDashboard: React.FC = () => {
   const [paused, setPaused] = useState(false);
   const {
-    stats, resetStats, threadNames, marks, spans, memSamples, sysSamples, connected, droppedEvents,
+    stats, resetStats, clearMarks, threadNames, marks, spans, memSamples, sysSamples, connected, droppedEvents,
   } = useProfilerSocket(paused);
   const [selectedMark, setSelectedMark] = useState<MarkMessage | null>(null);
   const [filter, setFilter] = useState('');
@@ -30,15 +35,39 @@ export const ProfilerDashboard: React.FC = () => {
 
   const completeSpans = useMemo(() => buildSpans(spans), [spans]);
 
-  // One minute: one sample every 500 ms.
-  const recentSys = useMemo(() => sysSamples.slice(-120), [sysSamples]);
+  // All the time there is something to see of. The graphs show a part of it each.
+  const limits = useMemo(() => {
+    let from = Infinity, to = 0;
+    for (const s of completeSpans) { from = Math.min(from, s.beginNs); to = Math.max(to, s.endNs); }
+    for (const list of [marks, memSamples]) {
+      if (!list.length) continue;
+      from = Math.min(from, list[0].ts);
+      to = Math.max(to, list[list.length - 1].ts);
+    }
+    return to > from ? { from, to } : { from: 0, to: 1 };
+  }, [completeSpans, marks, memSamples]);
+  const pause = () => setPaused(true);
+  const timeline = useLiveTime(5e9, limits, paused, pause);
+  const memoryTime = useLiveTime(30e9, limits, paused, pause);
+  const togglePause = () => {
+    if (paused) { timeline.follow(); memoryTime.follow(); }
+    setPaused(!paused);
+  };
+  const goTo = (ts: number) => {
+    timeline.setView(centered(ts, timeline.view.to - timeline.view.from));
+    memoryTime.setView(ts >= memoryTime.view.from && ts <= memoryTime.view.to
+      ? memoryTime.view : centered(ts, memoryTime.view.to - memoryTime.view.from));
+  };
+  const goToMark = (m: MarkMessage | null) => {
+    setSelectedMark(m);
+    if (m) goTo(m.ts);
+  };
 
-  // The timeline shows the last seconds: with more, the bars are too thin to see.
-  const [seconds, setSeconds] = useState(5);
-  const recentSpans = useMemo(() => {
-    const end = completeSpans.reduce((m, s) => Math.max(m, s.endNs), 0);
-    return completeSpans.filter(s => s.endNs >= end - seconds * 1e9);
-  }, [completeSpans, seconds]);
+  const slowest = useSlowest(of => slowestSpans(completeSpans, of), s => {
+    setSelectedSpan(s);
+    goTo((s.beginNs + s.endNs) / 2);
+    timeline.setView(around(s));
+  });
 
   // The filter applies to the list and to the dots of both graphs.
   const visibleMarks = useMemo(() => filterMarks(marks, filter, showLogs), [marks, filter, showLogs]);
@@ -75,7 +104,7 @@ export const ProfilerDashboard: React.FC = () => {
             </span>
             <Button active={paused} data-tip={paused
               ? 'Go on showing what the application does, including the last part of what you missed'
-              : 'Freeze this page to look at it calmly. The application does not stop: it keeps running and sending data'} onClick={() => setPaused(p => !p)}>{paused ? 'Resume' : 'Pause'}</Button>
+              : 'Freeze this page to look at it calmly. The application does not stop: it keeps running and sending data'} onClick={togglePause}>{paused ? 'Resume' : 'Pause'}</Button>
           </>
         )}
         <Button active={picking} data-tip="Open what was recorded on disk with SNF_PROFILER_RECORD, also by earlier runs" onClick={() => setPicking(p => !p)}>Recordings</Button>
@@ -103,61 +132,37 @@ export const ProfilerDashboard: React.FC = () => {
       <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start' }}>
         <div style={{ flex: 1, minWidth: 0 }}>
 
-          {/* Trace Timeline */}
-          <Section title="Trace Timeline" help={HELP.timeline} scrollX>
-              <div style={{ display: 'flex', gap: 6, marginBottom: 8, fontSize: 12, color: '#94a3b8' }}
-                data-tip="How much time to show. In a busy application the page keeps less than this">
-                Last
-                {[1, 5, 30, 300].map(n => (
-                  <Button key={n} active={seconds === n} onClick={() => setSeconds(n)}>
-                    {n < 60 ? `${n} s` : `${n / 60} min`}
-                  </Button>
-                ))}
-              </div>
-              <TraceTimeline
-                completeSpans={recentSpans}
-                selectedSpan={selectedSpan}
-                onSelectSpan={setSelectedSpan}
-                marks={visibleMarks}
-                selectedMark={selectedMark}
-                onSelectMark={setSelectedMark}
-              />
+          <Section title="Trace Timeline" help={HELP.timeline}>
+            <SlowestCalls slowest={slowest} names={stats} />
+            <TimeControls time={timeline} widths={[1e9, 5e9, 30e9]} />
+            <TraceTimeline
+              spans={completeSpans} time={timeline} selectedSpan={selectedSpan} onSelectSpan={setSelectedSpan}
+              marks={visibleMarks} selectedMark={selectedMark} onSelectMark={setSelectedMark}
+            />
           </Section>
 
-          {/* Statistics */}
-          <Section title="Statistics" help={HELP.statistics}>
-              <StatsPanel stats={stats} onReset={resetStats} />
+          <Section title="Memory" help={HELP.memory}>
+            <MemoryGraph
+              samples={memSamples} time={memoryTime} other={timeline.view} marks={visibleMarks}
+              selectedMark={selectedMark} onSelectMark={goToMark} onGoTo={goTo}
+            />
           </Section>
 
-          {/* Marks and logs */}
           <Section title="Events" help={HELP.events}>
-              <EventsPanel
-                marks={visibleMarks}
-                total={marks.length}
-                filter={filter}
-                onFilter={setFilter}
-                showLogs={showLogs}
-                onShowLogs={setShowLogs}
-                selected={selectedMark}
-                onSelect={setSelectedMark}
-              />
+            <EventsPanel
+              marks={visibleMarks} total={marks.length} filter={filter} onFilter={setFilter}
+              showLogs={showLogs} onShowLogs={setShowLogs} onClear={clearMarks}
+              selected={selectedMark} onSelect={goToMark}
+            />
           </Section>
 
-          {/* Memory + Sys side by side */}
-          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-            <Section title="Memory" help={HELP.memory} flex="1 1 460px">
-                <MemoryGraph
-                  samples={memSamples}
-                  marks={visibleMarks}
-                  selectedMark={selectedMark}
-                  onSelectMark={setSelectedMark}
-                />
+          <Section title="Statistics" help={HELP.statistics}>
+            <StatsPanel stats={stats} onReset={resetStats} onPick={slowest.start} />
           </Section>
 
-            <Section title="System" help={HELP.system} flex="1 1 360px">
-                <SysMonitor samples={recentSys} />
+          <Section title="System" help={HELP.system}>
+            <SysMonitor samples={sysSamples} />
           </Section>
-          </div>
         </div>
 
         {/* Call Stack side panel — slides in when a span is selected */}

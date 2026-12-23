@@ -77,7 +77,7 @@ export const SysMonitor: React.FC<Props> = ({ samples, average = false }) => {
   if (!samples.length) return <div style={{ padding: 16, color: '#888' }}>No system data yet…</div>;
 
   return (
-    <div style={{ color: '#ccc', fontFamily: 'monospace', fontSize: 12 }}>
+    <div style={{ color: '#ccc', fontFamily: 'monospace', fontSize: 12, display: 'flex', flexWrap: 'wrap', gap: 24, justifyContent: 'space-around' }}>
       {/* CPU */}
       <div style={{ marginBottom: 8 }}>
         <strong data-tip="How busy the computer is: the average of its cores over time, and each core under it">CPU</strong>

@@ -46,6 +46,22 @@ export function spanKey(s: CompleteSpan): string {
   return `${s.tid}:${s.beginNs}:${s.endNs}:${s.name}`;
 }
 
+// How many of the slowest calls to offer.
+export const MAX_SLOWEST = 50;
+
+// Work of the framework around the code of the application, not that code.
+export function isFramework(cat: string): boolean {
+  return cat === 'eventloop';
+}
+
+// The longest calls to `of`, or of all the application, the longest first.
+export function slowestSpans(spans: CompleteSpan[], of: { cat: string; name: string } | null): CompleteSpan[] {
+  return spans
+    .filter(s => of ? s.cat === of.cat && s.name === of.name : !isFramework(s.cat))
+    .sort((a, b) => (b.endNs - b.beginNs) - (a.endNs - a.beginNs))
+    .slice(0, MAX_SLOWEST);
+}
+
 // Explains the names that SNF adds by itself; the others are of the application.
 export function describeSpan(cat: string, name: string): string {
   return cat === 'eventloop' && name === 'processing'

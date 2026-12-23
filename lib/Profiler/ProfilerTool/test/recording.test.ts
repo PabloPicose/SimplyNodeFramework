@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
+import { slowestSpans } from '../src/spanUtils.ts';
 import { Recording, loadRecording, samplesIn } from '../src/recording.ts';
 
 const json = (...messages: object[]) => messages.map(m => JSON.stringify(m) + '\n').join('');
@@ -93,4 +94,18 @@ test('samples keep the peaks', () => {
   assert.equal(some.length, 50);
   assert.ok(some.some(s => s.v === 100));
   assert.deepEqual(samplesIn(samples, 10, 12, 50, s => s.v).map(s => s.ts), [9, 10, 11, 12].slice(0, 4));
+});
+
+test('the slowest calls, of a name or of the application', async () => {
+  const lines: object[] = [header(1, 0, 0)];
+  for (let i = 0; i < 200; i++) lines.push(B(i * 1000, i % 2 ? 'a' : 'b'), E(i * 1000 + 1 + (i * 37) % 200));
+  lines.push({ ...B(500000, 'processing'), cat: 'eventloop' }, { ...E(600000), cat: 'eventloop' });
+  const r = await loadRecording([source('t.json', json(...lines), 4096)]);
+  const all = r.spansIn(0, 1e9, 1000).spans;
+  for (const wanted of [null, { cat: 'c', name: 'a' }]) {
+    const times = (spans: { beginNs: number; endNs: number }[]) => spans.map(s => s.endNs - s.beginNs);
+    assert.deepEqual(times(r.slowest(wanted)), times(slowestSpans(all, wanted)));
+    assert.equal(r.slowest(wanted).length, 50);
+  }
+  assert.equal(r.slowest(null)[0].endNs - r.slowest(null)[0].beginNs, 200);
 });

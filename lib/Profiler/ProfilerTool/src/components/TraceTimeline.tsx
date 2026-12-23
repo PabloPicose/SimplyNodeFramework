@@ -1,18 +1,22 @@
-import React, { useMemo, useState, useEffect, useRef } from 'react';
+import React, { useMemo, useState } from 'react';
 import type { CompleteSpan } from '../spanUtils';
 import { fmtNs, spanColor, spanKey } from '../spanUtils';
 import type { MarkMessage } from '../hooks/useProfilerSocket';
+import { useTimeGestures, useWidth } from '../hooks/useTimeControl';
 import { markColor, markTitle } from '../markUtils';
 import { useThreadLabel } from '../threads';
+import type { TimeControl } from '../timeView';
+import { rulerTicks, shortTime } from '../timeView';
+import { TimeScrollbar } from './TimeControls';
 
 interface Props {
-  completeSpans: CompleteSpan[];
+  spans: CompleteSpan[];   // there can be more than those of the window
+  time: TimeControl;
   selectedSpan: CompleteSpan | null;
   onSelectSpan: (s: CompleteSpan | null) => void;
   marks: MarkMessage[];
   selectedMark: MarkMessage | null;
   onSelectMark: (m: MarkMessage | null) => void;
-  range?: { from: number; to: number };  // shown exactly; by default, that of the spans
 }
 
 interface TooltipState {
@@ -21,420 +25,146 @@ interface TooltipState {
   clientY: number;
 }
 
-const ROW_H          = 22;
-const LABEL_W        = 88;
-const MIN_W          = 2;
-const PAD_TOP        = 6;
-const PAD_BOT        = 8;
-const RULER_H        = 20;
-const OVERVIEW_H     = 14;
-const VISIBLE_H      = 370;   // fixed SVG viewport height
-const SVG_W          = 900;
-const ZOOM_MAX       = 50;
-const SLIDER_COL_W   = 26;    // width of each right-side slider column
-
-// Content visible height = room between ruler and overview strip
-const CONTENT_VIS_H  = VISIBLE_H - RULER_H - OVERVIEW_H - 4;
+const ROW_H      = 24;
+const LABEL_W    = 120;
+const MIN_W      = 2;
+const PAD        = 7;     // above and below the bars of a thread
+const RULER_H    = 26;
+const MAX_HEIGHT = 480;   // with more threads, it scrolls
 
 // What fits in LABEL_W.
 function shortLabel(label: string): string {
-  return label.length > 13 ? label.slice(0, 12) + '…' : label;
+  return label.length > 15 ? label.slice(0, 14) + '…' : label;
 }
 
-function niceInterval(viewRangeNs: number): number {
-  const rough = viewRangeNs / 6;
-  const mag   = Math.pow(10, Math.floor(Math.log10(Math.max(rough, 1))));
-  const norm  = rough / mag;
-  return (norm < 2 ? 1 : norm < 5 ? 2 : 5) * mag;
+// Puts one thread under another.
+function stack<T extends { rows: number }>(sorted: T[]) {
+  const threads: (T & { y: number; height: number })[] = [];
+  let y = 0;
+  for (const t of sorted) {
+    const height = t.rows * ROW_H + 2 * PAD;
+    threads.push({ ...t, y, height });
+    y += height;
+  }
+  return { threads, height: y };
 }
 
 export const TraceTimeline: React.FC<Props> = ({
-  completeSpans, selectedSpan, onSelectSpan, marks, selectedMark, onSelectMark, range,
+  spans, time, selectedSpan, onSelectSpan, marks, selectedMark, onSelectMark,
 }) => {
   const threadLabel = useThreadLabel();
-  const [tooltip,    setTooltip]   = useState<TooltipState | null>(null);
-  const [zoom,       setZoom]      = useState(1);    // 1=all; ZOOM_MAX=1/ZOOM_MAX of range
-  const [panPct,     setPanPct]    = useState(1.0);  // 0=oldest 1=live
-  const [vertOffset, setVertOffset] = useState(0);   // px scroll into thread rows
+  const [tooltip, setTooltip] = useState<TooltipState | null>(null);
+  const [widthRef, width] = useWidth();
+  const plotW = Math.max(width - LABEL_W, 1);
+  const { view } = time;
+  const viewWidth = view.to - view.from;
+  const xOf = (ts: number) => LABEL_W + ((ts - view.from) / viewWidth) * plotW;
+  const { clickable, ...gestures } = useTimeGestures(time, LABEL_W, plotW, () => onSelectSpan(null));
 
-  // ── Derived data ─────────────────────────────────────────────────────────
   // The main thread first, then those named by the application, then the pools of SNF.
-  const tids = useMemo(() => {
+  const { threads, height } = useMemo(() => {
+    const depths = new Map<number, number>();
+    for (const s of spans) depths.set(s.tid, Math.max(depths.get(s.tid) ?? 0, s.depth));
     const rank = (label: string) => label === 'main' ? 0 : /^(pool|task)-\d+$/.test(label) ? 2 : 1;
-    return [...new Set(completeSpans.map(s => s.tid))]
-      .map(tid => ({ tid, label: threadLabel(tid) }))
+    const sorted = [...depths].map(([tid, depth]) => ({ tid, label: threadLabel(tid), rows: depth + 1 }))
       .sort((a, b) => rank(a.label) - rank(b.label) ||
-        a.label.localeCompare(b.label, 'en', { numeric: true }) || a.tid - b.tid)
-      .map(t => t.tid);
-  }, [completeSpans, threadLabel]);
+        a.label.localeCompare(b.label, 'en', { numeric: true }) || a.tid - b.tid);
+    return stack(sorted);
+  }, [spans, threadLabel]);
 
-  const maxDepthPerTid = useMemo(() => {
-    const m = new Map<number, number>();
-    for (const s of completeSpans) m.set(s.tid, Math.max(m.get(s.tid) ?? 0, s.depth));
-    return m;
-  }, [completeSpans]);
-
-  // threadBaseY — y=0 is the top of the scrollable content group (not SVG root)
-  const { threadBaseY, contentH } = useMemo(() => {
-    const base = new Map<number, number>();
-    let y = 0;
-    for (const tid of tids) {
-      base.set(tid, y);
-      const maxD = maxDepthPerTid.get(tid) ?? 0;
-      y += PAD_TOP + (maxD + 1) * ROW_H + PAD_BOT;
+  // The bars to draw. Those too thin to tell from the previous one are left out.
+  const bars = useMemo(() => {
+    const top = new Map(threads.map(t => [t.tid, t.y + PAD]));
+    const lastX = new Map<number, number>();
+    const visible = spans.filter(s => s.endNs >= view.from && s.beginNs <= view.to).sort((a, b) => a.beginNs - b.beginNs);
+    const result: { span: CompleteSpan; x: number; y: number; w: number }[] = [];
+    for (const span of visible) {
+      const x = LABEL_W + Math.max(0, (span.beginNs - view.from) / viewWidth) * plotW;
+      const end = LABEL_W + Math.min(1, (span.endNs - view.from) / viewWidth) * plotW;
+      const w = Math.max(MIN_W, end - x);
+      const y = (top.get(span.tid) ?? 0) + span.depth * ROW_H;
+      if (x + w < (lastX.get(y) ?? -1) + 1) continue;
+      lastX.set(y, x + w);
+      result.push({ span, x, y, w });
     }
-    return { threadBaseY: base, contentH: y };
-  }, [tids, maxDepthPerTid]);
-
-  const maxVertOffset = Math.max(0, contentH - CONTENT_VIS_H);
-  // clamp vertOffset if content shrank (new data collapsed a thread)
-  const safeVertOffset = Math.min(vertOffset, maxVertOffset);
-
-  const spansRange = useMemo(() => {
-    let from = completeSpans[0]?.beginNs ?? 0, to = completeSpans[0]?.endNs ?? 1;
-    for (const s of completeSpans) { from = Math.min(from, s.beginNs); to = Math.max(to, s.endNs); }
-    return { from, to };
-  }, [completeSpans]);
-  const { from: minTs, to: maxTs } = range ?? spansRange;
-  const totalRangeNs = maxTs - minTs || 1;
-
-  // Pre-group by tid — avoids O(n) filter inside the render for every thread
-  const spansByTid = useMemo(() => {
-    const m = new Map<number, CompleteSpan[]>();
-    for (const s of completeSpans) {
-      const arr = m.get(s.tid);
-      if (arr) arr.push(s); else m.set(s.tid, [s]);
-    }
-    return m;
-  }, [completeSpans]);
-
-  // ── Time viewport ─────────────────────────────────────────────────────────
-  const canPan      = zoom > 1 + 1e-9;
-  const autoFollow  = !canPan || panPct >= 1.0;
-  const viewDurNs   = totalRangeNs / zoom;
-  const viewStartNs = autoFollow
-    ? Math.max(minTs, maxTs - viewDurNs)
-    : minTs + panPct * Math.max(0, totalRangeNs - viewDurNs);
-  const viewEndNs   = viewStartNs + viewDurNs;
-  const viewRangeNs = viewEndNs - viewStartNs || 1;
-
-  const chartW = SVG_W - LABEL_W - 8;
-
-  // ── Ruler ticks ───────────────────────────────────────────────────────────
-  const ticks = useMemo(() => {
-    const interval  = niceInterval(viewRangeNs);
-    const firstTick = Math.ceil(viewStartNs / interval) * interval;
-    const result: number[] = [];
-    for (let t = firstTick; t <= viewEndNs + interval; t += interval) result.push(t);
     return result;
-  }, [viewStartNs, viewEndNs, viewRangeNs]);
+  }, [spans, threads, view.from, view.to, viewWidth, plotW]);
 
-  const xForTs       = (ts: number) => LABEL_W + ((ts - viewStartNs) / viewRangeNs) * chartW;
-  const selectedKey  = selectedSpan ? spanKey(selectedSpan) : null;
-
-  // Canvas overview — draw with 2D canvas instead of thousands of SVG rects
-  const overviewCanvasRef = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const canvas = overviewCanvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    for (const s of completeSpans) {
-      const x = ((s.beginNs - minTs) / totalRangeNs) * chartW;
-      const w = Math.max(1, ((s.endNs - s.beginNs) / totalRangeNs) * chartW);
-      ctx.fillStyle = spanColor(s.cat, s.name);
-      ctx.globalAlpha = 0.7;
-      ctx.fillRect(x, 0, w, OVERVIEW_H - 4);
-    }
-    if (canPan) {
-      const vx = ((viewStartNs - minTs) / totalRangeNs) * chartW;
-      const vw = Math.max(4, ((viewEndNs - viewStartNs) / totalRangeNs) * chartW);
-      ctx.globalAlpha = 0.55;
-      ctx.fillStyle = '#000';
-      ctx.fillRect(0, 0, vx, OVERVIEW_H - 4);
-      ctx.fillRect(vx + vw, 0, chartW - vx - vw, OVERVIEW_H - 4);
-      ctx.globalAlpha = 1;
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(vx + 0.75, 0.75, Math.max(2, vw - 1.5), OVERVIEW_H - 5.5);
-    }
-  }, [completeSpans, minTs, totalRangeNs, chartW, canPan, viewStartNs, viewEndNs]);
-
-  // SVG y-coordinates for fixed sections
-  const contentGroupY = RULER_H - safeVertOffset;  // translate so rows appear in RULER_H..RULER_H+CONTENT_VIS_H
-  const overviewY     = VISIBLE_H - OVERVIEW_H - 1;
-
-  if (!completeSpans.length) {
-    return <div style={{ padding: 16, color: '#888' }}>{range ? 'Nothing measured here' : 'No trace data yet…'}</div>;
-  }
-
-  const canScroll = maxVertOffset > 0;
+  const ticks = rulerTicks(viewWidth, plotW);
+  const selectedKey = selectedSpan ? spanKey(selectedSpan) : null;
+  const visibleMarks = marks.filter(m => m.ts >= view.from && m.ts <= view.to);
+  const contentH = Math.max(height, 3 * ROW_H);
 
   return (
-    <div style={{ position: 'relative', display: 'inline-block', userSelect: 'none' }}>
+    <div style={{ userSelect: 'none', fontFamily: 'monospace' }}>
+      <div {...gestures} style={{ cursor: 'grab', touchAction: 'pan-y' }}>
+        {/* Ruler: time since the left edge, and a dot for each mark or log */}
+        <svg width={width} height={RULER_H} style={{ display: 'block', background: '#0a1628' }}>
+          {ticks.map(t => (
+            <text key={t} x={xOf(view.from + t) + 4} y={RULER_H - 5} fill="#94a3b8" fontSize={11}>{t === 0 ? '0' : shortTime(t)}</text>
+          ))}
+          {visibleMarks.map(m => {
+            const selected = m === selectedMark;
+            return (
+              <circle key={m.seq} cx={xOf(m.ts)} cy={7} r={selected ? 6 : 4.5} fill={markColor(m)} data-tip={markTitle(m)}
+                stroke={selected ? '#fff' : 'none'} style={{ cursor: 'pointer' }}
+                {...clickable(() => onSelectMark(selected ? null : m))} />
+            );
+          })}
+        </svg>
 
-      {/* ── SVG + right-side sliders ──────────────────────────────────── */}
-      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 4 }}>
-
-        <svg
-          width={SVG_W}
-          height={VISIBLE_H}
-          style={{ display: 'block', fontFamily: 'monospace', fontSize: 11, flexShrink: 0 }}
-          onClick={() => onSelectSpan(null)}
-        >
-          <defs>
-            {/* clips span rects to chart area (no label bleed, no overflow past overview) */}
-            <clipPath id="snf-chart-clip">
-              <rect x={LABEL_W} y={RULER_H} width={chartW + 1} height={CONTENT_VIS_H} />
-            </clipPath>
-            {/* the same for the bars, in the coordinates of the group that scrolls */}
-            <clipPath id="snf-bars-clip">
-              <rect x={LABEL_W} y={0} width={chartW + 1} height={contentH} />
-            </clipPath>
-            {/* clips ruler labels */}
-            <clipPath id="snf-ruler-clip">
-              <rect x={LABEL_W} y={0} width={chartW + 1} height={RULER_H} />
-            </clipPath>
-            {/* clips scrollable thread content (backgrounds + spans + labels) */}
-            <clipPath id="snf-content-clip">
-              <rect x={0} y={RULER_H} width={SVG_W} height={CONTENT_VIS_H} />
-            </clipPath>
-          </defs>
-
-          {/* ── Ruler ──────────────────────────────────────────────── */}
-          <rect x={0} y={0} width={SVG_W} height={RULER_H} fill="#0a1628" />
-          <line x1={LABEL_W} y1={RULER_H - 1} x2={SVG_W} y2={RULER_H - 1}
-            stroke="#334155" strokeWidth={1} />
-          <g clipPath="url(#snf-ruler-clip)">
-            {ticks.map(t => (
-              <text key={t} x={xForTs(t) + 3} y={RULER_H - 5} fill="#475569" fontSize={9}>
-                +{fmtNs(Math.round(t - minTs))}
-              </text>
-            ))}
-          </g>
-
-          {/* ── Tick grid lines (clipped to chart area) ─────────────── */}
-          <g clipPath="url(#snf-chart-clip)">
-            {ticks.map(t => (
-              <line key={t}
-                x1={xForTs(t)} y1={RULER_H}
-                x2={xForTs(t)} y2={RULER_H + CONTENT_VIS_H}
-                stroke="#1e293b" strokeWidth={1} strokeDasharray="2,5" />
-            ))}
-          </g>
-
-          {/* ── Thread content (scrolls vertically) ─────────────────── */}
-          <g clipPath="url(#snf-content-clip)">
-            <g transform={`translate(0, ${contentGroupY})`}>
-
-              {/* Thread band backgrounds + labels */}
-              {tids.map(tid => {
-                const baseY = threadBaseY.get(tid) ?? 0;
-                const maxD  = maxDepthPerTid.get(tid) ?? 0;
-                const sectH = PAD_TOP + (maxD + 1) * ROW_H + PAD_BOT;
+        {/* Threads */}
+        <div style={{ maxHeight: MAX_HEIGHT, overflowY: 'auto', overflowX: 'hidden', scrollbarGutter: 'stable' }}>
+          <div ref={widthRef} style={{ position: 'relative' }}>
+            <svg width={width} height={contentH} style={{ display: 'block' }}>
+              {ticks.map(t => (
+                <line key={t} x1={xOf(view.from + t)} x2={xOf(view.from + t)} y1={0} y2={contentH} stroke="#1e293b" />
+              ))}
+              {threads.map(t => (
+                <g key={t.tid}>
+                  <line x1={0} x2={width} y1={t.y + t.height} y2={t.y + t.height} stroke="#1e293b" />
+                  <text x={LABEL_W - 8} y={t.y + PAD + ROW_H * 0.66} textAnchor="end" fill="#cbd5e1" fontSize={12}
+                    data-tip={`Thread "${t.label}". Name yours with SNF_PROFILER_THREAD_NAME`}>
+                    {shortLabel(t.label)}
+                  </text>
+                </g>
+              ))}
+              {bars.map(({ span, x, y, w }) => {
+                const key = spanKey(span);
+                const selected = key === selectedKey;
                 return (
-                  <g key={`bg-${tid}`}>
-                    <rect x={LABEL_W} y={baseY} width={chartW}
-                      height={sectH - PAD_BOT / 2} fill="#0d1b2a" rx={2} />
-                    <line x1={0} y1={baseY + sectH - PAD_BOT / 2}
-                      x2={SVG_W} y2={baseY + sectH - PAD_BOT / 2}
-                      stroke="#1e293b" strokeWidth={1} />
-                    <text x={LABEL_W - 4} y={baseY + PAD_TOP + ROW_H * 0.7}
-                      textAnchor="end" fill="#64748b" fontSize={10}
-                      data-tip={`Thread "${threadLabel(tid)}". Name yours with SNF_PROFILER_THREAD_NAME`}>
-                      {shortLabel(threadLabel(tid))}
-                    </text>
+                  <g key={`${key}:${span.depth}`}>
+                    <rect x={x} y={y} width={w} height={ROW_H - 2} rx={2} fill={spanColor(span.cat, span.name)}
+                      opacity={selected ? 1 : 0.85} stroke={selected ? '#fff' : 'none'} strokeWidth={1.5}
+                      style={{ cursor: 'pointer' }}
+                      onMouseEnter={e => setTooltip({ span, clientX: e.clientX, clientY: e.clientY })}
+                      onMouseMove={e => setTooltip({ span, clientX: e.clientX, clientY: e.clientY })}
+                      onMouseLeave={() => setTooltip(null)}
+                      {...clickable(() => onSelectSpan(selected ? null : span))} />
+                    {w > 30 && (
+                      <text x={x + 4} y={y + ROW_H * 0.64} fill="#0f172a" fontSize={12} style={{ pointerEvents: 'none' }}>
+                        {span.name.slice(0, Math.floor((w - 8) / 7.3))}
+                      </text>
+                    )}
                   </g>
                 );
               })}
-
-              {/* Span rectangles (also clip to chart area x-axis) */}
-              <g clipPath="url(#snf-bars-clip)">
-                {tids.map(tid => {
-                  const baseY    = threadBaseY.get(tid) ?? 0;
-                  const rowSpans = (spansByTid.get(tid) ?? []).filter(s =>
-                    s.tid === tid && s.endNs >= viewStartNs && s.beginNs <= viewEndNs);
-                  return (
-                    <g key={`spans-${tid}`}>
-                      {rowSpans.map((s, i) => {
-                        const sx    = xForTs(s.beginNs);
-                        const sw    = Math.max(MIN_W, ((s.endNs - s.beginNs) / viewRangeNs) * chartW);
-                        const sy    = baseY + PAD_TOP + s.depth * ROW_H;
-                        const color = spanColor(s.cat, s.name);
-                        const key   = spanKey(s);
-                        const sel   = key === selectedKey;
-                        return (
-                          <g key={i}>
-                            <rect
-                              x={sx} y={sy} width={sw} height={ROW_H - 2}
-                              fill={color} rx={2}
-                              opacity={sel ? 1.0 : 0.82}
-                              stroke={sel ? '#fff' : 'none'}
-                              strokeWidth={sel ? 1.5 : 0}
-                              style={{ cursor: 'pointer' }}
-                              onMouseEnter={e => setTooltip({ span: s, clientX: e.clientX, clientY: e.clientY })}
-                              onMouseMove={e  => setTooltip(t => t ? { ...t, clientX: e.clientX, clientY: e.clientY } : null)}
-                              onMouseLeave={  () => setTooltip(null)}
-                              onClick={e      => { e.stopPropagation(); onSelectSpan(sel ? null : s); }}
-                            />
-                            {sw > 28 && (
-                              <text x={sx + 3} y={sy + ROW_H * 0.68}
-                                fill="rgba(0,0,0,0.75)" fontSize={10}
-                                style={{ pointerEvents: 'none', userSelect: 'none' }}>
-                                {s.name.slice(0, Math.floor((sw - 6) / 6.5))}
-                              </text>
-                            )}
-                          </g>
-                        );
-                      })}
-                    </g>
-                  );
-                })}
-              </g>
-
-            </g>
-          </g>
-
-          {/* ── Marks and logs: a line across every thread, a dot in the ruler ── */}
-          {marks.filter(m => m.ts >= viewStartNs && m.ts <= viewEndNs).map(m => {
-            const x = xForTs(m.ts);
-            const sel = m === selectedMark;
-            return (
-              <g key={m.seq} style={{ cursor: 'pointer' }}
-                onClick={e => { e.stopPropagation(); onSelectMark(sel ? null : m); }}>
-                <title>{markTitle(m)}</title>
-                <line x1={x} y1={6} x2={x} y2={RULER_H + CONTENT_VIS_H}
-                  stroke={sel ? '#fff' : markColor(m)} strokeWidth={sel ? 1.5 : 1}
-                  opacity={sel ? 1 : 0.55} style={{ pointerEvents: 'none' }} />
-                <circle cx={x} cy={6} r={sel ? 5 : 4} fill={markColor(m)}
-                  stroke={sel ? '#fff' : 'none'} strokeWidth={1} />
-              </g>
-            );
-          })}
-
-          {/* ── Overview strip (fixed at bottom) — canvas for perf ──── */}
-          <rect x={0} y={overviewY} width={SVG_W} height={OVERVIEW_H + 1} fill="#060d1a" />
-          <line x1={0} y1={overviewY} x2={SVG_W} y2={overviewY} stroke="#1e293b" strokeWidth={1} />
-          <foreignObject x={LABEL_W} y={overviewY + 2} width={chartW} height={OVERVIEW_H - 4}>
-            <canvas
-              ref={overviewCanvasRef}
-              width={chartW}
-              height={OVERVIEW_H - 4}
-              style={{ display: 'block' }}
-            />
-          </foreignObject>
-        </svg>
-
-        {/* ── Right-side sliders ─────────────────────────────────────── */}
-        <div style={{ display: 'flex', gap: 4 }}>
-
-          {/* Zoom (time axis) */}
-          <SliderColumn
-            label="Z" min={1} max={ZOOM_MAX} step={0.5}
-            value={zoom} height={VISIBLE_H}
-            title="Zoom: see less time, in more detail"
-            onChange={z => { setZoom(z); if (z <= 1 + 1e-9) setPanPct(1); }}
-          />
-
-          {/* Vertical thread scroll */}
-          <SliderColumn
-            label="S" min={0} max={maxVertOffset} step={1}
-            value={safeVertOffset} height={VISIBLE_H}
-            disabled={!canScroll}
-            title="Scroll through the threads"
-            onChange={setVertOffset}
-            inverted   /* top of slider = offset 0 = scroll to top */
-          />
+              {visibleMarks.map(m => (
+                <line key={m.seq} x1={xOf(m.ts)} x2={xOf(m.ts)} y1={0} y2={contentH} style={{ pointerEvents: 'none' }}
+                  stroke={m === selectedMark ? '#fff' : markColor(m)} opacity={m === selectedMark ? 1 : 0.45}
+                  strokeWidth={m === selectedMark ? 2 : 1} />
+              ))}
+              {bars.length === 0 && (
+                <text x={LABEL_W + plotW / 2} y={contentH / 2 + 4} textAnchor="middle" fill="#64748b" fontSize={12}>
+                  This page has no measurements of this moment
+                </text>
+              )}
+            </svg>
+          </div>
         </div>
       </div>
-
-      {/* ── Horizontal pan slider ────────────────────────────────────── */}
-      <div style={{ paddingLeft: LABEL_W, paddingRight: (SLIDER_COL_W + 4) * 2 + 8, marginTop: 4 }}>
-        <input
-          type="range" min={0} max={1000}
-          value={Math.round(panPct * 1000)}
-          disabled={!canPan}
-          style={{
-            width: '100%', display: 'block',
-            cursor: canPan ? 'pointer' : 'default',
-            accentColor: '#38bdf8',
-            opacity: canPan ? 1 : 0.35,
-          }}
-          onChange={e => setPanPct(Number(e.target.value) / 1000)}
-        />
-        <div style={{
-          display: 'flex', justifyContent: 'space-between',
-          fontSize: 10, color: '#475569', marginTop: 2,
-        }}>
-          <span>+{fmtNs(Math.round(viewStartNs - minTs))}</span>
-          <span style={{ color: autoFollow && !range ? '#4ade80' : '#94a3b8' }}>
-            {range && !canPan ? fmtNs(Math.round(viewRangeNs)) : autoFollow && !range ? '● live' : `${zoom.toFixed(1)}×  ·  ${fmtNs(viewRangeNs)} window`}
-          </span>
-          <span>+{fmtNs(Math.round(viewEndNs - minTs))}</span>
-        </div>
-      </div>
-
+      <TimeScrollbar time={time} left={LABEL_W} />
       {tooltip && <SpanTooltip tooltip={tooltip} />}
-    </div>
-  );
-};
-
-// ─── SliderColumn ─────────────────────────────────────────────────────────────
-// A labelled vertical range input in a fixed-width column.
-interface SliderColumnProps {
-  label: string;
-  min: number; max: number; step: number; value: number;
-  height: number;
-  disabled?: boolean;
-  title?: string;
-  inverted?: boolean;   // flip so max is at top
-  onChange: (v: number) => void;
-}
-const SliderColumn: React.FC<SliderColumnProps> = ({
-  min, max, step, value, height, disabled, title, inverted, onChange,
-}) => {
-  const trackLen = height - 24; // leave 12px top + 12px bottom for labels
-  // When inverted, we flip the value so the thumb at top = min offset = top of threads
-  const sliderVal = inverted ? max - value + min : value;
-  return (
-    <div
-      data-tip={title}
-      style={{
-        width: SLIDER_COL_W,
-        height,
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        opacity: disabled ? 0.3 : 1,
-      }}
-    >
-      <span style={{ fontSize: 9, color: '#475569', lineHeight: 1, marginTop: 2 }}>
-        {inverted ? '↑' : '+'}
-      </span>
-      <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-        <input
-          type="range" min={min} max={max} step={step}
-          value={sliderVal}
-          disabled={disabled}
-          style={{
-            width: trackLen,
-            height: 20,
-            transform: 'rotate(90deg)',
-            cursor: disabled ? 'default' : 'pointer',
-            accentColor: inverted ? '#a78bfa' : '#38bdf8',
-            flexShrink: 0,
-          }}
-          onChange={e => {
-            const v = Number(e.target.value);
-            onChange(inverted ? max - v + min : v);
-          }}
-        />
-      </div>
-      <span style={{ fontSize: 9, color: '#475569', lineHeight: 1, marginBottom: 2 }}>
-        {inverted ? '↓' : '−'}
-      </span>
     </div>
   );
 };
