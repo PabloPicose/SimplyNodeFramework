@@ -22,6 +22,7 @@ if(NOT SNF_WEB_ASSEMBLY)
     )
 
     list(APPEND SNFNETWORK_HEADERS
+    "${SNFNETWORK_DIR}/AcceptPause.h"
     "${SNFNETWORK_DIR}/IOEvent.h"
     "${SNFNETWORK_DIR}/TcpSocket.h"
     "${SNFNETWORK_DIR}/TcpServer.h"

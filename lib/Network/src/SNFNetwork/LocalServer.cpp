@@ -127,6 +127,7 @@ void LocalServer::close()
 
     stop();
     setDescriptor(-1);
+    m_acceptPause.finish();
 
     std::deque<LocalSocket*> pending;
     std::string pathToUnlink;
@@ -235,16 +236,32 @@ void LocalServer::acceptPendingConnections()
         const int acceptedFd = ::accept4(listenFd, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
 
         if (acceptedFd < 0) {
-            if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                return;
-            }
-            if (errno == EINTR) {
+            const int errorCode = errno;
+            if (errorCode == EINTR) {
                 continue;
             }
+            if (errorCode == EAGAIN || errorCode == EWOULDBLOCK) {
+                // The kernel reserves the descriptor before it looks at the queue: there was one.
+                m_acceptPause.finish();
+                return;
+            }
 
-            failWithErrno("accept4() failed", errno);
+            if (detail::AcceptPause::isNeededFor(errorCode)) {
+                const bool isFirst = m_acceptPause.begin(this, [this]() {
+                    updateAccepting();
+                    // Not left to the watch: with an empty queue it would not tell that resources are back.
+                    acceptPendingConnections();
+                });
+                updateAccepting();
+                if (! isFirst) {
+                    return;
+                }
+            }
+
+            failWithErrno("accept4() failed", errorCode);
             return;
         }
+        m_acceptPause.finish();
 
         auto* acceptedSocket = new LocalSocket(acceptedFd, false, this);
         {
@@ -280,7 +297,8 @@ void LocalServer::updateAccepting()
 
     // The watch is level-triggered: connections that waited meanwhile are reported when Read is back.
     const IOEventFlags always = IOEventFlags::Error | IOEventFlags::HangUp;
-    setInterest(! isQueueFull() ? always | IOEventFlags::Read : always);
+    const bool accepting = ! m_acceptPause.isActive() && ! isQueueFull();
+    setInterest(accepting ? always | IOEventFlags::Read : always);
 }
 
 void LocalServer::emitNewConnection()

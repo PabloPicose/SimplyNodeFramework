@@ -99,7 +99,7 @@ Application code rarely needs these: `<SNFCore/Executor.h>`, `<SNFCore/Strand.h>
 | Cause of a failed network call | `NetworkError` | `<SNFNetwork/NetworkError.h>` |
 
 `<SNFNetwork/ByteArray.h>` and `<SNFNetwork/IOEvent.h>` only forward to `<SNFCore/ByteArray.h>` and `<SNFCore/IOEvent.h>`.
-Internal: `<SNFNetwork/OwnerCall.h>`.
+Internal: `<SNFNetwork/OwnerCall.h>`, `<SNFNetwork/AcceptPause.h>`.
 
 ## SNFHttpServer and SNFHttpClient (Linux)
 

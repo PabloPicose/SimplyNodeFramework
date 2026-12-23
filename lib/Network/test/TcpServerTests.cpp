@@ -29,6 +29,8 @@
 #include <thread>
 #include <vector>
 
+#include "AcceptFailure.h"
+
 using namespace snf;
 using namespace std::chrono_literals;
 
@@ -574,6 +576,71 @@ TEST_F(TcpServerFixture, listenAgainAcceptsAfterClosingWithAFullQueue)
         server.close();
         ::close(fd);
     }
+}
+
+TEST_F(TcpServerFixture, withoutDescriptorsItPausesAndReportsOncePerEpisode)
+{
+    TcpServer server;
+    ASSERT_TRUE(server.listen(HostAddress::LocalHost, 0));
+
+    std::vector<std::string> errors;
+    int wakeups = 0;
+    std::vector<std::unique_ptr<TcpSocket>> peers;
+    server.errorOccurred.connect([&errors](const std::string& message) { errors.push_back(message); });
+    server.readable.connect([&wakeups]() { ++wakeups; });
+    server.newConnection.connect([&]() { peers.emplace_back(server.nextPendingConnection()); });
+
+    for (std::size_t episode = 1; episode <= 2; ++episode) {
+        const int client = connectAndSend(server.serverPort(), "x");
+        ASSERT_GE(client, 0);
+        wakeups = 0;
+        {
+            const AcceptFailure failure(episode == 1 ? EMFILE : ENOBUFS);
+            ASSERT_TRUE(pumpUntil(app, [&]() { return errors.size() == episode; }));
+            EXPECT_FALSE(hasAny(server.interest(), IOEventFlags::Read));  // or the loop would spin
+
+            // Neither of these may end the pause early.
+            server.setMaxPendingConnections(20 + episode);
+            EXPECT_EQ(server.nextPendingConnection(), nullptr);
+            EXPECT_EQ(failure.attempts(), 1);
+            EXPECT_TRUE(pumpUntil(app, [&]() { return failure.attempts() == 2; }));
+            EXPECT_FALSE(hasAny(server.interest(), IOEventFlags::Read));
+        }
+        EXPECT_EQ(errors.size(), episode);
+        EXPECT_LE(wakeups, 2);
+        EXPECT_EQ(peers.size(), episode - 1);
+
+        // The connection waited in the kernel's queue.
+        EXPECT_TRUE(pumpUntil(app, [&]() { return peers.size() == episode; }));
+        EXPECT_TRUE(hasAny(server.interest(), IOEventFlags::Read));
+        ::close(client);
+    }
+}
+
+TEST_F(TcpServerFixture, listenAgainAcceptsAtOnceAfterClosingWithoutDescriptors)
+{
+    TcpServer server;
+    ASSERT_TRUE(server.listen(HostAddress::LocalHost, 0));
+    int failed = 0;
+    int announced = 0;
+    server.errorOccurred.connect([&failed](const std::string&) { ++failed; });
+    server.newConnection.connect([&announced]() { ++announced; });
+
+    const int first = connectAndSend(server.serverPort(), "x");
+    ASSERT_GE(first, 0);
+    {
+        const AcceptFailure failure(EMFILE);
+        ASSERT_TRUE(pumpUntil(app, [&]() { return failed == 1; }));
+    }
+    server.close();
+    ::close(first);
+
+    ASSERT_TRUE(server.listen(HostAddress::LocalHost, 0));
+    EXPECT_TRUE(hasAny(server.interest(), IOEventFlags::Read));
+    const int second = connectAndSend(server.serverPort(), "x");
+    ASSERT_GE(second, 0);
+    EXPECT_TRUE(pumpUntil(app, [&]() { return announced == 1; }));
+    ::close(second);
 }
 
 TEST_F(TcpServerFixture, queueOverflowBehavior)

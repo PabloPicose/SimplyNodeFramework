@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstddef>
@@ -16,6 +17,8 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+#include "AcceptFailure.h"
 
 using namespace snf;
 using namespace std::chrono_literals;
@@ -529,6 +532,40 @@ TEST_F(LocalServerFixture, connectionsBeyondTheQueueAreAcceptedWhenThereIsRoom)
     EXPECT_EQ(peers.size(), static_cast<std::size_t>(kClients));
     EXPECT_EQ(announced, kClients);
     EXPECT_EQ(lost, 0);
+}
+
+TEST_F(LocalServerFixture, withoutDescriptorsItPausesAndAcceptsLater)
+{
+    const std::string path = makeTempPath("nofd");
+    auto server = std::make_unique<LocalServer>();
+    ASSERT_TRUE(server->listen(path));
+
+    int errors = 0;
+    server->errorOccurred.connect([&errors](const std::string&) { ++errors; });
+    // Runs inside the retry of the pause: the slot may destroy the server there too.
+    server->newConnection.connect([&server]() { server.reset(); });
+
+    LocalSocket client;
+    client.connectToPath(path);
+
+    const auto pumpFor = [this, &server](std::chrono::milliseconds duration) {
+        const auto deadline = std::chrono::steady_clock::now() + duration;
+        while (server && std::chrono::steady_clock::now() < deadline) {
+            app->getOrCreateCurrentThreadEventLoop()->runPendingWork();
+            std::this_thread::sleep_for(1ms);
+        }
+    };
+    {
+        const AcceptFailure failure(EMFILE);
+        pumpFor(1300ms);  // the first failure and one more attempt
+        ASSERT_TRUE(server);
+        EXPECT_EQ(failure.attempts(), 2);
+        EXPECT_EQ(errors, 1);
+        EXPECT_FALSE(hasAny(server->interest(), IOEventFlags::Read));
+    }
+    pumpFor(5s);
+    EXPECT_FALSE(server);
+    EXPECT_EQ(errors, 1);
 }
 
 TEST_F(LocalServerFixture, slotCanDestroyTheServerDuringABurst)

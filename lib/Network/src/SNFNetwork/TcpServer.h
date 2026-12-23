@@ -6,14 +6,15 @@
  * @ingroup SNFNetwork_TCP
  */
 
-#include "SNFNetwork/HostAddress.h"
-#include "SNFNetwork/IOEvent.h"
-#include "SNFNetwork/TcpSocket.h"
-
 #include <cstdint>
 #include <deque>
 #include <mutex>
 #include <string>
+
+#include "SNFNetwork/AcceptPause.h"
+#include "SNFNetwork/HostAddress.h"
+#include "SNFNetwork/IOEvent.h"
+#include "SNFNetwork/TcpSocket.h"
 
 namespace snf {
 
@@ -108,7 +109,15 @@ public:
     std::string serverAddress() const;
 
     Signal<>            newConnection;  ///< Emitted when a new connection is ready to accept.
-    Signal<std::string> errorOccurred;  ///< Emitted with a message when a socket error occurs.
+
+    /**
+     * @brief Emitted with a message when a socket error occurs.
+     *
+     * When the process or the system runs out of descriptors or memory, the server stops
+     * accepting and tries again every second. The error is emitted once, not on every
+     * attempt; the connections wait in the kernel's queue meanwhile.
+     */
+    Signal<std::string> errorOccurred;
 
 protected:
     /** @cond INTERNAL */
@@ -153,6 +162,7 @@ private:
 
 private:
     mutable std::mutex m_mutex;
+    detail::AcceptPause m_acceptPause;
     std::deque<TcpSocket*> m_pendingConnections;
     std::size_t m_maxPendingConnections = 30;
     bool m_listening = false;
