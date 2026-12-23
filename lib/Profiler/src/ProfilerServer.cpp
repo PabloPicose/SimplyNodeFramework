@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "DashboardAssets.h"
@@ -48,6 +50,18 @@ void serveDashboard(snf::HttpServer& http)
         http.get(asset.path, handler);
         if (std::string(asset.path) == "/index.html") http.get("/", handler);
     }
+}
+
+// Changes with the dashboard, so that a page left open knows that it is out of date.
+std::string dashboardVersion()
+{
+    size_t version = 0;
+    const detail::DashboardAsset* assets = detail::dashboardAssets();
+    for (size_t i = 0; i < detail::dashboardAssetCount(); ++i) {
+        const std::string_view content(reinterpret_cast<const char*>(assets[i].data), assets[i].size);
+        version = version * 31 + std::hash<std::string_view>{}(content);
+    }
+    return std::to_string(version);
 }
 
 // The handlers run in the thread of the application: read little at a time.
@@ -160,13 +174,15 @@ void ProfilerServer::setMaxPendingBytes(size_t bytes) {
 
 void ProfilerServer::onNewConnection() {
     const MemoryTracker::Uncounted uncounted;
+    static const std::string kDashboard = dashboardVersion();
     while (m_wsServer->hasPendingConnections()) {
         snf::WebSocket* client = m_wsServer->nextPendingConnection();
         client->setParent(this); // server owns client
 
         // A client that cannot take the hello is dropped through its own disconnected signal.
         (void) client->sendTextMessage(R"({"type":"hello","version":3,"session":)" + std::to_string(m_session) +
-                                       R"(,"capabilities":["trace","memory","sys","marks","threads"]})");
+                                       R"(,"dashboard":")" + kDashboard +
+                                       R"(","capabilities":["trace","memory","sys","marks","threads"]})");
 
         auto conn = client->disconnected.connect([this, client]() {
             onClientDisconnected(client);

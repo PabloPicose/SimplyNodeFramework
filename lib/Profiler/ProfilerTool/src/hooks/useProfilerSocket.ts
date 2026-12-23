@@ -59,6 +59,7 @@ interface MarksMessage {
 interface HelloMessage {
   type: 'hello';
   session: number;  // different in each run of the application
+  dashboard?: string;  // different in each version of this page
 }
 
 interface ThreadsMessage {
@@ -120,6 +121,7 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
   const lastSeq = useRef(0);
   const lastMemTs = useRef(0);
   const session = useRef(0);
+  const version = useRef<string | undefined>(undefined);
   const sessionChanged = useRef(false);
   const statsRef = useRef(new SpanStats());
   const namesBuf = useRef<Record<string, string> | null>(null);
@@ -151,6 +153,12 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
         const msg = JSON.parse(ev.data as string) as HelloMessage | ThreadsMessage | SpansMessage | MarksMessage | MemMessage | SysMessage | { type: string };
         if (msg.type === 'hello') {
           const hello = msg as HelloMessage;
+          if (version.current && version.current !== hello.dashboard) {
+            // The application was updated: this page may not understand what it sends.
+            window.location.reload();
+            return;
+          }
+          version.current = hello.dashboard;
           if (session.current !== 0 && session.current !== hello.session) {
             // The application was restarted: its events do not mix with the old ones.
             for (const buffer of [spanBuf, markBuf, memBuf, sysBuf]) buffer.current.length = 0;

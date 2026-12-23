@@ -1,9 +1,12 @@
 #include "Profiler/SysMonitor.h"
-#include "SNFCore/Timer.h"
+
 #include <chrono>
 #include <fstream>
 #include <sstream>
 #include <string>
+
+#include "Profiler/MemoryTracker.h"
+#include "SNFCore/Timer.h"
 
 namespace snf::profiler {
 
@@ -107,6 +110,8 @@ uint64_t bytesPerSecond(uint64_t prev, uint64_t cur, std::chrono::nanoseconds el
 namespace snf::profiler {
 
 void SysMonitor::onTimer() {
+    // Reading /proc takes some KB each time: they would show as peaks of the application.
+    const MemoryTracker::Uncounted uncounted;
     uint64_t ts = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count());
