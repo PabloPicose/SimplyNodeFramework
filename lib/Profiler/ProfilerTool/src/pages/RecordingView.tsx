@@ -12,6 +12,7 @@ import { EventsPanel } from '../components/EventsPanel';
 import { MemoryGraph } from '../components/MemoryGraph';
 import { Navigator } from '../components/Navigator';
 import { TimeControls } from '../components/TimeControls';
+import { useTimeCursor } from '../hooks/useTimeCursor';
 import { useFixedTime } from '../hooks/useTimeControl';
 import { SlowestCalls } from '../components/SlowestCalls';
 import { useSlowest } from '../hooks/useSlowest';
@@ -51,6 +52,7 @@ export const RecordingView: React.FC<{ recording: Recording }> = ({ recording })
     if (m) goTo(m.ts);
   };
 
+  const cursor = useTimeCursor({ timeline: view, memory: view }, () => {});
   const slowest = useSlowest(of => recording.slowest(of), s => {
     setSelectedSpan(s);
     time.setView(around(s));
@@ -77,16 +79,17 @@ export const RecordingView: React.FC<{ recording: Recording }> = ({ recording })
             ? `Trace Timeline (the ${spans.length.toLocaleString()} longest of ${total.toLocaleString()} bars: zoom in to see all)`
             : 'Trace Timeline'} help={HELP.timeline}>
             <SlowestCalls slowest={slowest} names={recording.stats} />
-            <TimeControls time={time} widths={[1e7, 1e8, 1e9, 1e10]} />
+            <TimeControls time={time} widths={[1e7, 1e8, 1e9, 1e10]} cursor={cursor} />
             <TraceTimeline
-              spans={spans} time={time} selectedSpan={selectedSpan} onSelectSpan={setSelectedSpan}
+              spans={spans} time={time} cursor={cursor} selectedSpan={selectedSpan} onSelectSpan={setSelectedSpan}
               marks={marks} selectedMark={selectedMark} onSelectMark={setSelectedMark}
             />
           </Section>
 
           <Section title="Memory" help={HELP.memory}>
             <MemoryGraph
-              samples={recording.mem} time={time} marks={marks} selectedMark={selectedMark}
+              samples={recording.mem} time={time} cursor={cursor} running={selectedSpan ? { from: selectedSpan.beginNs, to: selectedSpan.endNs } : undefined}
+              marks={marks} selectedMark={selectedMark}
               onSelectMark={goToMark} onGoTo={goTo}
             />
           </Section>

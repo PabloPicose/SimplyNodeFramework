@@ -1,11 +1,12 @@
 import React, { useRef } from 'react';
+import type { TimeCursor } from '../hooks/useTimeCursor';
 import type { TimeControl } from '../timeView';
 import { centered, clampWindow, shortTime } from '../timeView';
 import { Button } from './Section';
 
 // The buttons over a graph: how much time it shows, and moving through it.
-export const TimeControls: React.FC<React.PropsWithChildren<{ time: TimeControl; widths: number[] }>> = ({
-  time, widths, children,
+export const TimeControls: React.FC<React.PropsWithChildren<{ time: TimeControl; widths: number[]; cursor?: TimeCursor }>> = ({
+  time, widths, cursor, children,
 }) => {
   const { view, limits } = time;
   const width = view.to - view.from;
@@ -29,6 +30,12 @@ export const TimeControls: React.FC<React.PropsWithChildren<{ time: TimeControl;
         {time.following ? `last ${shortTime(width)}` : `${shortTime(width)}, from ${time.label(view.from)}`}
       </span>
       <span style={{ flex: 1 }} />
+      {cursor && cursor.pin !== null && (
+        <Button data-tip="Remove the mark" style={{ borderColor: '#22d3ee', color: '#22d3ee' }}
+          onClick={() => cursor.setPin(null, 'timeline')}>
+          mark: {time.label(cursor.pin)} ×
+        </Button>
+      )}
       {children}
     </div>
   );

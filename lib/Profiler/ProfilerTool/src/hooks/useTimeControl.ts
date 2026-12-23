@@ -56,7 +56,8 @@ export function useWidth(): [(element: HTMLElement | null) => void, number] {
 // Drag to move, Ctrl + wheel to zoom at the mouse, sideways wheel to move. The plot
 // goes from `left` to `left + width` pixels inside the element.
 export function useTimeGestures(
-  time: TimeControl, left: number, width: number, onBackground?: () => void,
+  time: TimeControl, left: number, width: number,
+  onBackground: (ts: number) => void, onHover: (part: number | null) => void,
 ) {
   const [element, ref] = useState<HTMLElement | null>(null);
   const latest = useRef({ time, left, width });
@@ -100,7 +101,10 @@ export function useTimeGestures(
       if (e.button === 0) drag.current = { x: e.clientX, view: time.view, moved: false, action: pressed.current };
       pressed.current = null;
     },
+    onPointerLeave: () => onHover(null),
     onPointerMove: (e: React.PointerEvent) => {
+      const part = (e.clientX - e.currentTarget.getBoundingClientRect().left - left) / Math.max(width, 1);
+      onHover(part >= 0 && part <= 1 ? part : null);
       const d = drag.current;
       if (!d || !(e.buttons & 1)) return;
       const pixels = e.clientX - d.x;
@@ -112,10 +116,14 @@ export function useTimeGestures(
       const move = -(pixels / Math.max(width, 1)) * (d.view.to - d.view.from);
       time.setView({ from: d.view.from + move, to: d.view.to + move });
     },
-    onPointerUp: () => {
+    onPointerUp: (e: React.PointerEvent) => {
       const d = drag.current;
       drag.current = null;
-      if (d && !d.moved) (d.action ?? onBackground)?.();
+      if (!d || d.moved) return;
+      if (d.action) return d.action();
+      // With the view of when it was pressed: it is what the user saw.
+      const part = (d.x - e.currentTarget.getBoundingClientRect().left - left) / Math.max(width, 1);
+      if (part >= 0 && part <= 1) onBackground(d.view.from + part * (d.view.to - d.view.from));
     },
     onPointerCancel: () => { drag.current = null; },
     // For what can be clicked. Live, it moves: a normal click would be lost when it is

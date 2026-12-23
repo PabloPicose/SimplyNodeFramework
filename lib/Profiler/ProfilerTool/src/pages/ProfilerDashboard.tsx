@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { HAS_SERVER, useProfilerSocket } from '../hooks/useProfilerSocket';
+import { useTimeCursor } from '../hooks/useTimeCursor';
 import { useLiveTime } from '../hooks/useTimeControl';
 import { SlowestCalls } from '../components/SlowestCalls';
 import { useSlowest } from '../hooks/useSlowest';
@@ -65,8 +66,15 @@ export const ProfilerDashboard: React.FC = () => {
     setPaused(!paused);
   };
   const goTo = (ts: number) => {
-    timeline.setView(centered(ts, timeline.view.to - timeline.view.from));
+    timelineOwn.setView(centered(ts, timeline.view.to - timeline.view.from));
+    // Without moving what is under the mouse, unless it is not there.
+    const { from, to } = memoryOwn.view;
+    if (ts < from || ts > to) memoryOwn.setView(centered(ts, to - from));
   };
+  const cursor = useTimeCursor({ timeline: timeline.view, memory: memoryTime.view }, (ts, from) => {
+    pause();
+    if (from === 'memory' && (ts < timeline.view.from || ts > timeline.view.to)) goTo(ts);
+  });
   const goToMark = (m: MarkMessage | null) => {
     setSelectedMark(m);
     if (m) goTo(m.ts);
@@ -142,16 +150,17 @@ export const ProfilerDashboard: React.FC = () => {
 
           <Section title="Trace Timeline" help={HELP.timeline}>
             <SlowestCalls slowest={slowest} names={stats} />
-            <TimeControls time={timeline} widths={[1e9, 5e9, 30e9]} />
+            <TimeControls time={timeline} widths={[1e9, 5e9, 30e9]} cursor={cursor} />
             <TraceTimeline
-              spans={completeSpans} time={timeline} selectedSpan={selectedSpan} onSelectSpan={setSelectedSpan}
+              spans={completeSpans} time={timeline} cursor={cursor} selectedSpan={selectedSpan} onSelectSpan={setSelectedSpan}
               marks={visibleMarks} selectedMark={selectedMark} onSelectMark={setSelectedMark}
             />
           </Section>
 
           <Section title="Memory" help={HELP.memory}>
             <MemoryGraph
-              samples={memSamples} time={memoryTime} other={timeline.view} marks={visibleMarks}
+              samples={memSamples} time={memoryTime} cursor={cursor} running={selectedSpan ? { from: selectedSpan.beginNs, to: selectedSpan.endNs } : undefined}
+              other={timeline.view} marks={visibleMarks}
               selectedMark={selectedMark} onSelectMark={goToMark} onGoTo={goTo}
             />
           </Section>

@@ -3,14 +3,18 @@ import type { MarkMessage, MemMessage } from '../hooks/useProfilerSocket';
 import { useTimeGestures, useWidth } from '../hooks/useTimeControl';
 import { markColor, markTitle } from '../markUtils';
 import { samplesIn } from '../recording';
+import type { TimeCursor } from '../hooks/useTimeCursor';
 import type { TimeControl, TimeWindow } from '../timeView';
 import { findPeak, highest as highOf, rulerTicks, shortTime } from '../timeView';
+import { CursorLines } from './CursorLines';
 import { Button } from './Section';
 import { TimeControls, TimeScrollbar } from './TimeControls';
 
 interface Props {
   samples: MemMessage[];
   time: TimeControl;
+  cursor: TimeCursor;
+  running?: TimeWindow;    // when the selected bar of the timeline ran
   other?: TimeWindow;      // what the timeline shows, if it is not the same
   marks: MarkMessage[];
   selectedMark: MarkMessage | null;
@@ -50,16 +54,17 @@ function bytesAt(samples: MemMessage[], ts: number): number {
 }
 
 export const MemoryGraph: React.FC<Props> = ({
-  samples, time, other, marks, selectedMark, onSelectMark, onGoTo,
+  samples, time, cursor, running, other, marks, selectedMark, onSelectMark, onGoTo,
 }) => {
   const [showDots, setShowDots] = useState(true);
   const [scale, setScale] = useState<Scale>('fit');
-  const [mouseX, setMouseX] = useState<number | null>(null);
   const [widthRef, width] = useWidth();
   const plotW = Math.max(width - LABEL_W, 1);
   const { view } = time;
   const viewWidth = view.to - view.from;
-  const { clickable, ...gestures } = useTimeGestures(time, LABEL_W, plotW);
+  const { clickable, ...gestures } = useTimeGestures(time, LABEL_W, plotW,
+    ts => cursor.setPin(ts, 'memory'),
+    part => cursor.store.set(part === null ? null : { graph: 'memory', part }));
   const peak = useMemo(() => findPeak(samples), [samples]);
 
   const shown = useMemo(
@@ -94,7 +99,6 @@ export const MemoryGraph: React.FC<Props> = ({
     dots.set(m === selectedMark ? 'selected' : `${Math.round(x / 4)}:${markColor(m)}`, { mark: m, x });
   }
 
-  const mouseTs = mouseX === null ? null : view.from + ((mouseX - LABEL_W) / plotW) * viewWidth;
   // What went up and down between two samples is drawn as a spike at the second.
   const points = shown.flatMap(s => {
     const x = xOf(s.ts).toFixed(1), end = `${x},${yOf(s.bytes).toFixed(1)}`;
@@ -122,13 +126,8 @@ export const MemoryGraph: React.FC<Props> = ({
       </TimeControls>
 
       <div ref={widthRef}>
-        <div {...gestures} style={{ cursor: 'grab', touchAction: 'pan-y' }}>
-          <svg width={width} height={H} style={{ display: 'block' }} aria-label="Memory in use"
-            onMouseMove={e => {
-              const x = e.clientX - e.currentTarget.getBoundingClientRect().left;
-              setMouseX(x >= LABEL_W ? x : null);
-            }}
-            onMouseLeave={() => setMouseX(null)}>
+        <div {...gestures} style={{ position: 'relative', cursor: 'grab', touchAction: 'pan-y' }}>
+          <svg width={width} height={H} style={{ display: 'block' }} aria-label="Memory in use">
             <defs>
               <clipPath id="snf-memory-clip"><rect x={LABEL_W} y={0} width={plotW} height={H} /></clipPath>
             </defs>
@@ -145,6 +144,10 @@ export const MemoryGraph: React.FC<Props> = ({
               {other && (
                 <rect x={xOf(other.from)} y={TOP} width={Math.max(2, xOf(other.to) - xOf(other.from))} height={PLOT_H}
                   fill="#38bdf8" fillOpacity={0.1} style={{ pointerEvents: 'none' }} />
+              )}
+              {running && (
+                <rect x={xOf(running.from)} y={TOP} width={Math.max(3, xOf(running.to) - xOf(running.from))} height={PLOT_H}
+                  fill="#e879f9" fillOpacity={0.3} aria-label="Selected bar" style={{ pointerEvents: 'none' }} />
               )}
               <polyline points={points}
                 fill="none" stroke="#34d399" strokeWidth={2} />
@@ -180,15 +183,10 @@ export const MemoryGraph: React.FC<Props> = ({
                   </g>
                 );
               })}
-              {mouseX !== null && mouseTs !== null && hasSample(mouseTs) && (
-                <g style={{ pointerEvents: 'none' }}>
-                  <line x1={mouseX} x2={mouseX} y1={TOP} y2={TOP + PLOT_H} stroke="#64748b" />
-                  <text x={mouseX + (mouseX > width - 200 ? -6 : 6)} y={TOP + 12} textAnchor={mouseX > width - 200 ? 'end' : 'start'}
-                    fill="#6ee7b7" fontSize={12}>{fmtBytes(bytesAt(samples, mouseTs))} · {time.label(mouseTs)}</text>
-                </g>
-              )}
             </g>
           </svg>
+          <CursorLines cursor={cursor} graph="memory" left={LABEL_W} width={plotW}
+            label={ts => (hasSample(ts) ? `${fmtBytes(bytesAt(samples, ts), 2)} · ` : '') + time.label(ts)} />
         </div>
       </div>
       <TimeScrollbar time={time} left={LABEL_W} />

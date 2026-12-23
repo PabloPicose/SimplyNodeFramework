@@ -5,13 +5,16 @@ import type { MarkMessage } from '../hooks/useProfilerSocket';
 import { useTimeGestures, useWidth } from '../hooks/useTimeControl';
 import { markColor, markTitle } from '../markUtils';
 import { useThreadLabel } from '../threads';
+import type { TimeCursor } from '../hooks/useTimeCursor';
 import type { TimeControl } from '../timeView';
 import { rulerTicks, shortTime } from '../timeView';
+import { CursorLines } from './CursorLines';
 import { TimeScrollbar } from './TimeControls';
 
 interface Props {
   spans: CompleteSpan[];   // there can be more than those of the window
   time: TimeControl;
+  cursor: TimeCursor;
   selectedSpan: CompleteSpan | null;
   onSelectSpan: (s: CompleteSpan | null) => void;
   marks: MarkMessage[];
@@ -50,7 +53,7 @@ function stack<T extends { rows: number }>(sorted: T[]) {
 }
 
 export const TraceTimeline: React.FC<Props> = ({
-  spans, time, selectedSpan, onSelectSpan, marks, selectedMark, onSelectMark,
+  spans, time, cursor, selectedSpan, onSelectSpan, marks, selectedMark, onSelectMark,
 }) => {
   const threadLabel = useThreadLabel();
   const [tooltip, setTooltip] = useState<TooltipState | null>(null);
@@ -59,7 +62,9 @@ export const TraceTimeline: React.FC<Props> = ({
   const { view } = time;
   const viewWidth = view.to - view.from;
   const xOf = (ts: number) => LABEL_W + ((ts - view.from) / viewWidth) * plotW;
-  const { clickable, ...gestures } = useTimeGestures(time, LABEL_W, plotW, () => onSelectSpan(null));
+  const { clickable, ...gestures } = useTimeGestures(time, LABEL_W, plotW,
+    ts => { onSelectSpan(null); cursor.setPin(ts, 'timeline'); },
+    part => cursor.store.set(part === null ? null : { graph: 'timeline', part }));
 
   // The main thread first, then those named by the application, then the pools of SNF.
   const { threads, height } = useMemo(() => {
@@ -101,7 +106,7 @@ export const TraceTimeline: React.FC<Props> = ({
 
   return (
     <div style={{ userSelect: 'none', fontFamily: 'monospace' }}>
-      <div {...gestures} style={{ cursor: 'grab', touchAction: 'pan-y' }}>
+      <div {...gestures} style={{ position: 'relative', cursor: 'grab', touchAction: 'pan-y' }}>
         {/* Ruler: time since the left edge, and a dot for each mark or log */}
         <svg width={width} height={RULER_H} style={{ display: 'block', background: '#0a1628' }}>
           {ticks.map(t => (
@@ -166,6 +171,7 @@ export const TraceTimeline: React.FC<Props> = ({
             </svg>
           </div>
         </div>
+        <CursorLines cursor={cursor} graph="timeline" left={LABEL_W} width={plotW} label={time.label} />
       </div>
       <TimeScrollbar time={time} left={LABEL_W} />
       {tooltip && <SpanTooltip tooltip={tooltip} />}
