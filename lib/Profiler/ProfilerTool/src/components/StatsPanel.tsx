@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import type { SpanStat } from '../spanStats';
-import { describeSpan, fmtNs, spanColor } from '../spanUtils';
+import { describeSpan, fmtNs, spanColor, workAndWait } from '../spanUtils';
 
 interface Props {
   stats: SpanStat[];
@@ -8,7 +8,7 @@ interface Props {
   onPick: (name: { cat: string; name: string }) => void;
 }
 
-type Column = 'name' | 'cat' | 'calls' | 'totalNs' | 'selfNs' | 'avgNs' | 'p99Ns' | 'maxNs';
+type Column = 'name' | 'cat' | 'calls' | 'totalNs' | 'selfNs' | 'cpuNs' | 'avgNs' | 'p99Ns' | 'maxNs';
 
 const COLUMNS: { key: Column; label: string; help: string }[] = [
   { key: 'name',    label: 'name',     help: 'The name given in TRACE_EVENT("category", "name")' },
@@ -16,6 +16,7 @@ const COLUMNS: { key: Column; label: string; help: string }[] = [
   { key: 'calls',   label: 'calls',    help: 'How many times it ran' },
   { key: 'totalNs', label: 'total',    help: 'Time of all the calls together, including what they call. Example: "make pizza" includes the time of "bake".\n\nWith several threads, or with functions that call themselves, it can be more than the time elapsed.' },
   { key: 'selfNs',  label: 'self',     help: 'Like total, but without the time of the measured code it calls: what it takes by itself.\n\nThe best column to find what to optimise.' },
+  { key: 'cpuNs',   label: 'working',  help: 'Of total, the time using the CPU. The rest it was waiting: asleep, or for the network, the disk, a mutex, another thread or a free core.\n\nMuch total and little working: optimising that code does not help, look at what it waits for.' },
   { key: 'avgNs',   label: 'avg',      help: 'What one call takes on average (total / calls)' },
   { key: 'p99Ns',   label: 'p99',      help: '99 of every 100 calls took this or less: the usual worst case, leaving out rare exceptions' },
   { key: 'maxNs',   label: 'max',      help: 'What the slowest call took' },
@@ -33,6 +34,11 @@ function explain(s: SpanStat, key: Column): string {
       return s.selfNs >= s.totalNs
         ? `"${s.name}" does not call any other measured code: self is the same as total`
         : `Of the ${time(s.totalNs)} of "${s.name}", ${time(s.selfNs)} (${(100 * s.selfNs / s.totalNs).toFixed(0)}%) are its own; the rest is measured code that it calls`;
+    case 'cpuNs': {
+      if (Number.isNaN(s.cpuNs)) return 'This recording does not have it';
+      const { working, waiting } = workAndWait(s.cpuNs, s.totalNs);
+      return `Of the ${time(s.totalNs)} of "${s.name}", it was working ${working} and waiting ${waiting}`;
+    }
     case 'avgNs':   return `One call to "${s.name}" takes ${time(s.avgNs)} on average`;
     case 'p99Ns':   return `99 of every 100 calls to "${s.name}" took ${time(s.p99Ns)} or less`;
     case 'maxNs':   return `The slowest call to "${s.name}" took ${time(s.maxNs)}. Click to go to the slowest`;
@@ -49,6 +55,7 @@ export const StatsPanel: React.FC<Props> = ({ stats, onReset, onPick }) => {
     const sign = descending ? -1 : 1;
     return [...stats].sort((a, b) => {
       const x = a[sortBy], y = b[sortBy];
+      if (Number.isNaN(x) || Number.isNaN(y)) return Number(Number.isNaN(x)) - Number(Number.isNaN(y));  // unknown, last
       return sign * (typeof x === 'string' ? x.localeCompare(y as string) : x - (y as number));
     }).slice(0, MAX_ROWS);
   }, [stats, sortBy, descending]);
@@ -95,7 +102,7 @@ export const StatsPanel: React.FC<Props> = ({ stats, onReset, onPick }) => {
                   {s.name}
                 </td>
                 <td data-tip={explain(s, 'cat')} style={{ padding: '3px 8px', color: '#94a3b8' }}>{s.cat}</td>
-                {[s.calls.toLocaleString(), ...[s.totalNs, s.selfNs, s.avgNs, s.p99Ns, s.maxNs].map(v => fmtNs(Math.round(v)))]
+                {[s.calls.toLocaleString(), ...[s.totalNs, s.selfNs, s.cpuNs, s.avgNs, s.p99Ns, s.maxNs].map(v => Number.isNaN(v) ? '-' : fmtNs(Math.round(v)))]
                   .map((text, i) => (
                     <td key={i} data-tip={explain(s, COLUMNS[i + 2].key)} style={{ padding: '3px 8px', color: '#cbd5e1', textAlign: 'right', whiteSpace: 'nowrap' }}>
                       {text}

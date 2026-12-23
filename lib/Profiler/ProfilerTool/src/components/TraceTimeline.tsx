@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import type { CompleteSpan } from '../spanUtils';
-import { fmtNs, spanColor, spanKey } from '../spanUtils';
+import { fmtNs, spanColor, spanKey, workAndWait } from '../spanUtils';
 import type { MarkMessage, SysMessage } from '../hooks/useProfilerSocket';
 import { useTimeGestures, useWidth } from '../hooks/useTimeControl';
 import { markColor, markTitle } from '../markUtils';
@@ -202,6 +202,8 @@ export const TraceTimeline: React.FC<Props> = ({
 const SpanTooltip: React.FC<{ tooltip: TooltipState }> = ({ tooltip }) => {
   const { span, clientX, clientY } = tooltip;
   const threadLabel = useThreadLabel();
+  const duration = span.endNs - span.beginNs;
+  const parts = span.cpuNs === undefined ? null : workAndWait(span.cpuNs, duration);
   const left = clientX + 16 + 260 > window.innerWidth ? clientX - 268 : clientX + 16;
   return (
     <div style={{
@@ -218,7 +220,9 @@ const SpanTooltip: React.FC<{ tooltip: TooltipState }> = ({ tooltip }) => {
       <TRow label="category" value={span.cat} />
       <TRow label="thread"   value={threadLabel(span.tid)} />
       <TRow label="depth"    value={String(span.depth)} />
-      <TRow label="duration" value={fmtNs(span.endNs - span.beginNs)} valueColor="#4ade80" />
+      <TRow label="duration" value={fmtNs(duration)} valueColor="#4ade80" />
+      {parts && <TRow label="working"  value={parts.working} valueColor="#60a5fa" />}
+      {parts && <TRow label="waiting"  value={parts.waiting} valueColor="#fbbf24" />}
       <div style={{ marginTop: 7, color: '#475569', fontSize: 10 }}>
         click to inspect · click again to deselect
       </div>

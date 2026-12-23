@@ -122,3 +122,9 @@ test('the CPU and the description of a thread stay with it', async () => {
   assert.equal(used(6e8, 7e8), '0.10');   // shorter than the time between samples
   assert.equal(used(9e9, 10e9), undefined);
 });
+
+test('the bars of a recording tell working from waiting, if it has it', async () => {
+  const r = await loadRecording([source('t-1.json', json(header(1, 1000, 0),
+    { ...B(100, 'new'), cpu: 5000 }, { ...E(1100), cpu: 5250 }, B(2000, 'old'), E(3000)))]);
+  assert.deepEqual(r.spansIn(0, 1e9, 10).spans.map(s => [s.name, s.cpuNs]), [['new', 250], ['old', undefined]]);
+});

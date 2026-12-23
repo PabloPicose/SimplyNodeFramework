@@ -5,6 +5,7 @@ export interface MatchedSpan {
   end: SpanMessage;
   durationNs: number;
   selfNs: number;   // without the time of the spans inside it
+  cpuNs?: number;   // the part of durationNs in which the thread was using the CPU
 }
 
 interface OpenSpan {
@@ -39,6 +40,8 @@ export class SpanMatcher {
 
     const durationNs = m.ts - top.begin.ts;
     if (stack.length) stack[stack.length - 1].childNs += durationNs;
-    return { begin: top.begin, end: m, durationNs, selfNs: Math.max(0, durationNs - top.childNs) };
+    const cpuNs = m.cpu === undefined || top.begin.cpu === undefined ? undefined
+      : Math.max(0, Math.min(durationNs, m.cpu - top.begin.cpu));
+    return { begin: top.begin, end: m, durationNs, selfNs: Math.max(0, durationNs - top.childNs), cpuNs };
   }
 }

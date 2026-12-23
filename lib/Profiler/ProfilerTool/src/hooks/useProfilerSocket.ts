@@ -11,6 +11,7 @@ export interface SpanMessage {
   name: string;
   ph: 'B' | 'E' | 'I';
   d?: number;      // spans open around this one, BEGIN and END only
+  cpu?: number;    // CPU time used so far by the thread, BEGIN and END only; older recordings do not have it
   bytes?: number;  // allocation size, ALLOC events only
 }
 

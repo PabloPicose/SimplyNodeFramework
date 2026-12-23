@@ -8,6 +8,7 @@ export interface CompleteSpan {
   beginNs: number;
   endNs: number;
   depth: number;
+  cpuNs?: number;  // of that time, how much it was using the CPU
 }
 
 export function buildSpans(msgs: SpanMessage[]): CompleteSpan[] {
@@ -23,6 +24,7 @@ export function buildSpans(msgs: SpanMessage[]): CompleteSpan[] {
       beginNs: span.begin.ts,
       endNs: m.ts,
       depth: span.begin.d ?? 0,
+      cpuNs: span.cpuNs,
     });
   }
   return complete;
@@ -33,6 +35,12 @@ export function fmtNs(ns: number): string {
   if (ns < 1_000_000) return `${(ns / 1_000).toFixed(2)} µs`;
   if (ns < 1_000_000_000) return `${(ns / 1_000_000).toFixed(2)} ms`;
   return `${(ns / 1_000_000_000).toFixed(3)} s`;
+}
+
+// Time using the CPU, and the rest, with their part of the total.
+export function workAndWait(cpuNs: number, durationNs: number): { working: string; waiting: string } {
+  const text = (ns: number) => `${fmtNs(Math.round(ns))} (${durationNs > 0 ? (100 * ns / durationNs).toFixed(0) : 0}%)`;
+  return { working: text(cpuNs), waiting: text(durationNs - cpuNs) };
 }
 
 export function spanColor(cat: string, name: string): string {

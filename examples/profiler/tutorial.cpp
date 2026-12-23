@@ -60,7 +60,8 @@ void hornear(bool familiar)
 //
 // Mira "Trace Timeline": cada barra es una ejecucion, y su ancho es lo que tardo.
 // Debajo de "hacer pizza" estan "amasar", "poner ingredientes" y "hornear".
-// Pulsa una barra para ver el detalle.
+// Pulsa una barra para ver el detalle: "working" es el tiempo que uso la CPU y
+// "waiting" el que solo espero. "amasar" trabaja; "hornear" espera.
 //
 // En "Statistics", "total" de "hacer pizza" incluye a las tres. "self" no: es casi
 // cero, porque esta funcion no hace nada por si misma.
@@ -75,7 +76,7 @@ void hacerPizza(const std::string& cliente, bool familiar)
     SNF_PROFILER_THREAD_NAME("cocinero " + std::to_string(numero));
 
     // Y esto explica para que sirve: pon el raton sobre "cocinero 1" para leerlo.
-    // Debajo del nombre sale la CPU que gasta. Es poca, y casi toda de "amasar":
+    // Debajo del nombre sale la CPU que gasta de media. Es poca, y casi toda de "amasar":
     // durante "hornear" el cocinero solo espera. Una barra larga no siempre es trabajo.
     SNF_PROFILER_THREAD_INFO("Hace las pizzas de una en una");
 

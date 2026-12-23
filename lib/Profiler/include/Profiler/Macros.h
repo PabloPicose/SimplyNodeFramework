@@ -1,6 +1,8 @@
 #pragma once
 
 #ifdef SNF_ENABLE_PROFILING
+#include <time.h>
+
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -17,6 +19,13 @@ namespace snf::profiler::detail {
         return static_cast<uint64_t>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(
                 std::chrono::steady_clock::now().time_since_epoch()).count());
+    }
+    /// Returns the CPU time used so far by the current thread, in nanoseconds.
+    inline uint64_t threadCpu_ns()
+    {
+        timespec time{};
+        if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time) != 0) return 0;
+        return static_cast<uint64_t>(time.tv_sec) * 1'000'000'000u + static_cast<uint64_t>(time.tv_nsec);
     }
     /// Returns a hashed thread identifier for trace records.
     inline uint32_t tid() {
@@ -74,13 +83,17 @@ namespace snf::profiler::detail {
         e.depth = t_spanDepth++;
         e.category = category;
         e.name = name;
+        // The last thing here and the first in endSpan(), to count little of the profiler.
+        e.cpu_ns = threadCpu_ns();
         TraceBuffer::current().push(e);
     }
     /// Closes the innermost span of this thread.
     inline void endSpan(const char* category)
     {
+        const uint64_t cpu = threadCpu_ns();
         if (t_spanDepth > 0) --t_spanDepth;
         TraceEvent e{};
+        e.cpu_ns = cpu;
         e.timestamp_ns = now_ns();
         e.thread_id = tid();
         e.phase = EventPhase::END;

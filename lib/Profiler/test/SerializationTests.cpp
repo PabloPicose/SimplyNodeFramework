@@ -44,6 +44,14 @@ TEST(Serialization, EventNameIsEscaped)
     EXPECT_EQ(obj["cat"].asString(), "c\"at");
 }
 
+TEST(Serialization, SpansCarryTheCpuTimeOfTheThread)
+{
+    auto e = makeEvent(EventPhase::END, "c", "");
+    EXPECT_FALSE(parseObject(profiler::detail::serializeEvent(e)).contains("cpu"));  // unknown
+    e.cpu_ns = 123456789;
+    EXPECT_EQ(parseObject(profiler::detail::serializeEvent(e))["cpu"].asUInt64(), 123456789u);
+}
+
 TEST(Serialization, AllocEventCarriesSize)
 {
     auto e = makeEvent(EventPhase::ALLOC, "memory", "alloc");

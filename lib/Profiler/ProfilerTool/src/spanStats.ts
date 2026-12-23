@@ -8,6 +8,7 @@ export interface SpanStat {
   calls: number;
   totalNs: number;
   selfNs: number;
+  cpuNs: number;   // NaN if unknown
   avgNs: number;
   p99Ns: number;
   maxNs: number;
@@ -19,6 +20,7 @@ interface Entry {
   calls: number;
   totalNs: number;
   selfNs: number;
+  cpuNs: number;
   maxNs: number;
   buckets: Map<number, number>;
 }
@@ -44,12 +46,13 @@ export class SpanStats {
     const key = `${cat}\0${name}`;
     let e = this.entries.get(key);
     if (!e) {
-      e = { cat, name, calls: 0, totalNs: 0, selfNs: 0, maxNs: 0, buckets: new Map() };
+      e = { cat, name, calls: 0, totalNs: 0, selfNs: 0, cpuNs: 0, maxNs: 0, buckets: new Map() };
       this.entries.set(key, e);
     }
     e.calls++;
     e.totalNs += span.durationNs;
     e.selfNs += span.selfNs;
+    e.cpuNs += span.cpuNs ?? NaN;
     e.maxNs = Math.max(e.maxNs, span.durationNs);
     const bucket = Math.ceil(Math.log(Math.max(span.durationNs, 1)) / LOG_BASE);
     e.buckets.set(bucket, (e.buckets.get(bucket) ?? 0) + 1);
@@ -67,6 +70,7 @@ export class SpanStats {
       calls: e.calls,
       totalNs: e.totalNs,
       selfNs: e.selfNs,
+      cpuNs: e.cpuNs,
       avgNs: e.totalNs / e.calls,
       p99Ns: percentile(e, 0.99),
       maxNs: e.maxNs,

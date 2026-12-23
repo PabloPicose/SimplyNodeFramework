@@ -19,7 +19,7 @@ export interface LoadProgress {
 }
 
 // Beyond these the oldest are forgotten, so that the browser does not run out of
-// memory. A span takes about 25 bytes.
+// memory. A span takes about 28 bytes.
 const MAX_SPANS = 10_000_000;
 const MAX_MARKS = 100_000;
 const MAX_SYS = 20_000;
@@ -32,8 +32,9 @@ class SpanColumns {
   name = new Uint32Array(1024);
   tid = new Uint16Array(1024);
   depth = new Uint16Array(1024);
+  cpu = new Float32Array(1024);  // NaN if unknown
 
-  push(begin: number, duration: number, name: number, tid: number, depth: number) {
+  push(begin: number, duration: number, name: number, tid: number, depth: number, cpu: number) {
     if (this.count === this.begin.length) this.resize(this.count * 2);
     const i = this.count++;
     this.begin[i] = begin;
@@ -41,20 +42,22 @@ class SpanColumns {
     this.name[i] = name;
     this.tid[i] = tid;
     this.depth[i] = depth;
+    this.cpu[i] = cpu;
   }
 
   dropFirst(n: number) {
-    for (const c of [this.begin, this.duration, this.name, this.tid, this.depth]) c.copyWithin(0, n, this.count);
+    for (const c of [this.begin, this.duration, this.name, this.tid, this.depth, this.cpu]) c.copyWithin(0, n, this.count);
     this.count -= n;
   }
 
   private resize(size: number) {
-    const grow = <T extends Float64Array | Uint32Array | Uint16Array>(to: T, from: T): T => { to.set(from); return to; };
+    const grow = <T extends Float64Array | Float32Array | Uint32Array | Uint16Array>(to: T, from: T): T => { to.set(from); return to; };
     this.begin = grow(new Float64Array(size), this.begin);
     this.duration = grow(new Float64Array(size), this.duration);
     this.name = grow(new Uint32Array(size), this.name);
     this.tid = grow(new Uint16Array(size), this.tid);
     this.depth = grow(new Uint16Array(size), this.depth);
+    this.cpu = grow(new Float32Array(size), this.cpu);
   }
 }
 
@@ -163,8 +166,11 @@ export class Recording {
   }
 
   private span(i: number): CompleteSpan {
-    const { begin, duration, name, tid, depth } = this.spans;
-    return { tid: tid[i], ...this.names[name[i]], depth: depth[i], beginNs: begin[i], endNs: begin[i] + duration[i] };
+    const { begin, duration, name, tid, depth, cpu } = this.spans;
+    return {
+      tid: tid[i], ...this.names[name[i]], depth: depth[i], beginNs: begin[i], endNs: begin[i] + duration[i],
+      cpuNs: Number.isNaN(cpu[i]) ? undefined : Math.min(cpu[i], duration[i]),
+    };
   }
 
   private feedHeader(header: { session: number; wall: number; ts: number }) {
@@ -199,7 +205,7 @@ export class Recording {
       this.forgottenSpans += old;
     }
     this.time(m.ts);
-    this.spans.push(span.begin.ts + this.offsetNs, span.durationNs, id, this.thread(m.tid), d ?? 0);
+    this.spans.push(span.begin.ts + this.offsetNs, span.durationNs, id, this.thread(m.tid), d ?? 0, span.cpuNs ?? NaN);
   }
 
   private feedMarks(events: MarkMessage[]) {

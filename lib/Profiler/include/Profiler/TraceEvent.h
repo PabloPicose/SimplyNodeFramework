@@ -22,7 +22,10 @@ struct TraceEvent {
     uint16_t depth;            ///< Spans open in the thread around this one (BEGIN and END).
     const char* category;      ///< Category string literal, not owned.
     const char* name;          ///< Name string literal, not owned.
-    size_t     payload_bytes;  ///< Allocation size for memory events.
+    union {
+        size_t payload_bytes;  ///< Allocation size (ALLOC).
+        uint64_t cpu_ns;       ///< CPU time used so far by the thread (BEGIN and END), 0 if unknown.
+    };
 };
 
 } // namespace snf::profiler

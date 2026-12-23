@@ -112,6 +112,10 @@ void appendEvent(std::string& out, const TraceEvent& e) {
     if (e.phase == EventPhase::BEGIN || e.phase == EventPhase::END) {
         out += R"(,"d":)";
         out += std::to_string(e.depth);
+        if (e.cpu_ns != 0) {
+            out += R"(,"cpu":)";
+            out += std::to_string(e.cpu_ns);
+        }
     }
     if (e.phase == EventPhase::ALLOC) {
         out += R"(,"bytes":)";

@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <iterator>
 #include <string>
 #include <thread>
@@ -268,6 +269,27 @@ TEST(MacrosTest, BothEndsOfASpanCarryItsDepth)
     const uint16_t base = events[0].depth;
     const int expected[] = {0, 1, 1, 1, 1, 0};
     for (std::size_t i = 0; i < events.size(); ++i) EXPECT_EQ(events[i].depth - base, expected[i]) << i;
+}
+
+TEST(MacrosTest, SpansTellWorkingFromWaiting)
+{
+    using namespace std::chrono_literals;
+    drainCurrent();
+    {
+        TRACE_EVENT("cpu", "waiting");
+        std::this_thread::sleep_for(50ms);
+    }
+    {
+        TRACE_EVENT("cpu", "working");
+        const uint64_t end = snf::profiler::detail::threadCpu_ns() + 20'000'000;
+        while (snf::profiler::detail::threadCpu_ns() < end) {
+        }
+    }
+    const auto events = drainCurrent();
+    ASSERT_EQ(events.size(), 4u);
+    EXPECT_LT(events[1].cpu_ns - events[0].cpu_ns, 10'000'000u);
+    EXPECT_GE(events[3].cpu_ns - events[2].cpu_ns, 20'000'000u);
+    EXPECT_LE(events[3].cpu_ns - events[2].cpu_ns, events[3].timestamp_ns - events[2].timestamp_ns);
 }
 
 } // namespace

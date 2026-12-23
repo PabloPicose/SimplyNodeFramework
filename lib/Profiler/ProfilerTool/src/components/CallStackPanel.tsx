@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import type { CompleteSpan } from '../spanUtils';
-import { fmtNs, spanColor, spanKey } from '../spanUtils';
+import { fmtNs, spanColor, spanKey, workAndWait } from '../spanUtils';
 import { useThreadLabel } from '../threads';
 
 interface Props {
@@ -42,6 +42,7 @@ export const CallStackPanel: React.FC<Props> = ({ selected, allSpans, onClose })
   );
 
   const duration = selected.endNs - selected.beginNs;
+  const parts = selected.cpuNs === undefined ? null : workAndWait(selected.cpuNs, duration);
 
   return (
     <aside style={{
@@ -84,6 +85,17 @@ export const CallStackPanel: React.FC<Props> = ({ selected, allSpans, onClose })
         <InfoRow label="thread" tip="Thread that ran it"   value={threadLabel(selected.tid)} />
         <InfoRow label="depth" tip="How many measured pieces of code it is inside of"    value={String(selected.depth)} />
         <InfoRow label="duration" tip="From beginning to end, including what it calls" value={fmtNs(duration)} valueColor="#4ade80" />
+        {parts && (
+          <>
+            <InfoRow label="working" value={parts.working} valueColor="#60a5fa"
+              tip="Using the CPU, including what it calls. To make this shorter, optimise the code" />
+            <InfoRow label="waiting" value={parts.waiting} valueColor="#fbbf24"
+              tip="Not using the CPU: asleep, or waiting for the network, the disk, a mutex, another thread or a free core. Optimising the code does not make this shorter" />
+            <div data-tip="Blue: working. Yellow: waiting" style={{ display: 'flex', height: 6, borderRadius: 3, overflow: 'hidden', marginTop: 6, background: '#fbbf24' }}>
+              <div style={{ width: `${duration > 0 ? 100 * selected.cpuNs! / duration : 0}%`, background: '#60a5fa' }} />
+            </div>
+          </>
+        )}
       </div>
 
       {/* Call stack (ancestors + selected) */}

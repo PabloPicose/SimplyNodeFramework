@@ -49,3 +49,15 @@ test('statistics', () => {
   stats.reset();
   assert.equal(stats.snapshot().length, 0);
 });
+
+test('working and waiting', () => {
+  const cpu = (ph: 'B' | 'E', d: number, ts: number, used: number, name = '') => ({ ...ev(ph, d, ts, name), cpu: used });
+  const events = [cpu('B', 0, 0, 1000, 'a'), cpu('B', 1, 10, 1005, 'b'), cpu('E', 1, 60, 1025), cpu('E', 0, 100, 1030)];
+  const stats = new SpanStats();
+  stats.feed(events);
+  assert.deepEqual(stats.snapshot().map(s => [s.name, s.totalNs, s.cpuNs]), [['b', 50, 20], ['a', 100, 30]]);
+  assert.equal(new SpanMatcher().feed(ev('E', 0, 5)), null);
+  const old = new SpanStats();   // a recording without it
+  old.feed([ev('B', 0, 0, 'a'), ev('E', 0, 100)]);
+  assert.ok(Number.isNaN(old.snapshot()[0].cpuNs));
+});
