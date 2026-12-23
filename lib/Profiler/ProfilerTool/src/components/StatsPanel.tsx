@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import type { SpanStat } from '../spanStats';
-import { fmtNs, spanColor } from '../spanUtils';
+import { describeSpan, fmtNs, spanColor } from '../spanUtils';
 
 interface Props {
   stats: SpanStat[];
@@ -9,16 +9,35 @@ interface Props {
 
 type Column = 'name' | 'cat' | 'calls' | 'totalNs' | 'selfNs' | 'avgNs' | 'p99Ns' | 'maxNs';
 
-const COLUMNS: { key: Column; label: string; title: string }[] = [
-  { key: 'name',    label: 'span',     title: 'Name of the span' },
-  { key: 'cat',     label: 'category', title: 'Category' },
-  { key: 'calls',   label: 'calls',    title: 'Times it ran' },
-  { key: 'totalNs', label: 'total',    title: 'Time inside the span, over all threads. Recursive calls count again: see self' },
-  { key: 'selfNs',  label: 'self',     title: 'Total without the spans inside it' },
-  { key: 'avgNs',   label: 'avg',      title: 'Average duration' },
-  { key: 'p99Ns',   label: 'p99',      title: '99% of the calls took this or less (within 2%)' },
-  { key: 'maxNs',   label: 'max',      title: 'Longest call' },
+const COLUMNS: { key: Column; label: string; help: string }[] = [
+  { key: 'name',    label: 'name',     help: 'The name given in TRACE_EVENT("category", "name")' },
+  { key: 'cat',     label: 'category', help: 'The category given in TRACE_EVENT("category", "name")' },
+  { key: 'calls',   label: 'calls',    help: 'How many times it ran' },
+  { key: 'totalNs', label: 'total',    help: 'Time of all the calls together, including what they call.\n\nWith several threads, or with functions that call themselves, it can be more than the time elapsed.' },
+  { key: 'selfNs',  label: 'self',     help: 'Like total, but without the time of the measured code it calls: what it takes by itself.\n\nThe best column to find what to optimise.' },
+  { key: 'avgNs',   label: 'avg',      help: 'What one call takes on average (total / calls)' },
+  { key: 'p99Ns',   label: 'p99',      help: '99 of every 100 calls took this or less: the usual worst case, leaving out rare exceptions' },
+  { key: 'maxNs',   label: 'max',      help: 'What the slowest call took' },
 ];
+
+// The numbers of a row, in words.
+function explain(s: SpanStat, key: Column): string {
+  const time = (ns: number) => fmtNs(Math.round(ns));
+  switch (key) {
+    case 'name':
+    case 'cat':     return describeSpan(s.cat, s.name);
+    case 'calls':   return `"${s.name}" ran ${s.calls.toLocaleString()} times`;
+    case 'totalNs': return `The ${s.calls.toLocaleString()} calls to "${s.name}" took ${time(s.totalNs)} together, including what they call`;
+    case 'selfNs':
+      return s.selfNs >= s.totalNs
+        ? `"${s.name}" does not call any other measured code: self is the same as total`
+        : `Of the ${time(s.totalNs)} of "${s.name}", ${time(s.selfNs)} (${(100 * s.selfNs / s.totalNs).toFixed(0)}%) are its own; the rest is measured code that it calls`;
+    case 'avgNs':   return `One call to "${s.name}" takes ${time(s.avgNs)} on average`;
+    case 'p99Ns':   return `99 of every 100 calls to "${s.name}" took ${time(s.p99Ns)} or less`;
+    case 'maxNs':   return `The slowest call to "${s.name}" took ${time(s.maxNs)}`;
+  }
+}
+
 const MAX_ROWS = 200;
 
 export const StatsPanel: React.FC<Props> = ({ stats, onReset }) => {
@@ -41,8 +60,8 @@ export const StatsPanel: React.FC<Props> = ({ stats, onReset }) => {
   return (
     <div style={{ fontFamily: 'monospace', fontSize: 12, textAlign: 'left' }}>
       <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 6, color: '#94a3b8' }}>
-        <span>{stats.length} spans {onReset ? 'since the dashboard connected' : 'in the whole recording'}</span>
-        {onReset && <button onClick={onReset} style={{
+        <span>{onReset ? 'Since this page was opened or reset' : 'The whole recording'}</span>
+        {onReset && <button onClick={onReset} data-tip="Start counting again from now" style={{
           background: '#1e293b', color: '#e2e8f0', border: '1px solid #334155',
           borderRadius: 4, padding: '2px 10px', font: 'inherit', cursor: 'pointer',
         }}>Reset</button>}
@@ -52,7 +71,7 @@ export const StatsPanel: React.FC<Props> = ({ stats, onReset }) => {
           <thead>
             <tr>
               {COLUMNS.map(c => (
-                <th key={c.key} title={c.title} onClick={() => sort(c.key)}
+                <th key={c.key} data-tip={c.help} onClick={() => sort(c.key)}
                   aria-sort={c.key !== sortBy ? 'none' : descending ? 'descending' : 'ascending'}
                   style={{
                     position: 'sticky', top: 0, background: '#0f172a', cursor: 'pointer', padding: '3px 8px',
@@ -67,17 +86,17 @@ export const StatsPanel: React.FC<Props> = ({ stats, onReset }) => {
           <tbody>
             {rows.map(s => (
               <tr key={`${s.cat}\0${s.name}`} style={{ borderTop: '1px solid #1e293b' }}>
-                <td style={{ padding: '3px 8px', color: '#e2e8f0', wordBreak: 'break-all' }}>
+                <td data-tip={explain(s, 'name')} style={{ padding: '3px 8px', color: '#e2e8f0', wordBreak: 'break-all' }}>
                   <span style={{
                     display: 'inline-block', width: 7, height: 7, borderRadius: '50%',
                     background: spanColor(s.cat, s.name), marginRight: 7,
                   }} />
                   {s.name}
                 </td>
-                <td style={{ padding: '3px 8px', color: '#94a3b8' }}>{s.cat}</td>
+                <td data-tip={explain(s, 'cat')} style={{ padding: '3px 8px', color: '#94a3b8' }}>{s.cat}</td>
                 {[s.calls.toLocaleString(), ...[s.totalNs, s.selfNs, s.avgNs, s.p99Ns, s.maxNs].map(v => fmtNs(Math.round(v)))]
                   .map((text, i) => (
-                    <td key={i} style={{ padding: '3px 8px', color: '#cbd5e1', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                    <td key={i} data-tip={explain(s, COLUMNS[i + 2].key)} style={{ padding: '3px 8px', color: '#cbd5e1', textAlign: 'right', whiteSpace: 'nowrap' }}>
                       {text}
                     </td>
                   ))}

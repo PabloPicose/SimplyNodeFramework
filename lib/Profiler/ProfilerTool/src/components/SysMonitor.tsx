@@ -1,45 +1,53 @@
 import React, { useMemo } from 'react';
 import type { SysMessage } from '../hooks/useProfilerSocket';
 
-interface Props { samples: SysMessage[]; }
-
 function polyline(pts: Array<[number, number]>): string {
   return pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
 }
 
-const Sparkline: React.FC<{ values: number[]; label: string }> = ({ values, label }) => {
-  const W = 120, H = 40, PAD = 4;
-  const cw = W - PAD * 2, ch = H - PAD * 2;
-  if (!values.length) return null;
-  const pts = values.map((v, i): [number, number] => [
-    PAD + (i / Math.max(values.length - 1, 1)) * cw,
-    PAD + ch - v * ch,
-  ]);
-  const last = values[values.length - 1];
-  return (
-    <svg width={W} height={H} style={{ display: 'inline-block', margin: 2 }}>
-      <text x={PAD} y={H - 2} fill="#888" fontSize={9}>{label}</text>
-      <polyline points={polyline(pts)} fill="none" stroke="#60a5fa" strokeWidth={1.5}/>
-      <text x={W - PAD} y={PAD + 10} textAnchor="end" fill="#60a5fa" fontSize={9}>
-        {(last * 100).toFixed(0)}%
-      </text>
-    </svg>
-  );
-};
+interface Props {
+  samples: SysMessage[];
+  average?: boolean;   // the cores show the average of the samples instead of the last one
+}
 
-export const SysMonitor: React.FC<Props> = ({ samples }) => {
-  const coreCount = useMemo(() =>
-    samples.length ? samples[samples.length - 1].cpu.length : 0,
-    [samples]);
+const percent = (v: number) => `${(v * 100).toFixed(0)}%`;
 
-  const cpuHistory = useMemo((): number[][] => {
-    const cores: number[][] = Array.from({ length: coreCount }, () => []);
-    for (const s of samples) s.cpu.forEach((v, i) => { if (cores[i]) cores[i].push(v); });
-    return cores;
-  }, [samples, coreCount]);
+// One bar per core, filled up to how busy it is.
+const Cores: React.FC<{ values: number[]; when: string }> = ({ values, when }) => (
+  <div style={{ display: 'flex', gap: 4, height: 56, margin: '6px 0 2px', paddingLeft: 40, maxWidth: 252 }}>
+    {values.map((v, i) => (
+      <div key={i} data-tip={`Core ${i}: ${percent(v)} busy ${when}`}
+        style={{ flex: '1 1 0', maxWidth: 18, minWidth: 2, display: 'flex', flexDirection: 'column', gap: 2 }}>
+        <div style={{ flex: 1, background: '#1e293b', borderRadius: 2, display: 'flex', alignItems: 'flex-end' }}>
+          <div style={{ width: '100%', height: percent(Math.min(v, 1)), background: '#60a5fa', borderRadius: 2 }} />
+        </div>
+        {values.length <= 16 && (
+          <span style={{ fontSize: 9, lineHeight: 1, color: '#64748b', textAlign: 'center' }}>{i}</span>
+        )}
+      </div>
+    ))}
+  </div>
+);
+
+export const SysMonitor: React.FC<Props> = ({ samples, average = false }) => {
+  const cores = useMemo((): number[] => {
+    if (!samples.length) return [];
+    const last = samples[samples.length - 1].cpu;
+    if (!average) return last;
+    return last.map((_, i) => samples.reduce((sum, s) => sum + (s.cpu[i] ?? 0), 0) / samples.length);
+  }, [samples, average]);
 
   const W = 300, H = 100, PL = 40, PB = 16, PT = 8, PR = 8;
   const CW = W - PL - PR, CH = H - PT - PB;
+
+  const cpuPts = useMemo(() => {
+    if (!samples.length) return [];
+    const minTs = samples[0].ts, rangeTs = samples[samples.length - 1].ts - minTs || 1;
+    return samples.map((s): [number, number] => {
+      const busy = s.cpu.reduce((a, b) => a + b, 0) / Math.max(s.cpu.length, 1);
+      return [PL + ((s.ts - minTs) / rangeTs) * CW, PT + CH - busy * CH];
+    });
+  }, [samples, CW, CH]);
 
   const ramChart = useMemo(() => {
     if (!samples.length) return null;
@@ -72,17 +80,21 @@ export const SysMonitor: React.FC<Props> = ({ samples }) => {
     <div style={{ color: '#ccc', fontFamily: 'monospace', fontSize: 12 }}>
       {/* CPU */}
       <div style={{ marginBottom: 8 }}>
-        <strong>CPU</strong>
-        <div style={{ display: 'flex', flexWrap: 'wrap' }}>
-          {cpuHistory.map((vals, i) => (
-            <Sparkline key={i} values={vals} label={`core${i}`} />
-          ))}
-        </div>
+        <strong data-tip="How busy the computer is: the average of its cores over time, and each core under it">CPU</strong>
+        <svg width={W} height={H} style={{ display: 'block' }}
+          data-tip="Average of all the cores over time">
+          <line x1={PL} y1={PT} x2={PL} y2={PT + CH} stroke="#555" strokeWidth={1}/>
+          <line x1={PL} y1={PT + CH} x2={PL + CW} y2={PT + CH} stroke="#555" strokeWidth={1}/>
+          <text x={PL - 2} y={PT + 8} textAnchor="end" fill="#888" fontSize={9}>100%</text>
+          <text x={PL - 2} y={PT + CH} textAnchor="end" fill="#888" fontSize={9}>0%</text>
+          <polyline points={polyline(cpuPts)} fill="none" stroke="#60a5fa" strokeWidth={1.5}/>
+        </svg>
+        <Cores values={cores} when={average ? 'on average in this part' : 'now'} />
       </div>
 
       {/* RAM */}
       <div style={{ marginBottom: 8 }}>
-        <strong>RAM</strong>
+        <strong data-tip="Memory in use in the whole computer. The dashed line is all it has">RAM</strong>
         {ramChart && (
           <svg width={W} height={H} style={{ display: 'block' }}>
             <line x1={PL} y1={PT} x2={PL} y2={PT + CH} stroke="#555" strokeWidth={1}/>
@@ -96,7 +108,7 @@ export const SysMonitor: React.FC<Props> = ({ samples }) => {
 
       {/* Network */}
       <div>
-        <strong>Network</strong>
+        <strong data-tip="Bytes per second received (RX) and sent (TX) by the whole computer">Network</strong>
         {netChart && (
           <svg width={W} height={H} style={{ display: 'block' }}>
             <line x1={PL} y1={PT} x2={PL} y2={PT + CH} stroke="#555" strokeWidth={1}/>

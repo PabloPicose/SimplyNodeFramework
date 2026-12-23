@@ -95,9 +95,9 @@ export const MemoryGraph: React.FC<Props> = ({ samples, marks, selectedMark, onS
       })}
       {/* legend */}
       <line x1={PAD_L + 8}  y1={PAD_T + 12} x2={PAD_L + 28} y2={PAD_T + 12} stroke="#34d399" strokeWidth={2}/>
-      <text x={PAD_L + 32} y={PAD_T + 16} fill="#ccc">live</text>
-      <line x1={PAD_L + 72} y1={PAD_T + 12} x2={PAD_L + 92} y2={PAD_T + 12} stroke="#f87171" strokeWidth={1.5} strokeDasharray="4 2"/>
-      <text x={PAD_L + 96} y={PAD_T + 16} fill="#ccc">peak</text>
+      <text x={PAD_L + 32} y={PAD_T + 16} fill="#ccc" data-tip="Memory in use at each moment">in use</text>
+      <line x1={PAD_L + 84} y1={PAD_T + 12} x2={PAD_L + 104} y2={PAD_T + 12} stroke="#f87171" strokeWidth={1.5} strokeDasharray="4 2"/>
+      <text x={PAD_L + 108} y={PAD_T + 16} fill="#ccc" data-tip="The most that was in use at once since the application started">peak</text>
     </svg>
   );
 };

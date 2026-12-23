@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { HAS_SERVER, useProfilerSocket } from '../hooks/useProfilerSocket';
+import { HELP } from '../help';
+import { Help, Tooltips } from '../components/Tooltips';
 import { filterMarks } from '../markUtils';
 import type { Recording } from '../recording';
 import { RecordingView } from './RecordingView';
@@ -28,6 +30,16 @@ export const ProfilerDashboard: React.FC = () => {
 
   const completeSpans = useMemo(() => buildSpans(spans), [spans]);
 
+  // One minute: one sample every 500 ms.
+  const recentSys = useMemo(() => sysSamples.slice(-120), [sysSamples]);
+
+  // The timeline shows the last seconds: with more, the bars are too thin to see.
+  const [seconds, setSeconds] = useState(5);
+  const recentSpans = useMemo(() => {
+    const end = completeSpans.reduce((m, s) => Math.max(m, s.endNs), 0);
+    return completeSpans.filter(s => s.endNs >= end - seconds * 1e9);
+  }, [completeSpans, seconds]);
+
   // The filter applies to the list and to the dots of both graphs.
   const visibleMarks = useMemo(() => filterMarks(marks, filter, showLogs), [marks, filter, showLogs]);
 
@@ -38,6 +50,7 @@ export const ProfilerDashboard: React.FC = () => {
 
   return (
     <ThreadNames.Provider value={threadNames}>
+    <Tooltips />
     <div style={{
       background: '#1a1a2e',
       minHeight: '100vh',
@@ -60,15 +73,17 @@ export const ProfilerDashboard: React.FC = () => {
             }}>
               {connected ? 'connected' : 'reconnecting…'}
             </span>
-            <Button active={paused} onClick={() => setPaused(p => !p)}>{paused ? 'Resume' : 'Pause'}</Button>
+            <Button active={paused} data-tip={paused
+              ? 'Go on showing what the application does, including the last part of what you missed'
+              : 'Freeze this page to look at it calmly. The application does not stop: it keeps running and sending data'} onClick={() => setPaused(p => !p)}>{paused ? 'Resume' : 'Pause'}</Button>
           </>
         )}
-        <Button active={picking} onClick={() => setPicking(p => !p)}>Recordings</Button>
+        <Button active={picking} data-tip="Open what was recorded on disk with SNF_PROFILER_RECORD, also by earlier runs" onClick={() => setPicking(p => !p)}>Recordings</Button>
         {recording !== null && HAS_SERVER && (
           <Button onClick={() => { setRecording(null); setPicking(false); }}>Back to live</Button>
         )}
         {recording === null && droppedEvents > 0 && (
-          <span title="Events lost because a thread's ring buffer was full"
+          <span data-tip="Measurements lost because a thread made them faster than they could be sent"
                 style={{ fontSize: 12, color: '#fbbf24' }}>
             {droppedEvents.toLocaleString()} events dropped
           </span>
@@ -89,9 +104,18 @@ export const ProfilerDashboard: React.FC = () => {
         <div style={{ flex: 1, minWidth: 0 }}>
 
           {/* Trace Timeline */}
-          <Section title="Trace Timeline" scrollX>
+          <Section title="Trace Timeline" help={HELP.timeline} scrollX>
+              <div style={{ display: 'flex', gap: 6, marginBottom: 8, fontSize: 12, color: '#94a3b8' }}
+                data-tip="How much time to show. In a busy application the page keeps less than this">
+                Last
+                {[1, 5, 30, 300].map(n => (
+                  <Button key={n} active={seconds === n} onClick={() => setSeconds(n)}>
+                    {n < 60 ? `${n} s` : `${n / 60} min`}
+                  </Button>
+                ))}
+              </div>
               <TraceTimeline
-                completeSpans={completeSpans}
+                completeSpans={recentSpans}
                 selectedSpan={selectedSpan}
                 onSelectSpan={setSelectedSpan}
                 marks={visibleMarks}
@@ -101,12 +125,12 @@ export const ProfilerDashboard: React.FC = () => {
           </Section>
 
           {/* Statistics */}
-          <Section title="Statistics">
+          <Section title="Statistics" help={HELP.statistics}>
               <StatsPanel stats={stats} onReset={resetStats} />
           </Section>
 
           {/* Marks and logs */}
-          <Section title="Events">
+          <Section title="Events" help={HELP.events}>
               <EventsPanel
                 marks={visibleMarks}
                 total={marks.length}
@@ -121,7 +145,7 @@ export const ProfilerDashboard: React.FC = () => {
 
           {/* Memory + Sys side by side */}
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-            <Section title="Memory" flex="1 1 460px">
+            <Section title="Memory" help={HELP.memory} flex="1 1 460px">
                 <MemoryGraph
                   samples={memSamples}
                   marks={visibleMarks}
@@ -130,8 +154,8 @@ export const ProfilerDashboard: React.FC = () => {
                 />
           </Section>
 
-            <Section title="System" flex="1 1 360px">
-                <SysMonitor samples={sysSamples} />
+            <Section title="System" help={HELP.system} flex="1 1 360px">
+                <SysMonitor samples={recentSys} />
           </Section>
           </div>
         </div>
@@ -139,7 +163,7 @@ export const ProfilerDashboard: React.FC = () => {
         {/* Call Stack side panel — slides in when a span is selected */}
         {selectedSpan && (
           <div style={{ position: 'sticky', top: 16 }}>
-            <h2 style={{ fontSize: 13, color: '#94a3b8', margin: '0 0 6px' }}>Inspector</h2>
+            <h2 style={{ fontSize: 13, color: '#94a3b8', margin: '0 0 6px' }}>Inspector<Help tip={HELP.inspector} /></h2>
             <CallStackPanel
               selected={selectedSpan}
               allSpans={completeSpans}

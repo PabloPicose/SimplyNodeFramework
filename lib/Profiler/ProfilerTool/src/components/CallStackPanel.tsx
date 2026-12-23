@@ -57,7 +57,7 @@ export const CallStackPanel: React.FC<Props> = ({ selected, allSpans, onClose })
     }}>
       {/* Panel header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-        <span style={{ fontSize: 13, fontWeight: 700, color: '#38bdf8' }}>Call Stack</span>
+        <span style={{ fontSize: 13, fontWeight: 700, color: '#38bdf8' }}>Details</span>
         <button
           onClick={onClose}
           style={{
@@ -80,18 +80,18 @@ export const CallStackPanel: React.FC<Props> = ({ selected, allSpans, onClose })
         <div style={{ fontWeight: 700, color: '#f8fafc', marginBottom: 8, wordBreak: 'break-all' }}>
           {selected.name}
         </div>
-        <InfoRow label="category" value={selected.cat} />
-        <InfoRow label="thread"   value={threadLabel(selected.tid)} />
-        <InfoRow label="depth"    value={String(selected.depth)} />
-        <InfoRow label="duration" value={fmtNs(duration)} valueColor="#4ade80" />
+        <InfoRow label="category" tip="The category given in TRACE_EVENT" value={selected.cat} />
+        <InfoRow label="thread" tip="Thread that ran it"   value={threadLabel(selected.tid)} />
+        <InfoRow label="depth" tip="How many measured pieces of code it is inside of"    value={String(selected.depth)} />
+        <InfoRow label="duration" tip="From beginning to end, including what it calls" value={fmtNs(duration)} valueColor="#4ade80" />
       </div>
 
       {/* Call stack (ancestors + selected) */}
-      <SectionLabel>Stack</SectionLabel>
+      <SectionLabel tip="What was running: each line ran inside the one above. The highlighted one is what you clicked.">Called from</SectionLabel>
       <div style={{ marginBottom: 16 }}>
         {ancestors.length === 0 && (
           <div style={{ color: '#475569', fontStyle: 'italic', fontSize: 11, marginBottom: 6 }}>
-            top-level span
+            not inside anything else measured
           </div>
         )}
         {ancestors.map((a, i) => (
@@ -103,7 +103,7 @@ export const CallStackPanel: React.FC<Props> = ({ selected, allSpans, onClose })
       {/* Children */}
       {children.length > 0 && (
         <>
-          <SectionLabel>Children ({children.length})</SectionLabel>
+          <SectionLabel tip="Measured code that ran directly inside it, in order. The line under each one is its part of the total time.">Inside it ({children.length})</SectionLabel>
           <div style={{ maxHeight: 220, overflowY: 'auto' }}>
             {children.map(c => (
               <ChildRow key={spanKey(c)} span={c} parentDuration={duration} />
@@ -113,7 +113,7 @@ export const CallStackPanel: React.FC<Props> = ({ selected, allSpans, onClose })
       )}
 
       {children.length === 0 && (
-        <div style={{ color: '#334155', fontStyle: 'italic', fontSize: 11 }}>no child spans</div>
+        <div style={{ color: '#334155', fontStyle: 'italic', fontSize: 11 }}>nothing measured inside it</div>
       )}
     </aside>
   );
@@ -121,8 +121,8 @@ export const CallStackPanel: React.FC<Props> = ({ selected, allSpans, onClose })
 
 // ─── sub-components ──────────────────────────────────────────────────────────
 
-const SectionLabel: React.FC<React.PropsWithChildren> = ({ children }) => (
-  <div style={{
+const SectionLabel: React.FC<React.PropsWithChildren<{ tip: string }>> = ({ tip, children }) => (
+  <div data-tip={tip} style={{
     fontSize: 10,
     color: '#475569',
     textTransform: 'uppercase',
@@ -133,8 +133,8 @@ const SectionLabel: React.FC<React.PropsWithChildren> = ({ children }) => (
   </div>
 );
 
-const InfoRow: React.FC<{ label: string; value: string; valueColor?: string }> = ({ label, value, valueColor }) => (
-  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 3 }}>
+const InfoRow: React.FC<{ label: string; tip: string; value: string; valueColor?: string }> = ({ label, tip, value, valueColor }) => (
+  <div data-tip={tip} style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 3 }}>
     <span style={{ color: '#64748b' }}>{label}</span>
     <span style={{ color: valueColor ?? '#cbd5e1' }}>{value}</span>
   </div>

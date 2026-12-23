@@ -37,10 +37,10 @@ export const EventsPanel: React.FC<Props> = ({
             border: '1px solid #334155', borderRadius: 4, padding: '4px 8px', font: 'inherit',
           }}
         />
-        <label style={{ cursor: 'pointer' }}>
+        <label data-tip="Show also the messages of the Logger, not only those of TRACE_MARK" style={{ cursor: 'pointer' }}>
           <input type="checkbox" checked={showLogs} onChange={e => onShowLogs(e.target.checked)} /> logs
         </label>
-        <span>{marks.length} of {total}</span>
+        <span data-tip="Shown with this filter, of all those kept">{marks.length} of {total}</span>
       </div>
 
       <div style={{ height: 190, overflowY: 'auto' }}>
@@ -54,10 +54,12 @@ export const EventsPanel: React.FC<Props> = ({
               background: m === selected ? '#172554' : 'transparent',
             }}
           >
-            <span style={{ color: '#64748b', flexShrink: 0 }}>{wallTime(m)}</span>
-            <span style={{ color: markColor(m), flexShrink: 0, width: 64 }}>{m.level ?? 'MARK'}</span>
-            <span style={{ color: '#64748b', flexShrink: 0 }}>{threadLabel(m.tid)}</span>
-            <span style={{ color: '#94a3b8', flexShrink: 0 }}>{m.cat}</span>
+            <span data-tip="When it happened" style={{ color: '#64748b', flexShrink: 0 }}>{wallTime(m)}</span>
+            <span data-tip={m.kind === 'mark' ? 'Written with TRACE_MARK' : 'A message of the Logger, with its level'}
+              style={{ color: markColor(m), flexShrink: 0, width: 64 }}>{m.level ?? 'MARK'}</span>
+            <span data-tip="Thread in which it happened" style={{ color: '#64748b', flexShrink: 0 }}>{threadLabel(m.tid)}</span>
+            <span data-tip={m.kind === 'mark' ? 'The category given in TRACE_MARK("category", text)' : 'File and line that wrote the message'}
+              style={{ color: '#94a3b8', flexShrink: 0 }}>{m.cat}</span>
             <span style={{ color: '#e2e8f0', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{m.text}</span>
           </div>
         ))}

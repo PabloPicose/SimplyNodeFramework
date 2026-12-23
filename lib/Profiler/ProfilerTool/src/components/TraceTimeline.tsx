@@ -58,9 +58,15 @@ export const TraceTimeline: React.FC<Props> = ({
   const [vertOffset, setVertOffset] = useState(0);   // px scroll into thread rows
 
   // ── Derived data ─────────────────────────────────────────────────────────
-  const tids = useMemo(() =>
-    [...new Set(completeSpans.map(s => s.tid))].sort((a, b) => a - b),
-    [completeSpans]);
+  // The main thread first, then those named by the application, then the pools of SNF.
+  const tids = useMemo(() => {
+    const rank = (label: string) => label === 'main' ? 0 : /^(pool|task)-\d+$/.test(label) ? 2 : 1;
+    return [...new Set(completeSpans.map(s => s.tid))]
+      .map(tid => ({ tid, label: threadLabel(tid) }))
+      .sort((a, b) => rank(a.label) - rank(b.label) ||
+        a.label.localeCompare(b.label, 'en', { numeric: true }) || a.tid - b.tid)
+      .map(t => t.tid);
+  }, [completeSpans, threadLabel]);
 
   const maxDepthPerTid = useMemo(() => {
     const m = new Map<number, number>();
@@ -160,7 +166,7 @@ export const TraceTimeline: React.FC<Props> = ({
   const overviewY     = VISIBLE_H - OVERVIEW_H - 1;
 
   if (!completeSpans.length) {
-    return <div style={{ padding: 16, color: '#888' }}>{range ? 'No spans here' : 'No trace data yet…'}</div>;
+    return <div style={{ padding: 16, color: '#888' }}>{range ? 'Nothing measured here' : 'No trace data yet…'}</div>;
   }
 
   const canScroll = maxVertOffset > 0;
@@ -181,6 +187,10 @@ export const TraceTimeline: React.FC<Props> = ({
             {/* clips span rects to chart area (no label bleed, no overflow past overview) */}
             <clipPath id="snf-chart-clip">
               <rect x={LABEL_W} y={RULER_H} width={chartW + 1} height={CONTENT_VIS_H} />
+            </clipPath>
+            {/* the same for the bars, in the coordinates of the group that scrolls */}
+            <clipPath id="snf-bars-clip">
+              <rect x={LABEL_W} y={0} width={chartW + 1} height={contentH} />
             </clipPath>
             {/* clips ruler labels */}
             <clipPath id="snf-ruler-clip">
@@ -231,8 +241,8 @@ export const TraceTimeline: React.FC<Props> = ({
                       x2={SVG_W} y2={baseY + sectH - PAD_BOT / 2}
                       stroke="#1e293b" strokeWidth={1} />
                     <text x={LABEL_W - 4} y={baseY + PAD_TOP + ROW_H * 0.7}
-                      textAnchor="end" fill="#64748b" fontSize={10}>
-                      <title>{threadLabel(tid)}</title>
+                      textAnchor="end" fill="#64748b" fontSize={10}
+                      data-tip={`Thread "${threadLabel(tid)}". Name yours with SNF_PROFILER_THREAD_NAME`}>
                       {shortLabel(threadLabel(tid))}
                     </text>
                   </g>
@@ -240,7 +250,7 @@ export const TraceTimeline: React.FC<Props> = ({
               })}
 
               {/* Span rectangles (also clip to chart area x-axis) */}
-              <g clipPath="url(#snf-chart-clip)">
+              <g clipPath="url(#snf-bars-clip)">
                 {tids.map(tid => {
                   const baseY    = threadBaseY.get(tid) ?? 0;
                   const rowSpans = (spansByTid.get(tid) ?? []).filter(s =>
@@ -323,7 +333,7 @@ export const TraceTimeline: React.FC<Props> = ({
           <SliderColumn
             label="Z" min={1} max={ZOOM_MAX} step={0.5}
             value={zoom} height={VISIBLE_H}
-            title="Zoom time axis"
+            title="Zoom: see less time, in more detail"
             onChange={z => { setZoom(z); if (z <= 1 + 1e-9) setPanPct(1); }}
           />
 
@@ -332,7 +342,7 @@ export const TraceTimeline: React.FC<Props> = ({
             label="S" min={0} max={maxVertOffset} step={1}
             value={safeVertOffset} height={VISIBLE_H}
             disabled={!canScroll}
-            title="Scroll threads"
+            title="Scroll through the threads"
             onChange={setVertOffset}
             inverted   /* top of slider = offset 0 = scroll to top */
           />
@@ -389,7 +399,7 @@ const SliderColumn: React.FC<SliderColumnProps> = ({
   const sliderVal = inverted ? max - value + min : value;
   return (
     <div
-      title={title}
+      data-tip={title}
       style={{
         width: SLIDER_COL_W,
         height,

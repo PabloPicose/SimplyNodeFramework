@@ -1,0 +1,140 @@
+// tutorial.cpp - Aprende a usar el profiler con una pizzeria.
+//
+// Un camarero (el hilo principal) apunta un pedido por segundo. Dos cocineros (un
+// TaskPool de dos hilos) hacen las pizzas. Cada paso del codigo dice que mirar en
+// el dashboard.
+//
+//   snf_profiler_tutorial            y abre http://<ip de esta maquina>:8765
+//   nc <ip de esta maquina> 9000     escribe tu nombre para pedir una pizza
+//
+// Los dos puertos escuchan en todas las interfaces IPv4.
+
+#include <atomic>
+#include <chrono>
+#include <csignal>
+#include <cstdio>
+#include <string>
+#include <thread>
+
+#include "Profiler/Macros.h"
+#include "SNFCore/Application.h"
+#include "SNFCore/Logging.h"
+#include "SNFCore/TaskPool.h"
+#include "SNFCore/Timer.h"
+#include "SNFNetwork/HostAddress.h"
+#include "SNFNetwork/TcpServer.h"
+#include "SNFNetwork/TcpSocket.h"
+
+using namespace std::chrono_literals;
+
+// ── PASO 1: medir cuanto tarda algo ───────────────────────────────────────────
+// TRACE_EVENT("categoria", "nombre") mide desde esa linea hasta el final de la
+// funcion. No hay que hacer nada mas.
+//
+// Mira "Statistics": en la fila "amasar", "calls" son las veces que se ha
+// ejecutado y "avg" lo que tarda de media: unos 100 ms.
+
+void amasar()
+{
+    TRACE_EVENT("cocina", "amasar");
+    std::this_thread::sleep_for(100ms);
+}
+
+void ponerIngredientes()
+{
+    TRACE_EVENT("cocina", "poner ingredientes");
+    std::this_thread::sleep_for(50ms);
+}
+
+void hornear(bool familiar)
+{
+    TRACE_EVENT("cocina", "hornear");
+    std::this_thread::sleep_for(familiar ? 900ms : 300ms);
+}
+
+// ── PASO 2: ver que hay dentro de que ─────────────────────────────────────────
+// "hacer pizza" llama a las tres funciones anteriores, que tambien se miden.
+//
+// Mira "Trace Timeline": cada barra es una ejecucion, y su ancho es lo que tardo.
+// Debajo de "hacer pizza" estan "amasar", "poner ingredientes" y "hornear".
+// Pulsa una barra para ver el detalle.
+//
+// En "Statistics", "total" de "hacer pizza" incluye a las tres. "self" no: es casi
+// cero, porque esta funcion no hace nada por si misma.
+
+void hacerPizza(const std::string& cliente, bool familiar)
+{
+    // ── PASO 3: poner nombre a un hilo ────────────────────────────────────────
+    // Mira a la izquierda de "Trace Timeline": "cocinero 1" y "cocinero 2". El
+    // hilo principal se llama "main" sin hacer nada: es el camarero.
+    static std::atomic<int> cocineros{0};
+    thread_local const int numero = ++cocineros;
+    SNF_PROFILER_THREAD_NAME("cocinero " + std::to_string(numero));
+
+    {
+        TRACE_EVENT("cocina", "hacer pizza");
+        amasar();
+        ponerIngredientes();
+        hornear(familiar);
+    }
+
+    // ── PASO 4: apuntar que ha pasado algo ────────────────────────────────────
+    // TRACE_MARK no mide: deja un punto en el momento en que ocurre, con texto.
+    //
+    // Mira "Events": escribe "paco" en el filtro y veras solo lo suyo. Pulsa una
+    // fila y se resalta ese momento en las graficas.
+    TRACE_MARK("pizzas", "lista la de " + cliente);
+}
+
+void apuntarPedido(snf::TaskPool& cocina, const std::string& cliente, bool familiar)
+{
+    TRACE_EVENT("sala", "apuntar pedido");
+    TRACE_MARK("pedidos", cliente + (familiar ? " pide una familiar" : " pide una normal"));
+
+    // ── PASO 5: los logs salen solos ──────────────────────────────────────────
+    // Mira "Events": los avisos aparecen en amarillo, sin usar ninguna macro.
+    //
+    // Las familiares tardan el triple en el horno. En "Statistics", "hornear" lo
+    // delata: "max" (la mas lenta) es mucho mayor que "avg" (la media).
+    if (familiar) sWarning() << "la pizza de " << cliente << " va a tardar";
+
+    (void) cocina.start([cliente, familiar]() { hacerPizza(cliente, familiar); });
+}
+
+int main(int argc, char** argv)
+{
+    snf::Application app(argc, argv);  // arranca tambien el dashboard
+    app.watchUnixSignals({SIGINT, SIGTERM});
+    app.unixSignal.connect([&app](int) { app.quit(); });
+
+    snf::TaskPool cocina(2);
+
+    // Un pedido por segundo. Uno de cada cinco es una pizza familiar.
+    snf::Timer reloj;
+    reloj.timeout.connect([&cocina, pedido = 0]() mutable {
+        static const char* const kClientes[] = {"paco", "lola", "manolo"};
+        apuntarPedido(cocina, kClientes[pedido % 3], pedido % 5 == 4);
+        ++pedido;
+    });
+    reloj.start(1s);
+
+    // Los pedidos que llegan por red: cada linea es el nombre de un cliente.
+    snf::TcpServer puerta;
+    puerta.newConnection.connect([&]() {
+        while (puerta.hasPendingConnections()) {
+            snf::TcpSocket* visita = puerta.nextPendingConnection();
+            visita->write("Escribe tu nombre para pedir una pizza:\n");
+            visita->readyRead.connect([&cocina, visita]() {
+                std::string nombre = visita->readAll().toString();
+                nombre.erase(nombre.find_last_not_of("\r\n") + 1);
+                if (nombre.empty()) return;
+                apuntarPedido(cocina, nombre, false);
+                visita->write("Oido, " + nombre + ". Mira \"Events\" en el dashboard.\n");
+            });
+            visita->disconnected.connect([visita]() { visita->deleteLater(); });
+        }
+    });
+    if (puerta.listen(snf::HostAddress::AnyIPv4, 9000).isErr()) std::puts("El puerto 9000 esta ocupado");
+
+    return app.run();
+}

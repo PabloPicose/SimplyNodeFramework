@@ -45,3 +45,10 @@ export function spanColor(cat: string, name: string): string {
 export function spanKey(s: CompleteSpan): string {
   return `${s.tid}:${s.beginNs}:${s.endNs}:${s.name}`;
 }
+
+// Explains the names that SNF adds by itself; the others are of the application.
+export function describeSpan(cat: string, name: string): string {
+  return cat === 'eventloop' && name === 'processing'
+    ? 'Added by SNF: one turn of the EventLoop of a thread, attending timers, sockets and signals. The time asleep is not counted.'
+    : `Measured in your code with TRACE_EVENT("${cat}", "${name}")`;
+}
