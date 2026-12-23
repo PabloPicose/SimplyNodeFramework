@@ -170,7 +170,11 @@ TEST_F(ProfilerServerFixture, ServesDashboardOnTheSamePort)
             ++references;
         }
     }
-    EXPECT_GE(references, 2) << "expected at least a script and a stylesheet";
+    EXPECT_GE(references, 1) << "expected at least the icon";
+    // The script and the styles are inside, so that the page also opens from disk.
+    EXPECT_EQ(index.find("src=\"/"), std::string::npos);
+    EXPECT_NE(index.find("<script type=\"module\">"), std::string::npos);
+    EXPECT_NE(index.find("<style>"), std::string::npos);
 
     EXPECT_NE(fetch("/missing").find(" 404 "), std::string::npos);
 }

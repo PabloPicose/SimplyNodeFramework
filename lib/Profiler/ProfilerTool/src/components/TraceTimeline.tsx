@@ -12,6 +12,7 @@ interface Props {
   marks: MarkMessage[];
   selectedMark: MarkMessage | null;
   onSelectMark: (m: MarkMessage | null) => void;
+  range?: { from: number; to: number };  // shown exactly; by default, that of the spans
 }
 
 interface TooltipState {
@@ -48,7 +49,7 @@ function niceInterval(viewRangeNs: number): number {
 }
 
 export const TraceTimeline: React.FC<Props> = ({
-  completeSpans, selectedSpan, onSelectSpan, marks, selectedMark, onSelectMark,
+  completeSpans, selectedSpan, onSelectSpan, marks, selectedMark, onSelectMark, range,
 }) => {
   const threadLabel = useThreadLabel();
   const [tooltip,    setTooltip]   = useState<TooltipState | null>(null);
@@ -83,12 +84,12 @@ export const TraceTimeline: React.FC<Props> = ({
   // clamp vertOffset if content shrank (new data collapsed a thread)
   const safeVertOffset = Math.min(vertOffset, maxVertOffset);
 
-  const minTs = useMemo(() =>
-    completeSpans.reduce((m, s) => Math.min(m, s.beginNs), completeSpans[0]?.beginNs ?? 0),
-    [completeSpans]);
-  const maxTs = useMemo(() =>
-    completeSpans.reduce((m, s) => Math.max(m, s.endNs), completeSpans[0]?.endNs ?? 1),
-    [completeSpans]);
+  const spansRange = useMemo(() => {
+    let from = completeSpans[0]?.beginNs ?? 0, to = completeSpans[0]?.endNs ?? 1;
+    for (const s of completeSpans) { from = Math.min(from, s.beginNs); to = Math.max(to, s.endNs); }
+    return { from, to };
+  }, [completeSpans]);
+  const { from: minTs, to: maxTs } = range ?? spansRange;
   const totalRangeNs = maxTs - minTs || 1;
 
   // Pre-group by tid — avoids O(n) filter inside the render for every thread
@@ -159,7 +160,7 @@ export const TraceTimeline: React.FC<Props> = ({
   const overviewY     = VISIBLE_H - OVERVIEW_H - 1;
 
   if (!completeSpans.length) {
-    return <div style={{ padding: 16, color: '#888' }}>No trace data yet…</div>;
+    return <div style={{ padding: 16, color: '#888' }}>{range ? 'No spans here' : 'No trace data yet…'}</div>;
   }
 
   const canScroll = maxVertOffset > 0;
@@ -198,7 +199,7 @@ export const TraceTimeline: React.FC<Props> = ({
           <g clipPath="url(#snf-ruler-clip)">
             {ticks.map(t => (
               <text key={t} x={xForTs(t) + 3} y={RULER_H - 5} fill="#475569" fontSize={9}>
-                +{fmtNs(t - minTs)}
+                +{fmtNs(Math.round(t - minTs))}
               </text>
             ))}
           </g>
@@ -356,11 +357,11 @@ export const TraceTimeline: React.FC<Props> = ({
           display: 'flex', justifyContent: 'space-between',
           fontSize: 10, color: '#475569', marginTop: 2,
         }}>
-          <span>+{fmtNs(viewStartNs - minTs)}</span>
-          <span style={{ color: autoFollow ? '#4ade80' : '#94a3b8' }}>
-            {autoFollow ? '● live' : `${zoom.toFixed(1)}×  ·  ${fmtNs(viewRangeNs)} window`}
+          <span>+{fmtNs(Math.round(viewStartNs - minTs))}</span>
+          <span style={{ color: autoFollow && !range ? '#4ade80' : '#94a3b8' }}>
+            {range && !canPan ? fmtNs(Math.round(viewRangeNs)) : autoFollow && !range ? '● live' : `${zoom.toFixed(1)}×  ·  ${fmtNs(viewRangeNs)} window`}
           </span>
-          <span>+{fmtNs(viewEndNs - minTs)}</span>
+          <span>+{fmtNs(Math.round(viewEndNs - minTs))}</span>
         </div>
       </div>
 

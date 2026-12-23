@@ -102,6 +102,18 @@ target_compile_features(SNFProfiler PUBLIC cxx_std_17)
 
 target_compile_definitions(SNFProfiler PUBLIC SNF_ENABLE_PROFILING)
 
+# Recordings are compressed when zlib is available. To build without it anyway:
+# -DCMAKE_DISABLE_FIND_PACKAGE_ZLIB=ON
+find_package(ZLIB QUIET)
+if(ZLIB_FOUND)
+    target_link_libraries(SNFProfiler PRIVATE ZLIB::ZLIB)
+    target_compile_definitions(SNFProfiler PRIVATE SNF_PROFILER_HAS_ZLIB)
+    message(STATUS "SNFProfiler: recordings compressed with zlib ${ZLIB_VERSION_STRING}")
+else()
+    message(STATUS "SNFProfiler: zlib not found, recordings are not compressed")
+endif()
+set(SNF_PROFILER_HAS_ZLIB "${ZLIB_FOUND}" PARENT_SCOPE)
+
 # SNFProfiler provides strong definitions of init/shutdown/disableMemoryTracker
 # that override the weak no-ops compiled into SNFCore (Application.cpp).
 # With a STATIC library the linker only pulls in object files that resolve
@@ -123,6 +135,12 @@ install(TARGETS SNFProfiler
     EXPORT SNFProfilerTargets
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     FILE_SET HEADERS DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+)
+
+# The same page, to open recordings without any application running.
+install(FILES "${DASHBOARD_DIR}/index.html"
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/SNFProfiler
+    RENAME snf-profiler.html
 )
 
 install(

@@ -82,6 +82,8 @@ const MAX_SAMPLES = 300;
 const MAX_MARKS   = 1000;
 // Same host and port that served the page (with `npm run dev`, Vite proxies /ws).
 const WS_URL      = `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/ws`;
+// A page opened from disk only shows recordings.
+export const HAS_SERVER = window.location.protocol !== 'file:';
 const STATS_MS    = 500;   // the table is easier to read if it changes less often
 const FLUSH_MS    = 100;   // batch messages → max 10 React re-renders/sec
 
@@ -257,7 +259,7 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
 
   useEffect(() => {
     mounted.current = true;
-    connect();
+    if (HAS_SERVER) connect();
     return () => {
       mounted.current = false;
       if (retryTimer.current) clearTimeout(retryTimer.current);

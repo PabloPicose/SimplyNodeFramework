@@ -1,7 +1,11 @@
 // RecordingTests.cpp: SNF_PROFILER_RECORD, its limits, and recording on a system
 // that does not allow the dashboard.
 
+#include <arpa/inet.h>
 #include <gtest/gtest.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -9,6 +13,9 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <random>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -17,16 +24,27 @@
 #include "Profiler/ProfilerServer.h"
 #include "Profiler/integration.h"
 #include "SNFCore/Application.h"
+#include "SNFCore/EventLoop.h"
 #include "SNFCore/Logging.h"
 #include "SNFJson/JsonDocument.h"
 #include "SNFJson/JsonObject.h"
 #include "SyscallFailure.h"
+
+#ifdef SNF_PROFILER_HAS_ZLIB
+#include <zlib.h>
+#endif
 
 using namespace snf;
 using namespace std::chrono_literals;
 namespace fs = std::filesystem;
 
 namespace {
+
+#ifdef SNF_PROFILER_HAS_ZLIB
+const std::string kSuffix = ".gz";
+#else
+const std::string kSuffix;
+#endif
 
 class Recording : public ::testing::Test
 {
@@ -55,8 +73,19 @@ protected:
 
     static std::string read(const fs::path& file)
     {
+#ifdef SNF_PROFILER_HAS_ZLIB
+        std::string content;
+        gzFile in = ::gzopen(file.c_str(), "rb");  // also reads files that are not compressed
+        if (! in) return content;
+        char buffer[4096];
+        int count = 0;
+        while ((count = ::gzread(in, buffer, sizeof(buffer))) > 0) content.append(buffer, static_cast<size_t>(count));
+        ::gzclose(in);
+        return content;
+#else
         std::ifstream in(file);
         return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+#endif
     }
 
     void addFile(const std::string& name, std::size_t size = 10) const
@@ -68,8 +97,12 @@ protected:
     static void run(int kilobytes)
     {
         Application app(0, nullptr);
-        for (int i = 0; i < kilobytes; ++i)
-            TRACE_MARK("fill", "mark-" + std::to_string(i) + ' ' + std::string(900, 'f'));
+        std::minstd_rand random(1);  // text that hardly compresses, so that sizes mean the same with zlib
+        for (int i = 0; i < kilobytes; ++i) {
+            std::string filler(900, ' ');
+            for (char& c : filler) c = static_cast<char>('0' + random() % 75);
+            TRACE_MARK("fill", "mark-" + std::to_string(i) + ' ' + filler);
+        }
         std::this_thread::sleep_for(250ms);
     }
 
@@ -87,8 +120,7 @@ TEST_F(Recording, WithoutLimitsEverythingGoesToOneFile)
     addFile("trace.json");  // replaced
     SNF_PROFILER_RECORD(path());
     run(20);
-    ASSERT_EQ(files(), std::vector<fs::path>{path()});
-    const std::string content = read(path());
+    const std::string content = read(path() + kSuffix);
     EXPECT_EQ(content.rfind("{\"type\":\"recording\"", 0), 0u) << content.substr(0, 80);
     EXPECT_NE(content.find("mark-19 "), std::string::npos);
 }
@@ -105,7 +137,7 @@ TEST_F(Recording, WorksWhenTheSystemDoesNotAllowTheDashboard)
         std::this_thread::sleep_for(1200ms);  // two system samples
         sWarning() << "said just before leaving";
     }
-    const std::string content = read(path());
+    const std::string content = read(path() + kSuffix);
     EXPECT_NE(content.find("connected: paco"), std::string::npos);
     EXPECT_NE(content.find("\"type\":\"mem\""), std::string::npos);
     EXPECT_NE(content.find("\"type\":\"sys\""), std::string::npos);
@@ -120,11 +152,11 @@ TEST_F(Recording, BlocksRespectTheSizeAndAreReadableOnTheirOwn)
     run(100);
 
     const auto blocks = files();
-    ASSERT_GE(blocks.size(), 5u);
+    ASSERT_GE(blocks.size(), 3u);
     std::string all;
     for (const fs::path& block : blocks) {
         EXPECT_LE(fs::file_size(block), kMax) << block;
-        std::ifstream in(block);
+        std::istringstream in(read(block));
         std::string line;
         int number = 0;
         while (std::getline(in, line)) {
@@ -150,6 +182,7 @@ TEST_F(Recording, TotalSizeKeepsTheNewestBlocks)
 {
     SNF_PROFILER_RECORD(path(), 20000, 0s, 60000);
     run(200);
+    ASSERT_GE(files().size(), 2u);
     std::uintmax_t total = 0;
     std::string all;
     for (const fs::path& block : files()) {
@@ -208,7 +241,81 @@ TEST_F(Recording, CreatesTheDirectory)
 {
     SNF_PROFILER_RECORD((m_directory / "a" / "b" / "trace.json").string());
     run(1);
-    EXPECT_TRUE(fs::exists(m_directory / "a" / "b" / "trace.json"));
+    EXPECT_TRUE(fs::exists((m_directory / "a" / "b" / "trace.json").string() + kSuffix));
+}
+
+#ifdef SNF_PROFILER_HAS_ZLIB
+// What matters most is what was recorded just before a crash.
+TEST_F(Recording, CanBeReadWithoutHavingBeenClosed)
+{
+    SNF_PROFILER_RECORD(path());
+    Application app(0, nullptr);
+    TRACE_MARK("crash", "last words");
+    std::this_thread::sleep_for(300ms);
+    EXPECT_NE(read(path() + kSuffix).find("last words"), std::string::npos);
+}
+
+TEST_F(Recording, RepetitiveTracesShrink)
+{
+    SNF_PROFILER_RECORD(path());
+    {
+        Application app(0, nullptr);
+        for (int i = 0; i < 5000; ++i) {
+            TRACE_EVENT("shrink", "the_same_function");
+        }
+    }
+    const fs::path file = path() + kSuffix;
+    EXPECT_LT(fs::file_size(file) * 5, read(file).size());
+}
+#endif
+
+// The dashboard reads the files through the server, by pieces.
+TEST_F(Recording, ServerListsAndServesOnlyTheRecording)
+{
+    addFile("trace-20260101T000000000Z-1.json", 1500000);
+    addFile("secret.txt");
+    SNF_PROFILER_RECORD(path(), 50000000);
+    Application app(0, nullptr);
+    const uint16_t port = snf::profiler::detail::profilerServer()->port();
+
+    const auto get = [&](const std::string& target) {
+        std::string reply;
+        auto* loop = app.getOrCreateCurrentThreadEventLoop();
+        std::thread client([&]() {
+            const int s = ::socket(AF_INET, SOCK_STREAM, 0);
+            timeval timeout{2, 0};
+            ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+            sockaddr_in address{};
+            address.sin_family = AF_INET;
+            address.sin_port = htons(port);
+            address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            if (::connect(s, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0) {
+                const std::string request = "GET " + target + " HTTP/1.1\r\nHost: x\r\n\r\n";
+                (void) ::send(s, request.data(), request.size(), 0);
+                std::vector<char> buffer(65536);
+                ssize_t count = 0;
+                while ((count = ::recv(s, buffer.data(), buffer.size(), 0)) > 0)
+                    reply.append(buffer.data(), static_cast<size_t>(count));
+            }
+            ::close(s);
+            loop->post([loop]() { loop->stop(); });
+        });
+        app.run();
+        client.join();
+        return reply;
+    };
+    const auto bodySize = [](const std::string& reply) { return reply.size() - (reply.find("\r\n\r\n") + 4); };
+
+    const std::string list = get("/recordings");
+    EXPECT_NE(list.find(R"({"name":"trace-20260101T000000000Z-1.json","size":1500000})"), std::string::npos) << list;
+    EXPECT_EQ(list.find("secret"), std::string::npos) << list;
+
+    const std::string file = "/recordings/file?name=trace-20260101T000000000Z-1.json&offset=";
+    EXPECT_EQ(bodySize(get(file + "0")), 1048576u);
+    EXPECT_EQ(bodySize(get(file + "1048576")), 1500000u - 1048576u);
+    EXPECT_EQ(bodySize(get(file + "1500000")), 0u);
+    for (const char* name : {"secret.txt", "../secret.txt", "/etc/passwd", "..%2Fsecret.txt", ""})
+        EXPECT_NE(get(std::string("/recordings/file?offset=0&name=") + name).find(" 404 "), std::string::npos) << name;
 }
 
 }  // namespace

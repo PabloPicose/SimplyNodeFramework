@@ -16,9 +16,17 @@ export function markTitle(m: MarkMessage): string {
   return `${wallTime(m)}  ${m.level ?? 'MARK'}  ${m.cat}\n${m.text}`;
 }
 
-// Local time with milliseconds.
+// Local time with milliseconds, and the day if it is not today.
 export function wallTime(m: MarkMessage): string {
   const d = new Date(m.wall);
   const pad = (n: number, width = 2) => String(n).padStart(width, '0');
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
+  const day = d.toDateString() === new Date().toDateString() ? '' : `${pad(d.getMonth() + 1)}-${pad(d.getDate())} `;
+  return `${day}${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
+}
+
+export function filterMarks(marks: MarkMessage[], filter: string, showLogs: boolean): MarkMessage[] {
+  const needle = filter.trim().toLowerCase();
+  return marks.filter(m =>
+    (showLogs || m.kind === 'mark') &&
+    (!needle || m.text.toLowerCase().includes(needle) || m.cat.toLowerCase().includes(needle)));
 }

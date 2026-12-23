@@ -1,5 +1,6 @@
 import type { SpanMessage } from './hooks/useProfilerSocket';
 import { SpanMatcher } from './spanMatcher.ts';
+import type { MatchedSpan } from './spanMatcher.ts';
 
 export interface SpanStat {
   cat: string;
@@ -34,21 +35,24 @@ export class SpanStats {
   feed(events: SpanMessage[]) {
     for (const event of events) {
       const span = this.matcher.feed(event);
-      if (!span) continue;
-      const { cat, name } = span.begin;
-      const key = `${cat}\0${name}`;
-      let e = this.entries.get(key);
-      if (!e) {
-        e = { cat, name, calls: 0, totalNs: 0, selfNs: 0, maxNs: 0, buckets: new Map() };
-        this.entries.set(key, e);
-      }
-      e.calls++;
-      e.totalNs += span.durationNs;
-      e.selfNs += span.selfNs;
-      e.maxNs = Math.max(e.maxNs, span.durationNs);
-      const bucket = Math.ceil(Math.log(Math.max(span.durationNs, 1)) / LOG_BASE);
-      e.buckets.set(bucket, (e.buckets.get(bucket) ?? 0) + 1);
+      if (span) this.add(span);
     }
+  }
+
+  add(span: MatchedSpan) {
+    const { cat, name } = span.begin;
+    const key = `${cat}\0${name}`;
+    let e = this.entries.get(key);
+    if (!e) {
+      e = { cat, name, calls: 0, totalNs: 0, selfNs: 0, maxNs: 0, buckets: new Map() };
+      this.entries.set(key, e);
+    }
+    e.calls++;
+    e.totalNs += span.durationNs;
+    e.selfNs += span.selfNs;
+    e.maxNs = Math.max(e.maxNs, span.durationNs);
+    const bucket = Math.ceil(Math.log(Math.max(span.durationNs, 1)) / LOG_BASE);
+    e.buckets.set(bucket, (e.buckets.get(bucket) ?? 0) + 1);
   }
 
   // Forgets the totals, not the spans that are open right now.

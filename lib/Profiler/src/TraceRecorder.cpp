@@ -7,6 +7,10 @@
 #include <utility>
 #include <vector>
 
+#ifdef SNF_PROFILER_HAS_ZLIB
+#include <zlib.h>
+#endif
+
 namespace snf::profiler::detail {
 
 namespace fs = std::filesystem;
@@ -18,6 +22,12 @@ using Clock = std::chrono::system_clock;
 // Blocks per period: how much is lost at once when the oldest one is deleted.
 constexpr int kBlocksPerLimit = 10;
 constexpr std::chrono::seconds kPruneInterval{60};
+
+#ifdef SNF_PROFILER_HAS_ZLIB
+constexpr const char* kSuffix = ".gz";
+#else
+constexpr const char* kSuffix = "";
+#endif
 
 struct Block {
     fs::path path;
@@ -68,7 +78,8 @@ bool parseBlockName(const fs::path& path, const std::string& name, Block& block)
     utc.tm_mon -= 1;
     block.start = Clock::from_time_t(::timegm(&utc)) + std::chrono::milliseconds(ms);
     block.index = index;
-    return name == blockName(path, block.start, index);
+    const std::string plain = blockName(path, block.start, index);
+    return name == plain || name == plain + ".gz";  // earlier runs may have been built with or without zlib
 }
 
 std::vector<Block> findBlocks(const fs::path& path)
@@ -94,6 +105,80 @@ std::vector<Block> findBlocks(const fs::path& path)
 
 }  // namespace
 
+#ifdef SNF_PROFILER_HAS_ZLIB
+
+struct TraceRecorder::Gzip {
+    z_stream stream{};
+    bool ready = false;
+
+    Gzip()
+    {
+        // 15 + 16: largest window, gzip header and trailer.
+        ready = ::deflateInit2(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY) == Z_OK;
+    }
+    ~Gzip()
+    {
+        if (ready) ::deflateEnd(&stream);
+    }
+    Gzip(const Gzip&) = delete;
+    Gzip& operator=(const Gzip&) = delete;
+
+    // Returns the bytes written to `file`.
+    uint64_t write(std::ofstream& file, const std::string& data, int mode)
+    {
+        stream.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(data.data()));
+        stream.avail_in = static_cast<uInt>(data.size());
+        uint64_t written = 0;
+        char buffer[16384];
+        do {
+            stream.next_out = reinterpret_cast<Bytef*>(buffer);
+            stream.avail_out = sizeof(buffer);
+            ::deflate(&stream, mode);
+            const std::size_t count = sizeof(buffer) - stream.avail_out;
+            file.write(buffer, static_cast<std::streamsize>(count));
+            written += count;
+        } while (stream.avail_out == 0);
+        return written;
+    }
+};
+
+void TraceRecorder::put(const std::string& data)
+{
+    m_bytes += m_gzip->write(m_file, data, Z_NO_FLUSH);
+    m_pending += data.size();
+}
+
+void TraceRecorder::sync()
+{
+    if (m_pending == 0) return;
+    m_bytes += m_gzip->write(m_file, {}, Z_SYNC_FLUSH);
+    m_pending = 0;
+}
+
+uint64_t TraceRecorder::maxSizeWith(uint64_t moreBytes) const
+{
+    // Data that does not compress grows a little; the rest is for the end of the file.
+    const uint64_t pending = m_pending + moreBytes;
+    return m_bytes + pending + pending / 1000 + 64;
+}
+
+#else
+
+struct TraceRecorder::Gzip {
+};
+
+void TraceRecorder::put(const std::string& data)
+{
+    m_file << data;
+    m_bytes += data.size();
+}
+
+void TraceRecorder::sync() {}
+
+uint64_t TraceRecorder::maxSizeWith(uint64_t moreBytes) const { return m_bytes + moreBytes; }
+
+#endif
+
 TraceRecorder::TraceRecorder(RecordOptions options, std::function<std::string()> prologue)
     : m_options(std::move(options)), m_prologue(std::move(prologue))
 {
@@ -112,23 +197,37 @@ TraceRecorder::TraceRecorder(RecordOptions options, std::function<std::string()>
     if (isOpen()) std::fprintf(stderr, "[SNFProfiler] recording to %s\n", m_currentPath.c_str());
 }
 
+TraceRecorder::~TraceRecorder() { closeFile(); }
+
+void TraceRecorder::closeFile()
+{
+    if (! m_file.is_open()) return;
+#ifdef SNF_PROFILER_HAS_ZLIB
+    if (m_gzip) m_gzip->write(m_file, {}, Z_FINISH);
+#endif
+    m_file.close();
+}
+
 void TraceRecorder::write(const std::string& line)
 {
     if (! isOpen()) return;
     const uint64_t size = line.size() + 1;
-    // A line is never split: one longer than the limit gets a block for itself.
-    if (m_options.maxFileBytes != 0 && m_hasEvents && m_bytes + size > m_options.maxFileBytes) {
-        openFile();
+    const uint64_t limit = m_options.maxFileBytes;
+    if (limit != 0 && m_hasEvents && maxSizeWith(size) > limit) {
+        // The exact size is only known after a sync(): there may be room left.
+        sync();
+        // A line is never split: one longer than the limit gets a block for itself.
+        if (maxSizeWith(size) > limit) openFile();
         if (! isOpen()) return;
     }
-    m_file << line << '\n';
-    m_bytes += size;
+    put(line + '\n');
     m_hasEvents = true;
 }
 
 void TraceRecorder::flush()
 {
     if (! isOpen()) return;
+    sync();
     m_file.flush();
     checkErrors();
     if (! isOpen() || m_options.maxAge.count() <= 0) return;
@@ -143,21 +242,30 @@ void TraceRecorder::flush()
 
 void TraceRecorder::openFile()
 {
-    if (m_file.is_open()) m_file.close();
+    closeFile();
     m_file.clear();
     m_blockStart = Clock::now();
     m_currentPath = m_options.path;
     if (m_options.limited()) m_currentPath.replace_filename(blockName(m_options.path, m_blockStart, ++m_index));
+    m_currentPath += kSuffix;
 
     if (m_options.limited()) prune();
-    m_file.open(m_currentPath, std::ios::trunc);
+    m_file.open(m_currentPath, std::ios::trunc | std::ios::binary);
     if (! m_file.is_open()) {
         std::fprintf(stderr, "[SNFProfiler] cannot record to %s\n", m_currentPath.c_str());
         return;
     }
-    const std::string prologue = m_prologue();
-    m_file << prologue;
-    m_bytes = prologue.size();
+#ifdef SNF_PROFILER_HAS_ZLIB
+    m_gzip = std::make_unique<Gzip>();
+    if (! m_gzip->ready) {
+        std::fprintf(stderr, "[SNFProfiler] cannot record: not enough memory\n");
+        m_file.close();
+        return;
+    }
+#endif
+    m_bytes = 0;
+    m_pending = 0;
+    put(m_prologue());
     m_hasEvents = false;
 }
 
@@ -197,6 +305,41 @@ void TraceRecorder::checkErrors()
     if (m_file.good()) return;
     std::fprintf(stderr, "[SNFProfiler] cannot write to %s (disk full?), recording stopped\n", m_currentPath.c_str());
     m_file.close();
+}
+
+std::vector<RecordingFile> listRecording(const RecordOptions& options)
+{
+    std::vector<RecordingFile> files;
+    if (options.path.empty()) return files;
+    // A recording without limits, of this run or of an earlier one.
+    for (const char* suffix : {"", ".gz"}) {
+        fs::path path = options.path;
+        path += suffix;
+        std::error_code error;
+        if (! fs::is_regular_file(fs::symlink_status(path, error))) continue;
+        const auto size = fs::file_size(path, error);
+        if (! error) files.push_back({path.filename().string(), size});
+    }
+    for (const Block& block : findBlocks(options.path)) files.push_back({block.path.filename().string(), block.size});
+    return files;
+}
+
+bool readRecording(
+    const RecordOptions& options, const std::string& name, uint64_t offset, std::size_t length, std::string& out)
+{
+    // Only what listRecording() names: the request cannot reach any other file.
+    const std::vector<RecordingFile> files = listRecording(options);
+    if (std::none_of(files.begin(), files.end(), [&](const RecordingFile& file) { return file.name == name; }))
+        return false;
+
+    fs::path path = options.path;
+    path.replace_filename(name);
+    std::ifstream in(path, std::ios::binary);
+    if (! in.seekg(static_cast<std::streamoff>(offset))) return false;
+    out.resize(length);
+    in.read(&out[0], static_cast<std::streamsize>(length));
+    out.resize(static_cast<std::size_t>(in.gcount()));
+    return true;
 }
 
 }  // namespace snf::profiler::detail

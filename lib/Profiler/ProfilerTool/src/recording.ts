@@ -1,0 +1,349 @@
+import type { MarkMessage, MemMessage, SpanMessage, SysMessage } from './hooks/useProfilerSocket';
+import type { CompleteSpan } from './spanUtils';
+import type { SpanStat } from './spanStats';
+import { SpanMatcher } from './spanMatcher.ts';
+import { SpanStats } from './spanStats.ts';
+
+// A file of a recording: one block, or the whole of it.
+export interface RecordingSource {
+  name: string;
+  size: number;
+  read(): AsyncIterable<Uint8Array>;
+}
+
+export interface LoadProgress {
+  file: string;
+  doneBytes: number;
+  totalBytes: number;
+}
+
+// Beyond these the oldest are forgotten, so that the browser does not run out of
+// memory. A span takes about 25 bytes.
+const MAX_SPANS = 10_000_000;
+const MAX_MARKS = 100_000;
+const MAX_SYS = 20_000;
+
+// Columns that grow, much smaller than an array of objects.
+class SpanColumns {
+  count = 0;
+  begin = new Float64Array(1024);
+  duration = new Float64Array(1024);
+  name = new Uint32Array(1024);
+  tid = new Uint16Array(1024);
+  depth = new Uint16Array(1024);
+
+  push(begin: number, duration: number, name: number, tid: number, depth: number) {
+    if (this.count === this.begin.length) this.resize(this.count * 2);
+    const i = this.count++;
+    this.begin[i] = begin;
+    this.duration[i] = duration;
+    this.name[i] = name;
+    this.tid[i] = tid;
+    this.depth[i] = depth;
+  }
+
+  dropFirst(n: number) {
+    for (const c of [this.begin, this.duration, this.name, this.tid, this.depth]) c.copyWithin(0, n, this.count);
+    this.count -= n;
+  }
+
+  private resize(size: number) {
+    const grow = <T extends Float64Array | Uint32Array | Uint16Array>(to: T, from: T): T => { to.set(from); return to; };
+    this.begin = grow(new Float64Array(size), this.begin);
+    this.duration = grow(new Float64Array(size), this.duration);
+    this.name = grow(new Uint32Array(size), this.name);
+    this.tid = grow(new Uint16Array(size), this.tid);
+    this.depth = grow(new Uint16Array(size), this.depth);
+  }
+}
+
+// Everything recorded, on one time line: every "ts" is in nanoseconds since the
+// first block started, also across several runs of the application.
+export class Recording {
+  startWall = 0;      // ms since the epoch at ts 0
+  endNs = 0;
+  runs = 0;
+  events = 0;
+  dropped = 0;        // lost by the application
+  forgottenSpans = 0; // did not fit here
+  forgottenMarks = 0;
+  threadNames: Record<string, string> = {};
+  marks: MarkMessage[] = [];
+  mem: MemMessage[] = [];
+  sys: SysMessage[] = [];
+  stats: SpanStat[] = [];
+
+  private spans = new SpanColumns();
+  private names: { cat: string; name: string }[] = [];
+  private nameIds = new Map<string, number>();
+  private threadIds = new Map<string, number>();
+  private spanStats = new SpanStats();
+  private matcher = new SpanMatcher();
+  private session: number | null = null;
+  private offsetNs = 0;
+  private lastSeq = 0;
+  private maxSpans: number;
+
+  constructor(maxSpans = MAX_SPANS) {
+    this.maxSpans = maxSpans;
+  }
+
+  // One line of a file, already parsed. The files go from oldest to newest.
+  feed(m: { type?: string; ph?: string }) {
+    if (m.ph !== undefined) this.feedSpan(m as SpanMessage);
+    else if (m.type === 'recording') this.feedHeader(m as unknown as { session: number; wall: number; ts: number });
+    else if (this.session === null) throw new Error('not a recording of SNFProfiler');
+    else if (m.type === 'threads') {
+      for (const [tid, name] of Object.entries((m as unknown as { names: Record<string, string> }).names))
+        this.threadNames[this.thread(Number(tid))] = name;
+    } else if (m.type === 'marks') this.feedMarks((m as unknown as { events: MarkMessage[] }).events);
+    else if (m.type === 'mem') {
+      const mem = m as unknown as MemMessage;
+      this.mem.push({ ...mem, ts: this.time(mem.ts) });
+    } else if (m.type === 'sys') {
+      const sys = m as unknown as SysMessage;
+      this.sys.push({ ...sys, ts: this.time(sys.ts) });
+      if (this.sys.length > MAX_SYS) this.sys = this.sys.filter((_, i) => i % 2 === 0);
+    } else if (m.type === 'dropped') this.dropped += (m as unknown as { events: number }).events;
+  }
+
+  finish() {
+    this.stats = this.spanStats.snapshot();
+  }
+
+  // The spans that touch [from, to]. If there are more than `max`, the longest.
+  spansIn(from: number, to: number, max: number): { spans: CompleteSpan[]; total: number } {
+    const { begin, duration, count } = this.spans;
+    const inside = (i: number) => begin[i] <= to && begin[i] + duration[i] >= from;
+    // Count them by duration, 4 buckets per power of two, to find where to cut.
+    const bucketOf = (i: number) => duration[i] < 1 ? 0 : 1 + Math.floor(Math.log2(duration[i]) * 4);
+    const buckets = new Float64Array(260);
+    let total = 0;
+    for (let i = 0; i < count; i++) if (inside(i)) { total++; buckets[bucketOf(i)]++; }
+
+    let cut = 0;       // buckets above it go whole
+    let fromCut = max; // how many of the bucket `cut` fit
+    if (total > max) {
+      let left = max;
+      for (cut = buckets.length - 1; cut > 0 && buckets[cut] <= left; cut--) left -= buckets[cut];
+      fromCut = left;
+    }
+    const spans: CompleteSpan[] = [];
+    for (let i = 0; i < count; i++) {
+      if (!inside(i)) continue;
+      if (total > max) {
+        const bucket = bucketOf(i);
+        if (bucket < cut || (bucket === cut && fromCut-- <= 0)) continue;
+      }
+      const { cat, name } = this.names[this.spans.name[i]];
+      spans.push({
+        tid: this.spans.tid[i], cat, name, depth: this.spans.depth[i],
+        beginNs: begin[i], endNs: begin[i] + duration[i],
+      });
+    }
+    return { spans, total };
+  }
+
+  private feedHeader(header: { session: number; wall: number; ts: number }) {
+    if (this.session === null) this.startWall = header.wall;
+    if (this.session !== header.session) {
+      // Another run: its clock, its threads and its sequence numbers are its own.
+      this.session = header.session;
+      this.runs++;
+      this.offsetNs = (header.wall - this.startWall) * 1e6 - header.ts;
+      this.matcher = new SpanMatcher();
+      this.lastSeq = 0;
+    }
+    this.time(header.ts);
+  }
+
+  private feedSpan(m: SpanMessage) {
+    if (this.session === null) throw new Error('not a recording of SNFProfiler');
+    this.events++;
+    const span = this.matcher.feed(m);
+    if (!span) return;
+    this.spanStats.add(span);
+    const { cat, name, d } = span.begin;
+    const key = `${cat}\0${name}`;
+    let id = this.nameIds.get(key);
+    if (id === undefined) {
+      id = this.names.push({ cat, name }) - 1;
+      this.nameIds.set(key, id);
+    }
+    if (this.spans.count >= this.maxSpans) {
+      const old = Math.ceil(this.maxSpans / 10);
+      this.spans.dropFirst(old);
+      this.forgottenSpans += old;
+    }
+    this.time(m.ts);
+    this.spans.push(span.begin.ts + this.offsetNs, span.durationNs, id, this.thread(m.tid), d ?? 0);
+  }
+
+  private feedMarks(events: MarkMessage[]) {
+    for (const m of events) {
+      if (m.seq <= this.lastSeq) continue;
+      this.lastSeq = m.seq;
+      this.marks.push({ ...m, ts: this.time(m.ts), tid: this.thread(m.tid), seq: this.forgottenMarks + this.marks.length + 1 });
+    }
+    if (this.marks.length > MAX_MARKS * 1.1) {
+      const old = this.marks.length - MAX_MARKS;
+      this.marks.splice(0, old);
+      this.forgottenMarks += old;
+    }
+  }
+
+  private time(ts: number): number {
+    const t = ts + this.offsetNs;
+    if (t > this.endNs) this.endNs = t;
+    return t;
+  }
+
+  // The system reuses thread ids, so they only mean something within a run.
+  private thread(tid: number): number {
+    const key = `${this.session}:${tid}`;
+    let id = this.threadIds.get(key);
+    if (id === undefined) {
+      id = this.threadIds.size;
+      this.threadIds.set(key, id);
+    }
+    return id;
+  }
+}
+
+export async function loadRecording(
+  sources: RecordingSource[],
+  onProgress: (p: LoadProgress) => void = () => {},
+  signal?: AbortSignal,
+): Promise<Recording> {
+  // The names carry the start time; "-10" goes after "-9".
+  const files = [...sources].sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
+  const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
+  const recording = new Recording();
+  let doneBytes = 0;
+
+  for (const file of files) {
+    const counted = async function* () {
+      for await (const chunk of file.read()) {
+        signal?.throwIfAborted();
+        doneBytes += chunk.length;
+        onProgress({ file: file.name, doneBytes, totalBytes });
+        yield chunk;
+      }
+    };
+    let first = true;
+    for await (const line of lines(plain(counted()))) {
+      let message;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        if (first) throw new Error(`${file.name} is not a recording of SNFProfiler`);
+        continue;  // the end of a file still being written
+      }
+      if (first && message?.type !== 'recording') throw new Error(`${file.name} is not a recording of SNFProfiler`);
+      first = false;
+      recording.feed(message);
+    }
+  }
+  if (recording.runs === 0) throw new Error('The recording is empty');
+  recording.finish();
+  return recording;
+}
+
+async function* lines(chunks: AsyncIterable<Uint8Array>): AsyncIterable<string> {
+  const decoder = new TextDecoder();
+  let rest = '';
+  for await (const chunk of chunks) {
+    const parts = (rest + decoder.decode(chunk, { stream: true })).split('\n');
+    rest = parts.pop()!;
+    yield* parts;
+  }
+  if (rest) yield rest;
+}
+
+// Decompresses if the content is gzip, whatever the name says.
+async function* plain(chunks: AsyncIterable<Uint8Array>): AsyncIterable<Uint8Array> {
+  const input = chunks[Symbol.asyncIterator]();
+  const first = await input.next();
+  if (first.done) return;
+  if (first.value[0] !== 0x1f || first.value[1] !== 0x8b) {
+    yield first.value;
+    for (let next = await input.next(); !next.done; next = await input.next()) yield next.value;
+    return;
+  }
+
+  const gunzip = new DecompressionStream('gzip');
+  const writer = gunzip.writable.getWriter();
+  let inputError: unknown;
+  const feeding = (async () => {
+    try {
+      for (let next: IteratorResult<Uint8Array> = first; !next.done; next = await input.next())
+        await writer.write(next.value as Uint8Array<ArrayBuffer>);
+      // A file without its end (still being written, or after a crash) makes
+      // close() fail and discards what nobody has read yet: wait until it is read.
+      await writer.ready;
+    } catch (error) {
+      inputError = error;
+    }
+    await writer.close().catch(() => {});
+  })();
+  const reader = gunzip.readable.getReader();
+  try {
+    for (let next = await reader.read(); !next.done; next = await reader.read()) yield next.value;
+  } catch {
+    // Truncated: everything before was delivered.
+  }
+  await feeding;
+  if (inputError) throw inputError;
+}
+
+// ── Where recordings come from ───────────────────────────────────────────────
+
+export function fromFile(file: File): RecordingSource {
+  return {
+    name: file.name,
+    size: file.size,
+    async *read() {
+      const reader = file.stream().getReader();
+      for (let next = await reader.read(); !next.done; next = await reader.read()) yield next.value;
+    },
+  };
+}
+
+// The recordings of the application that serves this page, earlier runs included.
+export async function listServerRecordings(): Promise<RecordingSource[]> {
+  const response = await fetch('/recordings');
+  if (!response.ok) throw new Error(`The application answered ${response.status}`);
+  const { files } = await response.json() as { files: { name: string; size: number }[] };
+  return files.map(({ name, size }) => ({
+    name,
+    size,
+    async *read() {
+      for (let offset = 0; ;) {
+        const piece = await fetch(`/recordings/file?name=${encodeURIComponent(name)}&offset=${offset}`);
+        if (piece.status === 404) return;  // deleted meanwhile by the limits
+        if (!piece.ok) throw new Error(`Cannot read ${name}: ${piece.status}`);
+        const bytes = new Uint8Array(await piece.arrayBuffer());
+        if (bytes.length === 0) return;
+        offset += bytes.length;
+        yield bytes;
+      }
+    },
+  }));
+}
+
+// At most `max` samples of [from, to], keeping the peaks, plus the neighbours of
+// the range so that lines reach its borders.
+export function samplesIn<T extends { ts: number }>(
+  samples: T[], from: number, to: number, max: number, value: (s: T) => number,
+): T[] {
+  const lower = (ts: number) => {
+    let lo = 0, hi = samples.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (samples[mid].ts < ts) lo = mid + 1; else hi = mid; }
+    return lo;
+  };
+  const part = samples.slice(Math.max(0, lower(from) - 1), lower(to) + 1);
+  if (part.length <= max) return part;
+  const size = part.length / max;
+  return Array.from({ length: max }, (_, k) =>
+    part.slice(Math.floor(k * size), Math.floor((k + 1) * size)).reduce((a, b) => value(b) > value(a) ? b : a));
+}

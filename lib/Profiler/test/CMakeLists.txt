@@ -35,6 +35,10 @@ target_link_libraries(SNFProfilerTests
         GTest::gtest_main
 )
 target_include_directories(SNFProfilerTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../../test/support")
+if(ZLIB_FOUND)
+    target_link_libraries(SNFProfilerTests PRIVATE ZLIB::ZLIB)
+    target_compile_definitions(SNFProfilerTests PRIVATE SNF_PROFILER_HAS_ZLIB)
+endif()
 
 include(GoogleTest)
 gtest_discover_tests(SNFProfilerTests

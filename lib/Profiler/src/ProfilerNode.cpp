@@ -115,6 +115,7 @@ static ProfilerServer* g_profilerServer = nullptr;
 static SysMonitor*     g_sysMonitor     = nullptr;
 static uint16_t g_port = ProfilerServer::kDefaultPort;
 static RecordOptions g_recording;
+static uint64_t g_recordingSession = 0;  ///< Different in each run: joins the blocks of one.
 
 // What every file of a recording starts with. "wall" (ms since the epoch) and "ts"
 // (ns) are the same instant: they turn any other "ts" into a date.
@@ -122,13 +123,19 @@ static std::string recordingPrologue()
 {
     const auto wall =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch());
-    return R"({"type":"recording","version":1,"wall":)" + std::to_string(wall.count()) + R"(,"ts":)" +
-           std::to_string(now_ns()) + "}\n" + serializeThreadNames() + '\n';
+    return R"({"type":"recording","version":1,"session":)" + std::to_string(g_recordingSession) + R"(,"wall":)" +
+           std::to_string(wall.count()) + R"(,"ts":)" + std::to_string(now_ns()) + "}\n" + serializeThreadNames() +
+           '\n';
 }
+
+const RecordOptions& recordOptions() { return g_recording; }
 
 static std::unique_ptr<TraceRecorder> makeRecorder()
 {
     if (g_recording.path.empty()) return nullptr;
+    g_recordingSession = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch())
+            .count());
     return std::make_unique<TraceRecorder>(g_recording, recordingPrologue);
 }
 

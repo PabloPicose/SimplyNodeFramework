@@ -127,8 +127,12 @@ struct ScopeGuard {
  *
  *     SNF_PROFILER_RECORD("traces/trace.json", 50'000'000, std::chrono::hours(48), 2'000'000'000);
  *
- * A busy application can write hundreds of KB per second: set maxTotalBytes if the
- * disk is small.
+ * When SNFProfiler is built with zlib the files are gzip and their names end in
+ * ".gz"; the limits count bytes on disk. Open them with the "Recordings" button of
+ * the dashboard, or without any application with share/SNFProfiler/snf-profiler.html.
+ *
+ * A busy application can produce hundreds of KB per second before compression: set
+ * maxTotalBytes if the disk is small.
  */
 #define SNF_PROFILER_RECORD(...) ::snf::profiler::detail::setRecording(__VA_ARGS__)
 

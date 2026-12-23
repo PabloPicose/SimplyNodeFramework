@@ -1,6 +1,6 @@
 # TODO: SNFProfiler
 
-Estado: bloques 1 y 2 hechos.
+Estado: bloques 1, 2 y 5 hechos.
 
 ## Objetivo
 
@@ -13,6 +13,10 @@ Que cualquier aplicación pueda enlazar `SNFProfiler`, abrir el dashboard y ente
 - Lo que se configura (`SNF_PROFILER_SET_PORT`, `SNF_PROFILER_RECORD`) va antes de crear la `Application`.
 - Las marcas (`TRACE_MARK`) y los logs van en un buffer aparte del de spans: llevan texto propio y son pocos. El dashboard los conserva más tiempo que los spans.
 - Grabación con límites: bloques con la hora de inicio en el nombre, que nunca se renombran. Cada uno empieza con su cabecera y los nombres de hilo, y no se parte ninguna línea, así que se lee por separado.
+- Si CMake encuentra zlib, las grabaciones se comprimen (`.gz`) mientras se escriben, y se vuelcan a disco cada 100 ms: tras una caída se puede leer lo grabado. Los límites de tamaño cuentan bytes en disco. Sin zlib se graba en texto.
+- El dashboard es un único HTML sin archivos externos, para poder abrirlo desde disco y cargar grabaciones sin ninguna aplicación en marcha. Se instala en `share/SNFProfiler/snf-profiler.html`.
+- La aplicación solo sirve los archivos de su propia grabación (`/recordings`), en trozos de 1 MB porque se leen en su hilo principal.
+- Exportar a Perfetto queda descartado por ahora: no interesa.
 - Los logs llegan por un `LogSink`, así que respetan el nivel configurado en `Logger`.
 
 ## Bloque 1: medir sin molestar y ver qué ocurrió
@@ -51,5 +55,5 @@ Que cualquier aplicación pueda enlazar `SNFProfiler`, abrir el dashboard y ente
 ## Bloque 5: análisis posterior
 
 - [x] Grabar en disco sin dashboard, en bloques, con límite de tamaño por archivo, antigüedad y tamaño total. Incluye muestras de sistema y eventos perdidos.
-- [ ] Abrir una grabación (uno o varios bloques) en el dashboard.
-- [ ] Exportar una grabación a formato Chrome Trace, para abrirla en Perfetto.
+- [x] Comprimir las grabaciones con zlib, si está disponible.
+- [x] Abrir grabaciones en el dashboard: las de la aplicación, también de ejecuciones anteriores, y archivos sueltos.

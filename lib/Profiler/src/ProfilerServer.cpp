@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <utility>
 
@@ -12,6 +13,7 @@
 #include "Profiler/Serialization.h"
 #include "SNFNetwork/HostAddress.h"
 #include "SNFWebSocket/WebSocket.h"
+#include "TraceRecorder.h"
 
 namespace snf::profiler {
 
@@ -35,6 +37,40 @@ void serveDashboard(snf::HttpServer& http)
     }
 }
 
+// The handlers run in the thread of the application: read little at a time.
+constexpr std::size_t kMaxRecordingPiece = 1024 * 1024;
+
+// GET /recordings                          {"files":[{"name":"..","size":N},..]}, oldest first
+// GET /recordings/file?name=..&offset=N    up to 1 MB of that file, empty at the end
+void serveRecordings(snf::HttpServer& http)
+{
+    http.get("/recordings", [](const snf::HttpRequest&) {
+        std::string json = R"({"files":[)";
+        bool first = true;
+        for (const detail::RecordingFile& file : detail::listRecording(detail::recordOptions())) {
+            if (! first) json += ',';
+            first = false;
+            json += R"({"name":)";
+            detail::appendJsonText(json, file.name);
+            json += R"(,"size":)" + std::to_string(file.size) + '}';
+        }
+        snf::HttpResponse response;
+        response.json(json + "]}");
+        response.header("Cache-Control", "no-store");
+        return response;
+    });
+    http.get("/recordings/file", [](const snf::HttpRequest& request) {
+        const uint64_t offset = std::strtoull(request.getQueryParam("offset").c_str(), nullptr, 10);
+        snf::HttpResponse response;
+        if (! detail::readRecording(
+                detail::recordOptions(), request.getQueryParam("name"), offset, kMaxRecordingPiece, response.body))
+            return snf::HttpResponse::notFound();
+        response.header("Content-Type", "application/octet-stream");
+        response.header("Cache-Control", "no-store");
+        return response;
+    });
+}
+
 }  // namespace
 
 ProfilerServer::ProfilerServer(ProfilerNode* profilerNode, SysMonitor* sysMonitor, snf::Node* parent, uint16_t port)
@@ -45,6 +81,7 @@ ProfilerServer::ProfilerServer(ProfilerNode* profilerNode, SysMonitor* sysMonito
 
     m_httpServer = new snf::HttpServer(this);
     serveDashboard(*m_httpServer);
+    serveRecordings(*m_httpServer);
     m_httpServer->upgrade("/ws", [this](snf::TcpSocket* socket, std::string alreadyRead) {
         m_wsServer->handleUpgrade(socket, std::move(alreadyRead));
     });

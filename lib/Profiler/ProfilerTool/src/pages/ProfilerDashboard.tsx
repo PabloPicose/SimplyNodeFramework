@@ -1,5 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { useProfilerSocket } from '../hooks/useProfilerSocket';
+import { HAS_SERVER, useProfilerSocket } from '../hooks/useProfilerSocket';
+import { filterMarks } from '../markUtils';
+import type { Recording } from '../recording';
+import { RecordingView } from './RecordingView';
+import { RecordingPicker } from '../components/RecordingPicker';
+import { Button, Section } from '../components/Section';
 import { buildSpans } from '../spanUtils';
 import type { CompleteSpan } from '../spanUtils';
 import type { MarkMessage } from '../hooks/useProfilerSocket';
@@ -24,12 +29,12 @@ export const ProfilerDashboard: React.FC = () => {
   const completeSpans = useMemo(() => buildSpans(spans), [spans]);
 
   // The filter applies to the list and to the dots of both graphs.
-  const visibleMarks = useMemo(() => {
-    const needle = filter.trim().toLowerCase();
-    return marks.filter(m =>
-      (showLogs || m.kind === 'mark') &&
-      (!needle || m.text.toLowerCase().includes(needle) || m.cat.toLowerCase().includes(needle)));
-  }, [marks, filter, showLogs]);
+  const visibleMarks = useMemo(() => filterMarks(marks, filter, showLogs), [marks, filter, showLogs]);
+
+  // Recordings: null while watching live.
+  const [recording, setRecording] = useState<Recording | null>(null);
+  const [recordingId, setRecordingId] = useState(0);  // a new one starts with a new view
+  const [picking, setPicking] = useState(!HAS_SERVER);
 
   return (
     <ThreadNames.Provider value={threadNames}>
@@ -43,28 +48,26 @@ export const ProfilerDashboard: React.FC = () => {
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
         <h1 style={{ margin: 0, fontSize: 18, color: '#e2e8f0' }}>SNF Profiler</h1>
-        <span style={{
-          padding: '2px 10px',
-          borderRadius: 12,
-          fontSize: 12,
-          background: connected ? '#064e3b' : '#7f1d1d',
-          color:      connected ? '#34d399'  : '#fca5a5',
-          border: `1px solid ${connected ? '#34d399' : '#f87171'}`,
-        }}>
-          {connected ? 'connected' : 'reconnecting…'}
-        </span>
-        <button
-          onClick={() => setPaused(p => !p)}
-          style={{
-            padding: '2px 12px', borderRadius: 12, fontSize: 12, fontFamily: 'inherit', cursor: 'pointer',
-            background: paused ? '#78350f' : '#1e293b',
-            color:      paused ? '#fbbf24' : '#e2e8f0',
-            border: `1px solid ${paused ? '#fbbf24' : '#334155'}`,
-          }}
-        >
-          {paused ? 'Resume' : 'Pause'}
-        </button>
-        {droppedEvents > 0 && (
+        {recording === null && HAS_SERVER && (
+          <>
+            <span style={{
+              padding: '2px 10px',
+              borderRadius: 12,
+              fontSize: 12,
+              background: connected ? '#064e3b' : '#7f1d1d',
+              color:      connected ? '#34d399'  : '#fca5a5',
+              border: `1px solid ${connected ? '#34d399' : '#f87171'}`,
+            }}>
+              {connected ? 'connected' : 'reconnecting…'}
+            </span>
+            <Button active={paused} onClick={() => setPaused(p => !p)}>{paused ? 'Resume' : 'Pause'}</Button>
+          </>
+        )}
+        <Button active={picking} onClick={() => setPicking(p => !p)}>Recordings</Button>
+        {recording !== null && HAS_SERVER && (
+          <Button onClick={() => { setRecording(null); setPicking(false); }}>Back to live</Button>
+        )}
+        {recording === null && droppedEvents > 0 && (
           <span title="Events lost because a thread's ring buffer was full"
                 style={{ fontSize: 12, color: '#fbbf24' }}>
             {droppedEvents.toLocaleString()} events dropped
@@ -72,14 +75,21 @@ export const ProfilerDashboard: React.FC = () => {
         )}
       </div>
 
-      {/* Main layout: scrollable content + sticky side panel */}
+      {picking && (
+        <RecordingPicker hasServer={HAS_SERVER} onLoaded={r => {
+          setRecording(r);
+          setRecordingId(id => id + 1);
+          setPicking(false);
+        }} />
+      )}
+      {recording !== null && <RecordingView key={recordingId} recording={recording} />}
+
+      {recording === null && HAS_SERVER && (
       <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start' }}>
         <div style={{ flex: 1, minWidth: 0 }}>
 
           {/* Trace Timeline */}
-          <section style={{ marginBottom: 20 }}>
-            <h2 style={{ fontSize: 13, color: '#94a3b8', margin: '0 0 6px' }}>Trace Timeline</h2>
-            <div style={{ background: '#0f172a', borderRadius: 6, padding: 8, overflowX: 'auto' }}>
+          <Section title="Trace Timeline" scrollX>
               <TraceTimeline
                 completeSpans={completeSpans}
                 selectedSpan={selectedSpan}
@@ -88,21 +98,15 @@ export const ProfilerDashboard: React.FC = () => {
                 selectedMark={selectedMark}
                 onSelectMark={setSelectedMark}
               />
-            </div>
-          </section>
+          </Section>
 
           {/* Statistics */}
-          <section style={{ marginBottom: 20 }}>
-            <h2 style={{ fontSize: 13, color: '#94a3b8', margin: '0 0 6px' }}>Statistics</h2>
-            <div style={{ background: '#0f172a', borderRadius: 6, padding: 8 }}>
+          <Section title="Statistics">
               <StatsPanel stats={stats} onReset={resetStats} />
-            </div>
-          </section>
+          </Section>
 
           {/* Marks and logs */}
-          <section style={{ marginBottom: 20 }}>
-            <h2 style={{ fontSize: 13, color: '#94a3b8', margin: '0 0 6px' }}>Events</h2>
-            <div style={{ background: '#0f172a', borderRadius: 6, padding: 8 }}>
+          <Section title="Events">
               <EventsPanel
                 marks={visibleMarks}
                 total={marks.length}
@@ -113,29 +117,22 @@ export const ProfilerDashboard: React.FC = () => {
                 selected={selectedMark}
                 onSelect={setSelectedMark}
               />
-            </div>
-          </section>
+          </Section>
 
           {/* Memory + Sys side by side */}
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-            <section style={{ flex: '1 1 460px' }}>
-              <h2 style={{ fontSize: 13, color: '#94a3b8', margin: '0 0 6px' }}>Memory</h2>
-              <div style={{ background: '#0f172a', borderRadius: 6, padding: 8 }}>
+            <Section title="Memory" flex="1 1 460px">
                 <MemoryGraph
                   samples={memSamples}
                   marks={visibleMarks}
                   selectedMark={selectedMark}
                   onSelectMark={setSelectedMark}
                 />
-              </div>
-            </section>
+          </Section>
 
-            <section style={{ flex: '1 1 360px' }}>
-              <h2 style={{ fontSize: 13, color: '#94a3b8', margin: '0 0 6px' }}>System</h2>
-              <div style={{ background: '#0f172a', borderRadius: 6, padding: 8 }}>
+            <Section title="System" flex="1 1 360px">
                 <SysMonitor samples={sysSamples} />
-              </div>
-            </section>
+          </Section>
           </div>
         </div>
 
@@ -151,6 +148,7 @@ export const ProfilerDashboard: React.FC = () => {
           </div>
         )}
       </div>
+      )}
     </div>
     </ThreadNames.Provider>
   );

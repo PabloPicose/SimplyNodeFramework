@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import type { MarkMessage } from '../hooks/useProfilerSocket';
 import { markColor, wallTime } from '../markUtils';
 import { useThreadLabel } from '../threads';
@@ -14,14 +14,15 @@ interface Props {
   onSelect: (m: MarkMessage | null) => void;
 }
 
-const MAX_ROWS = 200;
+const ROWS_STEP = 200;
 
 // TRACE_MARK events and log messages, newest first.
 export const EventsPanel: React.FC<Props> = ({
   marks, total, filter, onFilter, showLogs, onShowLogs, selected, onSelect,
 }) => {
   const threadLabel = useThreadLabel();
-  const rows = useMemo(() => marks.slice(-MAX_ROWS).reverse(), [marks]);
+  const [limit, setLimit] = useState(ROWS_STEP);
+  const rows = useMemo(() => marks.slice(-limit).reverse(), [marks, limit]);
 
   return (
     <div style={{ fontFamily: 'monospace', fontSize: 12, textAlign: 'left' }}>
@@ -60,6 +61,11 @@ export const EventsPanel: React.FC<Props> = ({
             <span style={{ color: '#e2e8f0', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{m.text}</span>
           </div>
         ))}
+        {marks.length > limit && (
+          <button onClick={() => setLimit(n => n + ROWS_STEP)} style={{
+            background: 'none', border: 'none', color: '#38bdf8', font: 'inherit', cursor: 'pointer', padding: 6,
+          }}>Show {ROWS_STEP} earlier</button>
+        )}
       </div>
     </div>
   );

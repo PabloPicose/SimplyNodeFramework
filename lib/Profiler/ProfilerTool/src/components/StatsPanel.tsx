@@ -4,7 +4,7 @@ import { fmtNs, spanColor } from '../spanUtils';
 
 interface Props {
   stats: SpanStat[];
-  onReset: () => void;
+  onReset?: () => void;   // live only
 }
 
 type Column = 'name' | 'cat' | 'calls' | 'totalNs' | 'selfNs' | 'avgNs' | 'p99Ns' | 'maxNs';
@@ -41,11 +41,11 @@ export const StatsPanel: React.FC<Props> = ({ stats, onReset }) => {
   return (
     <div style={{ fontFamily: 'monospace', fontSize: 12, textAlign: 'left' }}>
       <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 6, color: '#94a3b8' }}>
-        <span>{stats.length} spans since the dashboard connected</span>
-        <button onClick={onReset} style={{
+        <span>{stats.length} spans {onReset ? 'since the dashboard connected' : 'in the whole recording'}</span>
+        {onReset && <button onClick={onReset} style={{
           background: '#1e293b', color: '#e2e8f0', border: '1px solid #334155',
           borderRadius: 4, padding: '2px 10px', font: 'inherit', cursor: 'pointer',
-        }}>Reset</button>
+        }}>Reset</button>}
       </div>
       <div style={{ maxHeight: 240, overflow: 'auto' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse' }}>
