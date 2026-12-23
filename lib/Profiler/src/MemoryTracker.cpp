@@ -43,6 +43,7 @@ std::atomic<size_t> g_peakBytes{0};
 // Trivially destructible on purpose: no TLS destructor to register from
 // inside operator new.
 thread_local int t_slot = -1;
+thread_local int t_uncounted = 0;  // how many MemoryTracker::Uncounted
 
 Slot& mySlot() {
     if (t_slot < 0)
@@ -108,6 +109,9 @@ void MemoryTracker::disable() {
     g_session.store(0, std::memory_order_release);
 }
 
+MemoryTracker::Uncounted::Uncounted() { ++t_uncounted; }
+MemoryTracker::Uncounted::~Uncounted() { --t_uncounted; }
+
 bool MemoryTracker::isEnabled() {
     return g_session.load(std::memory_order_acquire) != 0;
 }
@@ -131,7 +135,8 @@ void* trackedAlloc(size_t size) noexcept {
     auto* header = static_cast<BlockHeader*>(std::malloc(sizeof(BlockHeader) + size));
     if (!header) return nullptr;
     header->size     = size;
-    header->session  = g_session.load(std::memory_order_acquire);
+    // 0 also makes trackedFree() ignore it, whoever frees it and whenever.
+    header->session = t_uncounted > 0 ? 0 : g_session.load(std::memory_order_acquire);
     header->reserved = 0;
     if (header->session != 0) accountAlloc(size);
     return header + 1;

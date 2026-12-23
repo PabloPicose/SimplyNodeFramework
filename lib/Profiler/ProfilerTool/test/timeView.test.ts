@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { clampWindow, findPeak, rulerTicks, shortTime, zoomed } from '../src/timeView.ts';
+import { clampWindow, findPeak, moveAlong, rulerTicks, shortTime, zoomed } from '../src/timeView.ts';
 
 const limits = { from: 1e9, to: 11e9 };
 
@@ -29,4 +29,14 @@ test('the peak is where it grew for the last time', () => {
 test('a peak before the first sample has no known moment', () => {
   assert.equal(findPeak([mem(1, 10, 500), mem(2, 10, 500)])!.known, false);
   assert.equal(findPeak([]), null);
+});
+
+test('moving a graph moves the other, and the narrow one stays inside the wide one', () => {
+  const w = (from: number, to: number) => ({ from, to });
+  assert.deepEqual(moveAlong(w(70, 100), w(95, 100), w(85, 90)), w(60, 90));
+  assert.deepEqual(moveAlong(w(95, 100), w(70, 100), w(60, 90)), w(85, 90));
+  // The wide one was at its limit and could not move as much.
+  assert.deepEqual(moveAlong(w(0, 30), w(5, 10), w(50, 55)), w(45, 75));
+  assert.deepEqual(moveAlong(w(0, 30), w(20, 25), w(28, 33)), w(8, 38));
+  assert.deepEqual(moveAlong(w(0, 5), w(10, 40), w(20, 50)), w(20, 25));
 });

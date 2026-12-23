@@ -79,7 +79,7 @@ export interface UseProfilerSocketResult {
 }
 
 const MAX_SPANS   = 40000;
-const MAX_MEM     = 3000;  // 5 minutes
+const MAX_MEM     = 36000;  // 1 hour
 const MAX_SYS     = 120;   // 1 minute
 const MAX_MARKS   = 1000;
 // Same host and port that served the page (with `npm run dev`, Vite proxies /ws).
@@ -117,6 +117,7 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
   const sysBuf  = useRef<SysMessage[]>([]);
   const markBuf = useRef<MarkMessage[]>([]);
   const lastSeq = useRef(0);
+  const lastMemTs = useRef(0);
   const session = useRef(0);
   const sessionChanged = useRef(false);
   const statsRef = useRef(new SpanStats());
@@ -126,6 +127,14 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
 
   const connect = useCallback(() => {
     if (!mounted.current) return;
+    const addMemory = (samples: MemMessage[]) => {
+      for (const s of samples) {
+        if (s.ts <= lastMemTs.current) continue;  // known already
+        lastMemTs.current = s.ts;
+        memBuf.current.push(s);
+      }
+      trim(memBuf.current, MAX_MEM);
+    };
     const ws = new WebSocket(WS_URL);
     wsRef.current = ws;
 
@@ -146,6 +155,7 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
             for (const buffer of [spanBuf, markBuf, memBuf, sysBuf]) buffer.current.length = 0;
             droppedBuf.current = 0;
             lastSeq.current = 0;
+            lastMemTs.current = 0;
             namesBuf.current = null;
             statsRef.current = new SpanStats();
             sessionChanged.current = true;
@@ -173,9 +183,12 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
           trim(markBuf.current, MAX_MARKS);
           droppedBuf.current += batch.dropped ?? 0;
         }
+        else if (msg.type === 'memhist') {
+          // What happened before connecting, or while disconnected.
+          addMemory((msg as unknown as { samples: MemMessage[] }).samples);
+        }
         else if (msg.type === 'mem') {
-          memBuf.current.push(msg as MemMessage);
-          trim(memBuf.current, MAX_MEM);
+          addMemory([msg as MemMessage]);
         }
         else if (msg.type === 'sys') {
           sysBuf.current.push(msg as SysMessage);

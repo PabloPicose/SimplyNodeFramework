@@ -150,6 +150,11 @@ export const MemoryGraph: React.FC<Props> = ({
                     fill="#fca5a5" fontSize={12}>▼ peak {fmtBytes(peak!.bytes)}</text>
                 </g>
               )}
+              {!highest && (
+                <text x={LABEL_W + plotW / 2} y={TOP + PLOT_H / 2} textAnchor="middle" fill="#64748b" fontSize={12}>
+                  No memory data of this moment: the application remembers the last 10 minutes before the page was opened
+                </text>
+              )}
               {highest && (
                 <g style={{ pointerEvents: 'none' }}>
                   <circle cx={xOf(highest.ts)} cy={yOf(highest.bytes)} r={3} fill="#fff" />

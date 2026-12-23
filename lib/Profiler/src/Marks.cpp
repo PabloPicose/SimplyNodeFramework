@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "Profiler/Macros.h"
+#include "Profiler/MemoryTracker.h"
 #include "SNFCore/Application.h"
 #include "SNFCore/LogMessage.h"
 #include "SNFCore/LogSink.h"
@@ -55,6 +56,7 @@ class ProfilerLogSink : public LogSink
 public:
     void consume(const LogMessage& message) override
     {
+        const MemoryTracker::Uncounted uncounted;
         // The message was written a moment ago in another thread, and only has
         // wall-clock time: subtract its age from the clock of the trace.
         const auto age =
@@ -81,12 +83,14 @@ std::shared_ptr<ProfilerLogSink> g_logSink;
 
 void pushMark(const char* category, std::string text)
 {
+    // The marks kept would look like memory that the application never returns.
+    const MemoryTracker::Uncounted uncounted;
     Mark mark;
     mark.timestamp_ns = now_ns();
     mark.wall_ms = toWallMs(std::chrono::system_clock::now());
     mark.thread_id = tid();
     mark.category = category ? category : "";
-    mark.text = std::move(text);
+    mark.text.assign(text);  // a copy: `text` was allocated by the application, and is counted
     addMark(std::move(mark));
 }
 

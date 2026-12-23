@@ -2,6 +2,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -56,13 +57,26 @@ public:
     void addConsumer() { m_consumers.fetch_add(1, std::memory_order_relaxed); }
     void removeConsumer() { m_consumers.fetch_sub(1, std::memory_order_relaxed); }
 
+    /// The heap usage of the last ten minutes as a "memhist" message, for who
+    /// connects later. Thread-safe.
+    std::string memoryHistory() const;
+
     /// Pre-serialized JSON messages consumed by ProfilerServer.
     snf::Signal<std::string> broadcastMessage;
 
 private:
     void publish(const std::string& message);
+    void rememberMemory(const MemSnapshot& snapshot, uint64_t ts_ns);
+
+    struct MemPoint {
+        uint64_t ts_ns;
+        MemSnapshot snapshot;
+    };
 
     std::atomic<int> m_consumers{0};
+    mutable std::mutex m_historyMutex;
+    std::vector<MemPoint> m_history;   ///< Circular. Reserved at once.
+    size_t m_historyNext = 0;          ///< The oldest, once it is full.
     std::vector<TraceEvent> m_events;  ///< Reused drain buffer.
     std::unique_ptr<detail::TraceRecorder> m_recorder;  ///< Null when not recording.
 };

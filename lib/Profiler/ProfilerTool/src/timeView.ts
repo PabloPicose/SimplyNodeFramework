@@ -29,6 +29,19 @@ export function centered(ts: number, width: number): TimeWindow {
   return { from: ts - width / 2, to: ts + width / 2 };
 }
 
+// The window of a graph, after that of the other one goes from `before` to `after`:
+// it moves as much, and the narrower one stays inside the wider one.
+export function moveAlong(view: TimeWindow, before: TimeWindow, after: TimeWindow): TimeWindow {
+  const move = (after.from + after.to - before.from - before.to) / 2;
+  const from = view.from + move, to = view.to + move;
+  // Room at each side: of `after` inside the view, or of the view inside `after`.
+  const [a, b] = [after.from - from, after.to - to];
+  const fix = to - from >= after.to - after.from
+    ? Math.min(a, 0) + Math.max(b, 0)
+    : Math.max(a, 0) + Math.min(b, 0);
+  return { from: from + fix, to: to + fix };
+}
+
 // A span with room at both sides to see what was going on.
 export function around(s: { beginNs: number; endNs: number }): TimeWindow {
   return centered((s.beginNs + s.endNs) / 2, Math.max((s.endNs - s.beginNs) * 4, MIN_WIDTH));

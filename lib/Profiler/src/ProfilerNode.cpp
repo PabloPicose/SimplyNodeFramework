@@ -18,12 +18,19 @@
 
 namespace snf::profiler {
 
+// Ten minutes.
+static constexpr size_t kMemoryHistory = 600'000 / PROFILER_FLUSH_INTERVAL_MS;
+
 ProfilerNode::ProfilerNode(snf::Node* parent) : ProfilerNode(parent, nullptr) {}
 
 ProfilerNode::ProfilerNode(snf::Node* parent, std::unique_ptr<detail::TraceRecorder> recorder)
     : snf::Node(parent), m_recorder(std::move(recorder))
 {
     auto* timer = new snf::Timer(this);
+    {
+        const MemoryTracker::Uncounted uncounted;
+        m_history.reserve(kMemoryHistory);
+    }
     timer->timeout.connect([this]() { drainAndProcess(); });
     timer->start(std::chrono::milliseconds(PROFILER_FLUSH_INTERVAL_MS));
     // Placement only: if no worker is available the node keeps working on its current thread.
@@ -46,7 +53,37 @@ void ProfilerNode::publish(const std::string& message)
     if (m_consumers.load(std::memory_order_relaxed) > 0) broadcastMessage.emit(message);
 }
 
+void ProfilerNode::rememberMemory(const MemSnapshot& snapshot, uint64_t ts_ns)
+{
+    std::lock_guard<std::mutex> lock(m_historyMutex);
+    if (m_history.size() < kMemoryHistory) {
+        m_history.push_back({ts_ns, snapshot});
+        return;
+    }
+    m_history[m_historyNext] = {ts_ns, snapshot};
+    m_historyNext = (m_historyNext + 1) % kMemoryHistory;
+}
+
+std::string ProfilerNode::memoryHistory() const
+{
+    std::vector<MemPoint> points;
+    {
+        std::lock_guard<std::mutex> lock(m_historyMutex);
+        points.reserve(m_history.size());
+        const auto oldest = m_history.begin() + static_cast<std::ptrdiff_t>(m_historyNext);
+        points.insert(points.end(), oldest, m_history.end());
+        points.insert(points.end(), m_history.begin(), oldest);
+    }
+    std::string out = R"({"type":"memhist","samples":[)";
+    for (size_t i = 0; i < points.size(); ++i) {
+        if (i != 0) out += ',';
+        out += detail::serializeMemSnapshot(points[i].snapshot, points[i].ts_ns);
+    }
+    return out + "]}";
+}
+
 void ProfilerNode::drainAndProcess() {
+    const MemoryTracker::Uncounted uncounted;
     // One message per batch, not per event: each message is a task on the
     // server's EventLoop and a WebSocket frame, and every loop wake-up is
     // itself traced.
@@ -57,6 +94,12 @@ void ProfilerNode::drainAndProcess() {
     uint64_t dropped = TraceBuffer::takeDroppedAll();
     std::vector<detail::Mark> marks;
     const uint64_t droppedMarks = detail::drainMarks(marks);
+
+    const uint64_t ts_ns = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+    const MemSnapshot memory = MemoryTracker::snapshot();
+    rememberMemory(memory, ts_ns);
 
     // Nobody is looking: the buffers had to be emptied, but serializing would
     // only disturb the application being measured.
@@ -94,10 +137,7 @@ void ProfilerNode::drainAndProcess() {
     }
 
     // Sent on every tick, even without events, so the memory graph keeps moving.
-    const uint64_t ts_ns = static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count());
-    std::string memJson = detail::serializeMemSnapshot(MemoryTracker::snapshot(), ts_ns);
+    std::string memJson = detail::serializeMemSnapshot(memory, ts_ns);
     if (recording) {
         m_recorder->write(memJson);
         m_recorder->flush();

@@ -3,7 +3,8 @@ import { HAS_SERVER, useProfilerSocket } from '../hooks/useProfilerSocket';
 import { useLiveTime } from '../hooks/useTimeControl';
 import { SlowestCalls } from '../components/SlowestCalls';
 import { useSlowest } from '../hooks/useSlowest';
-import { around, centered } from '../timeView';
+import { around, centered, clampWindow, moveAlong } from '../timeView';
+import type { TimeControl, TimeWindow } from '../timeView';
 import { TimeControls } from '../components/TimeControls';
 import { HELP } from '../help';
 import { Help, Tooltips } from '../components/Tooltips';
@@ -47,16 +48,24 @@ export const ProfilerDashboard: React.FC = () => {
     return to > from ? { from, to } : { from: 0, to: 1 };
   }, [completeSpans, marks, memSamples]);
   const pause = () => setPaused(true);
-  const timeline = useLiveTime(5e9, limits, paused, pause);
-  const memoryTime = useLiveTime(30e9, limits, paused, pause);
+  const timelineOwn = useLiveTime(5e9, limits, paused, pause);
+  const memoryOwn = useLiveTime(30e9, limits, paused, pause);
+  // Moving one graph moves the other.
+  const link = (own: TimeControl, other: TimeControl) => ({
+    ...own,
+    setView: (w: TimeWindow) => {
+      own.setView(w);
+      other.setView(moveAlong(other.view, own.view, clampWindow(w, limits)));
+    },
+  });
+  const timeline = link(timelineOwn, memoryOwn);
+  const memoryTime = link(memoryOwn, timelineOwn);
   const togglePause = () => {
-    if (paused) { timeline.follow(); memoryTime.follow(); }
+    if (paused) { timelineOwn.follow(); memoryOwn.follow(); }
     setPaused(!paused);
   };
   const goTo = (ts: number) => {
     timeline.setView(centered(ts, timeline.view.to - timeline.view.from));
-    memoryTime.setView(ts >= memoryTime.view.from && ts <= memoryTime.view.to
-      ? memoryTime.view : centered(ts, memoryTime.view.to - memoryTime.view.from));
   };
   const goToMark = (m: MarkMessage | null) => {
     setSelectedMark(m);
@@ -65,7 +74,6 @@ export const ProfilerDashboard: React.FC = () => {
 
   const slowest = useSlowest(of => slowestSpans(completeSpans, of), s => {
     setSelectedSpan(s);
-    goTo((s.beginNs + s.endNs) / 2);
     timeline.setView(around(s));
   });
 

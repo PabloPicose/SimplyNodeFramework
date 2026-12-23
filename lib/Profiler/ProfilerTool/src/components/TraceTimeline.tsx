@@ -90,6 +90,10 @@ export const TraceTimeline: React.FC<Props> = ({
     return result;
   }, [spans, threads, view.from, view.to, viewWidth, plotW]);
 
+  // Marks and memory go further back than the bars.
+  const missing = spans.length > 0 && spans.every(s => s.beginNs > view.to)
+    ? 'The bars of this moment are not here: the application only sends them while the page is open. SNF_PROFILER_RECORD keeps them all'
+    : 'Nothing measured here';
   const ticks = rulerTicks(viewWidth, plotW);
   const selectedKey = selectedSpan ? spanKey(selectedSpan) : null;
   const visibleMarks = marks.filter(m => m.ts >= view.from && m.ts <= view.to);
@@ -156,7 +160,7 @@ export const TraceTimeline: React.FC<Props> = ({
               ))}
               {bars.length === 0 && (
                 <text x={LABEL_W + plotW / 2} y={contentH / 2 + 4} textAnchor="middle" fill="#64748b" fontSize={12}>
-                  This page has no measurements of this moment
+                  {missing}
                 </text>
               )}
             </svg>

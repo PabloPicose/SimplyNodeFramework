@@ -40,6 +40,21 @@ public:
     /// Returns the current session's counters, or zeros when disabled.
     static MemSnapshot snapshot();
 
+    /**
+     * @brief While one exists, what its thread allocates is not counted.
+     *
+     * For the profiler itself: sending the dashboard to a browser takes more memory
+     * than many applications, and it would show as a peak of theirs.
+     */
+    class Uncounted
+    {
+    public:
+        Uncounted();
+        ~Uncounted();
+        Uncounted(const Uncounted&) = delete;
+        Uncounted& operator=(const Uncounted&) = delete;
+    };
+
 private:
     MemoryTracker() = delete;
 };

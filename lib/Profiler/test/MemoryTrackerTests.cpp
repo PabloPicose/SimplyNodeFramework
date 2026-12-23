@@ -3,12 +3,14 @@
 
 #include <gtest/gtest.h>
 
-#include "Profiler/MemoryTracker.h"
-
 #include <cstdlib>
 #include <memory>
+#include <string>
 #include <thread>
 #include <vector>
+
+#include "Profiler/Macros.h"
+#include "Profiler/MemoryTracker.h"
 
 using namespace snf::profiler;
 
@@ -224,6 +226,39 @@ TEST(MemoryTrackerSessions, ConcurrentAllocationsBalance)
     EXPECT_EQ(after.live_bytes, base.live_bytes);
     EXPECT_EQ(after.live_count, base.live_count);
     EXPECT_GE(after.peak_bytes, after.live_bytes);
+}
+
+// They are kept for whoever opens the dashboard later: it is not a leak of the application.
+TEST(MemoryTrackerTest, MarksDoNotLookLikeALeak)
+{
+    MemoryTracker::enable();
+    const size_t before = MemoryTracker::snapshot().live_bytes;
+    for (int i = 0; i < 500; ++i)
+        TRACE_MARK("test", "a text long enough to need memory of its own " + std::to_string(i));
+    EXPECT_EQ(MemoryTracker::snapshot().live_bytes, before);
+    MemoryTracker::disable();
+}
+
+// What the profiler allocates for itself is not of the application.
+TEST(MemoryTrackerTest, UncountedAllocationsNeverShow)
+{
+    MemoryTracker::enable();
+    const MemSnapshot before = MemoryTracker::snapshot();
+    void* block = nullptr;
+    {
+        const MemoryTracker::Uncounted uncounted;
+        block = ::operator new(10'000'000);
+    }
+    EXPECT_EQ(MemoryTracker::snapshot().live_bytes, before.live_bytes);
+    ::operator delete(block);
+    const MemSnapshot after = MemoryTracker::snapshot();
+    EXPECT_EQ(after.live_bytes, before.live_bytes);
+    EXPECT_LT(after.peak_bytes, before.peak_bytes + 1'000'000);
+
+    block = ::operator new(1'000);  // and counting goes on
+    EXPECT_EQ(MemoryTracker::snapshot().live_bytes, before.live_bytes + 1'000);
+    ::operator delete(block);
+    MemoryTracker::disable();
 }
 
 } // namespace

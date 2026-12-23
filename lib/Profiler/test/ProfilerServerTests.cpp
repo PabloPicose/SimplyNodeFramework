@@ -209,6 +209,38 @@ TEST_F(ProfilerServerFixture, LateClientReceivesEarlierMarksAndThreadNames)
     EXPECT_NE(threads->find("\"task-1\""), std::string::npos) << *threads;
 }
 
+// The memory graph shows also what happened before the page was opened.
+TEST_F(ProfilerServerFixture, LateClientReceivesEarlierMemory)
+{
+    std::atomic<bool> never{false};
+    runUntil(never, 600ms);
+    const uint64_t connectedAt = snf::profiler::detail::now_ns();
+
+    auto history = std::make_shared<std::string>();
+    auto done = std::make_shared<std::atomic<bool>>(false);
+    auto* client = new WebSocket();
+    m_clients.push_back(client);
+    auto conn = client->textMessageReceived.connect([=](const std::string& msg) {
+        if (msg.find("\"type\":\"memhist\"") == std::string::npos) return;
+        *history = msg;
+        done->store(true);
+    });
+    client->connectToHost(HostAddress::LocalHost, snf::profiler::detail::profilerServer()->port(), "/ws");
+    runUntil(*done, 2s);
+    conn.disconnect();
+
+    int earlier = 0;
+    uint64_t last = 0;
+    const std::string key = "\"ts\":";
+    for (size_t pos = history->find(key); pos != std::string::npos; pos = history->find(key, pos + 1)) {
+        const uint64_t ts = std::stoull(history->substr(pos + key.size()));
+        EXPECT_GT(ts, last);
+        last = ts;
+        if (ts < connectedAt) ++earlier;
+    }
+    EXPECT_GE(earlier, 3) << *history;
+}
+
 TEST(ProfilerPort, SetPortBeforeApplicationChoosesTheDashboardPort)
 {
     // A port that was free a moment ago.
