@@ -1628,11 +1628,20 @@ namespace {
 constexpr int AccessDenied = 1045;        // ER_ACCESS_DENIED_ERROR
 constexpr int SslConnectionError = 2026;  // CR_SSL_CONNECTION_ERROR
 
-// Greets as a MySQL server without the TLS capability and refuses any login with ER_ACCESS_DENIED_ERROR.
+// Greets as a MySQL server without the TLS capability. It refuses any login with ER_ACCESS_DENIED_ERROR, or accepts
+// it and answers OK to every command.
 class NoTlsServer
 {
 public:
-    NoTlsServer() : m_thread([this]() { run(); }) {}
+    enum class Login {
+        Refuse,
+        Accept
+    };
+
+    explicit NoTlsServer(std::string version = "8.4.0-no-tls", Login login = Login::Refuse)
+        : m_version(std::move(version)), m_login(login), m_thread([this]() { run(); })
+    {
+    }
 
     ~NoTlsServer()
     {
@@ -1647,10 +1656,10 @@ public:
         return std::string{static_cast<char>(payload.size()), '\0', '\0', sequence} + payload;
     }
 
-    static std::string greeting()
+    static std::string greeting(const std::string& version = "8.4.0-no-tls")
     {
         // LONG_PASSWORD, CONNECT_WITH_DB, PROTOCOL_41, SECURE_CONNECTION and PLUGIN_AUTH; not SSL (0x0800).
-        std::string payload = std::string("\x0a") + "8.4.0-no-tls" + '\0';
+        std::string payload = std::string("\x0a") + version + '\0';
         payload += std::string("\x01\x00\x00\x00", 4) + "abcdefgh" + '\0';
         payload += std::string("\x09\x82\x21\x02\x00\x08\x00\x15", 8) + std::string(10, '\0');
         payload += std::string("ijklmnopqrst") + '\0' + "mysql_native_password" + '\0';
@@ -1676,18 +1685,27 @@ private:
             if (client < 0) {
                 continue;
             }
-            const std::string hello = greeting();
+            const std::string hello = greeting(m_version);
             (void) ::send(client, hello.data(), hello.size(), MSG_NOSIGNAL);
             char buffer[1024];
             if (waitReadable(client) && ::recv(client, buffer, sizeof(buffer), 0) > 0) {
-                const std::string refusal = packet(2, "\xff\x15\x04#28000Access denied");
-                (void) ::send(client, refusal.data(), refusal.size(), MSG_NOSIGNAL);
+                const std::string accepted("\x00\x00\x00\x02\x00\x00\x00", 7);
+                const std::string reply =
+                    packet(2, m_login == Login::Accept ? accepted : "\xff\x15\x04#28000Access denied");
+                (void) ::send(client, reply.data(), reply.size(), MSG_NOSIGNAL);
+                while (m_login == Login::Accept && waitReadable(client) &&
+                       ::recv(client, buffer, sizeof(buffer), 0) > 0) {
+                    const std::string ok = packet(1, accepted);
+                    (void) ::send(client, ok.data(), ok.size(), MSG_NOSIGNAL);
+                }
             }
             ::close(client);
         }
     }
 
     SilentServer m_listener;
+    std::string m_version;
+    Login m_login;
     std::atomic<bool> m_stop{false};
     std::thread m_thread;
 };
@@ -2618,5 +2636,82 @@ TEST_F(MySqlTlsTest, MissingCaDoesNotFallBackToAConnectionWithoutTls)
         options.sslCa = "/nonexistent/snf-tls.pem";
         MySqlDatabase database(options);
         EXPECT_FALSE(database.open()) << static_cast<int>(mode) << " cipher: " << tlsCipher(database);
+    }
+}
+
+TEST_F(MySqlDatabaseTest, OpenWritesNothingToStderr)
+{
+    auto options = testOptions();
+    options.connectTimeout = 5s;
+    options.readTimeout = 5s;
+    options.writeTimeout = 5s;
+    MySqlDatabase database(options);
+
+    ::testing::internal::CaptureStderr();
+    const bool opened = database.open().isOk();
+    database.close();
+    const bool reopened = database.open().isOk();
+    const std::string output = ::testing::internal::GetCapturedStderr();
+
+    EXPECT_TRUE(opened && reopened) << database.errorString();
+    EXPECT_EQ(output, "");
+}
+
+TEST_F(MySqlDatabaseTest, ClientVersionsAreKnownWithoutAConnection)
+{
+    for (const auto& version : {MySqlDatabase::compiledClientVersion(), MySqlDatabase::clientVersion()}) {
+        EXPECT_NE(version.product, MySqlDatabase::Product::Unknown);
+        EXPECT_GE(version.number, 30000U) << version.text;
+        EXPECT_FALSE(version.text.empty());
+    }
+}
+
+TEST_F(MySqlDatabaseTest, ServerVersionMatchesTheServerWhileOpen)
+{
+    MySqlDatabase database(testOptions());
+    EXPECT_EQ(database.serverVersion().product, MySqlDatabase::Product::Unknown);
+    ASSERT_TRUE(database.open()) << database.errorString();
+
+    SqlQuery query(database);
+    ASSERT_TRUE(query.exec("SELECT VERSION()") && query.next()) << query.errorString();
+    const auto version = database.serverVersion();
+    EXPECT_EQ(version.text, query.value(0));
+    EXPECT_NE(version.product, MySqlDatabase::Product::Unknown);
+    EXPECT_GE(version.number, 50000U);
+
+    database.close();
+    EXPECT_EQ(database.serverVersion().product, MySqlDatabase::Product::Unknown);
+    EXPECT_EQ(database.serverVersion().number, 0U);
+}
+
+TEST_F(MySqlDatabaseTest, ServerVersionTellsMySqlFromMariaDb)
+{
+    using Product = MySqlDatabase::Product;
+    struct Case {
+        std::string greeting;
+        Product product;
+        unsigned int number;
+        std::string text;
+    };
+    for (const Case& expected : {
+             Case{"8.0.35-26.16", Product::MySql, 80035, "8.0.35-26.16"},
+             Case{"8.0.46-0ubuntu0.24.04.6", Product::MySql, 80046, "8.0.46-0ubuntu0.24.04.6"},
+             Case{"5.5.5-10.11.6-MariaDB-log", Product::MariaDb, 101106, "10.11.6-MariaDB-log"},
+             Case{"11.4.2-MariaDB", Product::MariaDb, 110402, "11.4.2-MariaDB"},
+         }) {
+        const NoTlsServer server(expected.greeting, NoTlsServer::Login::Accept);
+        auto options = testOptions();
+        options.hostName = "127.0.0.1";
+        options.port = server.port();
+        MySqlDatabase database(options);
+        if (! database.open() && ! hasSslMode()) {
+            GTEST_SKIP() << "This client library requires TLS: " << database.errorString();
+        }
+        ASSERT_TRUE(database.isOpen()) << database.errorString();
+
+        const auto version = database.serverVersion();
+        EXPECT_EQ(version.product, expected.product) << expected.greeting;
+        EXPECT_EQ(version.number, expected.number) << expected.greeting;
+        EXPECT_EQ(version.text, expected.text) << expected.greeting;
     }
 }

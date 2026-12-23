@@ -47,6 +47,55 @@ bool isConnectionError(unsigned int error)
            error == CR_CONNECTION_ERROR || error == CR_SERVER_LOST_EXTENDED || error == ClientInteractionTimeout;
 }
 
+MySqlDatabase::Version makeVersion(MySqlDatabase::Product product, const char* text)
+{
+    MySqlDatabase::Version version;
+    if (text == nullptr) {
+        return version;
+    }
+    version.product = product;
+    version.text = text;
+
+    unsigned int major = 0;
+    unsigned int minor = 0;
+    unsigned int patch = 0;
+    if (std::sscanf(text, "%u.%u.%u", &major, &minor, &patch) >= 2) {
+        version.number = major * 10000 + minor * 100 + patch;
+    }
+    return version;
+}
+
+#ifdef MARIADB_BASE_VERSION
+constexpr auto ClientProduct = MySqlDatabase::Product::MariaDb;
+constexpr const char* CompiledClientVersion = MARIADB_PACKAGE_VERSION;
+#else
+constexpr auto ClientProduct = MySqlDatabase::Product::MySql;
+constexpr const char* CompiledClientVersion = LIBMYSQL_VERSION;
+#endif
+
+// Returns the name of the first option that the client library does not accept, or nullptr.
+const char* setTimeouts(MYSQL* database,
+                        const MySqlDatabase::ConnectionOptions& options,
+                        std::chrono::seconds connectTimeout)
+{
+    struct Option {
+        mysql_option id;
+        const char* name;
+        std::chrono::seconds value;
+    };
+    for (const Option& option : {
+             Option{MYSQL_OPT_CONNECT_TIMEOUT, "MYSQL_OPT_CONNECT_TIMEOUT", connectTimeout},
+             Option{MYSQL_OPT_READ_TIMEOUT, "MYSQL_OPT_READ_TIMEOUT", options.readTimeout},
+             Option{MYSQL_OPT_WRITE_TIMEOUT, "MYSQL_OPT_WRITE_TIMEOUT", options.writeTimeout},
+         }) {
+        const auto seconds = static_cast<unsigned int>(option.value.count());
+        if (option.value > std::chrono::seconds::zero() && mysql_options(database, option.id, &seconds) != 0) {
+            return option.name;
+        }
+    }
+    return nullptr;
+}
+
 bool setSslMode(MYSQL* database, MySqlDatabase::SslMode mode)
 {
 #ifdef MARIADB_BASE_VERSION
@@ -871,21 +920,19 @@ Result<void, SqlDatabase::Error> MySqlDatabase::tryOpen(std::chrono::seconds con
         return failOpen("Failed to initialize MySQL connection");
     }
 
+#ifdef MARIADB_BASE_VERSION
     const bool reconnect = false;
     mysql_options(database, MYSQL_OPT_RECONNECT, &reconnect);
+#endif
+    // libmysqlclient does not reconnect by default, and the latest 8.0 versions write a warning if the option is used.
 
-    const auto setTimeout = [database](mysql_option option, std::chrono::seconds timeout) {
-        if (timeout > std::chrono::seconds::zero()) {
-            const auto seconds = static_cast<unsigned int>(timeout.count());
-            mysql_options(database, option, &seconds);
-        }
-    };
-    setTimeout(MYSQL_OPT_CONNECT_TIMEOUT, connectTimeout);
-    setTimeout(MYSQL_OPT_READ_TIMEOUT, m_options.readTimeout);
-    setTimeout(MYSQL_OPT_WRITE_TIMEOUT, m_options.writeTimeout);
-
-    if (const char* rejected = setSslOptions(database, m_options)) {
-        const std::string message = std::string("The MySQL client library does not accept the option ") + rejected;
+    const char* rejected = setTimeouts(database, m_options, connectTimeout);
+    if (rejected == nullptr) {
+        rejected = setSslOptions(database, m_options);
+    }
+    if (rejected != nullptr) {
+        const std::string message = std::string("The MySQL client library does not accept the option ") + rejected +
+                                    " (version " + clientVersion().text + ")";
         const int nativeCode = static_cast<int>(mysql_errno(database));
         mysql_close(database);
         return failOpen(message, nativeCode);
@@ -996,6 +1043,30 @@ Result<void, SqlDatabase::Error> MySqlDatabase::ping()
     }
     // After the attempt to reconnect, so that the error tells whether more will follow.
     return fail(DatabaseError::OpenFailed, message, nativeCode);
+}
+
+MySqlDatabase::Version MySqlDatabase::compiledClientVersion()
+{
+    return makeVersion(ClientProduct, CompiledClientVersion);
+}
+
+MySqlDatabase::Version MySqlDatabase::clientVersion() { return makeVersion(ClientProduct, mysql_get_client_info()); }
+
+MySqlDatabase::Version MySqlDatabase::serverVersion() const
+{
+    MYSQL* database = static_cast<MYSQL*>(handle());
+    const char* text = database != nullptr ? mysql_get_server_info(database) : nullptr;
+    if (text == nullptr) {
+        return {};
+    }
+
+    const std::string info = text;
+    if (info.find("MariaDB") == std::string::npos) {
+        return makeVersion(Product::MySql, text);
+    }
+    // MariaDB 10 puts "5.5.5-" before its version. MariaDB Connector/C removes it, libmysqlclient does not.
+    const std::string prefix = "5.5.5-";
+    return makeVersion(Product::MariaDb, info.compare(0, prefix.size(), prefix) == 0 ? text + prefix.size() : text);
 }
 
 std::unique_ptr<SqlQueryDriver> MySqlDatabase::createQueryDriver()

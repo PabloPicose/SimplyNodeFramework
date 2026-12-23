@@ -152,7 +152,7 @@ Internal: `<SNFJson/JsonStorage.h>`.
 | --- | --- | --- |
 | Common database interface | `SqlDatabase` | `<SNFDatabase/SqlDatabase.h>` |
 | SQLite | `SqliteDatabase` | `<SNFDatabase/SqliteDatabase.h>` |
-| MySQL, ping, reconnect and TLS | `MySqlDatabase` | `<SNFDatabase/MySqlDatabase.h>` |
+| MySQL, ping, reconnect, TLS, client and server versions | `MySqlDatabase` | `<SNFDatabase/MySqlDatabase.h>` |
 | Queries and prepared statements | `SqlQuery` | `<SNFDatabase/SqlQuery.h>` |
 | Queries off the event loop | `SqlConnectionPool` | `<SNFDatabase/SqlConnectionPool.h>` |
 | Editable table model | `SqlTableModel` | `<SNFDatabase/SqlTableModel.h>` |

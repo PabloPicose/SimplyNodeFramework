@@ -73,6 +73,20 @@ public:
         VerifyIdentity, /**< As `VerifyCa`, and the certificate must match the host name. */
     };
 
+    /** @brief Who makes a client library or a server. */
+    enum class Product {
+        Unknown,
+        MySql,   /**< MySQL and the servers based on it, such as Galera Cluster for MySQL and Percona Server. */
+        MariaDb, /**< MariaDB Server, or MariaDB Connector/C as a client library. */
+    };
+
+    /** @brief Version of a client library or of a server. */
+    struct Version {
+        Product product = Product::Unknown;
+        unsigned int number = 0;  ///< major * 10000 + minor * 100 + patch: 80035 for 8.0.35. Zero if unknown.
+        std::string text;         ///< As the library or the server reports it, for example "8.0.35-26.16".
+    };
+
     struct ConnectionOptions {
         /// The client library uses the Unix socket, not `port`, for "localhost".
         std::string hostName = "127.0.0.1";
@@ -256,9 +270,9 @@ public:
      * If the connection is already open, it will verify the connection status.
      *
      * @return `Ok` if the connection is open, or an `Error` with code `OpenFailed` (empty database name, the client
-     *         could not be initialised, the client library does not accept a TLS option, or the server refused;
-     *         `nativeCode` is `mysql_errno()`). `willReconnect` tells whether the database keeps trying by itself.
-     *         A failure is also emitted through `errorOccurred`.
+     *         could not be initialised, the client library does not accept a timeout or a TLS option, or the server
+     *         refused; `nativeCode` is `mysql_errno()`). `willReconnect` tells whether the database keeps trying by
+     * itself. A failure is also emitted through `errorOccurred`.
      */
     Result<void, Error> open() override;
 
@@ -300,6 +314,27 @@ public:
      *         `AutoReconnect` opened a new connection, because the session state is lost: check `isOpen()`.
      */
     Result<void, Error> ping();
+
+    /**
+     * @brief Version of the client library that SNFDatabase was compiled with.
+     */
+    static Version compiledClientVersion();
+
+    /**
+     * @brief Version of the client library loaded in this process.
+     *
+     * It differs from compiledClientVersion() if the program runs on a machine with another version installed.
+     * Old MariaDB Connector/C versions, such as 3.1.11, report the MariaDB version they are based on (10.5.5) here, so
+     * the two functions differ there also with the same library.
+     */
+    static Version clientVersion();
+
+    /**
+     * @brief Version of the connected server. It costs no round trip.
+     *
+     * @return The version, or a default `Version` if the database is not open. It can change after a reconnection.
+     */
+    Version serverVersion() const;
 
     Signal<bool> connectionChanged;
     Signal<std::string> errorOccurred;
