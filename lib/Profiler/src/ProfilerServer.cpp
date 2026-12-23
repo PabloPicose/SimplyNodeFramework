@@ -6,6 +6,9 @@
 #include <utility>
 
 #include "DashboardAssets.h"
+#include "Marks.h"
+#include "Names.h"
+#include "Profiler/Macros.h"
 #include "Profiler/Serialization.h"
 #include "SNFNetwork/HostAddress.h"
 #include "SNFWebSocket/WebSocket.h"
@@ -35,7 +38,7 @@ void serveDashboard(snf::HttpServer& http)
 }  // namespace
 
 ProfilerServer::ProfilerServer(ProfilerNode* profilerNode, SysMonitor* sysMonitor, snf::Node* parent, uint16_t port)
-    : snf::Node(parent), m_profilerNode(profilerNode)
+    : snf::Node(parent), m_profilerNode(profilerNode), m_session(detail::now_ns())
 {
     m_wsServer = new snf::WebSocketServer(this);
     m_wsServer->newConnection.connect([this]() { onNewConnection(); });
@@ -107,13 +110,19 @@ void ProfilerServer::onNewConnection() {
         client->setParent(this); // server owns client
 
         // A client that cannot take the hello is dropped through its own disconnected signal.
-        (void) client->sendTextMessage(R"({"type":"hello","version":2,"capabilities":["trace","memory","sys"]})");
+        (void) client->sendTextMessage(R"({"type":"hello","version":3,"session":)" + std::to_string(m_session) +
+                                       R"(,"capabilities":["trace","memory","sys","marks","threads"]})");
 
         auto conn = client->disconnected.connect([this, client]() {
             onClientDisconnected(client);
         });
         m_clients.push_back({client, conn});
         updateConsumer();
+
+        // What happened before it connected. After updateConsumer(), so that
+        // nothing falls between this and the first broadcast.
+        (void) client->sendTextMessage(detail::serializeThreadNames());
+        (void) client->sendTextMessage(detail::serializeMarks(detail::recentMarks(), 0));
     }
 }
 

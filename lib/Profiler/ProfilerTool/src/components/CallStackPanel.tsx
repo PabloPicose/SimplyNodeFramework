@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import type { CompleteSpan } from '../spanUtils';
 import { fmtNs, spanColor, spanKey } from '../spanUtils';
+import { useThreadLabel } from '../threads';
 
 interface Props {
   selected: CompleteSpan;
@@ -9,6 +10,7 @@ interface Props {
 }
 
 export const CallStackPanel: React.FC<Props> = ({ selected, allSpans, onClose }) => {
+  const threadLabel = useThreadLabel();
   const selKey = spanKey(selected);
 
   // Ancestors on the same thread that fully contain the selected span (excluding itself)
@@ -79,7 +81,7 @@ export const CallStackPanel: React.FC<Props> = ({ selected, allSpans, onClose })
           {selected.name}
         </div>
         <InfoRow label="category" value={selected.cat} />
-        <InfoRow label="thread"   value={`T${selected.tid.toString(16).slice(-4).toUpperCase()}`} />
+        <InfoRow label="thread"   value={threadLabel(selected.tid)} />
         <InfoRow label="depth"    value={String(selected.depth)} />
         <InfoRow label="duration" value={fmtNs(duration)} valueColor="#4ade80" />
       </div>

@@ -1,6 +1,6 @@
 # TODO: SNFProfiler
 
-Estado: bloque 1 hecho.
+Estado: bloques 1 y 2 hechos.
 
 ## Objetivo
 
@@ -25,10 +25,14 @@ Que cualquier aplicación pueda enlazar `SNFProfiler`, abrir el dashboard y ente
 
 ## Bloque 2: entender los spans
 
-- [ ] Tabla por span: llamadas, total, media, p99 y máximo.
-- [ ] `SNF_PROFILER_THREAD_NAME(nombre)`, y nombres automáticos para el hilo principal y los del pool.
-- [ ] Nombres de span dinámicos sin riesgo: `TRACE_EVENT` guarda el puntero, y con `c_str()` puede leer memoria liberada.
-- [ ] Un evento de cierre perdido (buffer lleno) no debe descolocar los spans siguientes del hilo.
+- [x] Tabla por span: llamadas, total, media, p99 y máximo.
+- [x] `SNF_PROFILER_THREAD_NAME(nombre)`, y nombres automáticos para el hilo principal y los del pool.
+- [x] Nombres de span dinámicos sin riesgo: `TRACE_EVENT` guarda el puntero, y con `c_str()` puede leer memoria liberada.
+- [x] Un evento de cierre perdido (buffer lleno) no debe descolocar los spans siguientes del hilo.
+
+## Pendiente menor
+
+- [ ] El sistema reutiliza los identificadores de hilo: un hilo nuevo sin nombre puede heredar el de uno terminado.
 
 ## Bloque 3: ver SNF por dentro
 
@@ -41,7 +45,7 @@ Que cualquier aplicación pueda enlazar `SNFProfiler`, abrir el dashboard y ente
 - [ ] Memoria reservada por span.
 - [ ] CPU y RAM del proceso, además de las del host.
 - [ ] Marcas también en las gráficas de CPU, RAM y red.
-- [ ] Enviar las últimas marcas al conectar: hoy solo se ven las que ocurren con el dashboard abierto.
+- [x] Enviar las últimas 1000 marcas al conectar el dashboard.
 
 ## Bloque 5: análisis posterior
 

@@ -59,6 +59,7 @@ private:
     snf::HttpServer* m_httpServer = nullptr;
     snf::WebSocketServer* m_wsServer = nullptr;  ///< Never listens: fed by m_httpServer.
     ProfilerNode* m_profilerNode = nullptr;
+    uint64_t m_session = 0;    ///< Tells a dashboard that reconnects whether this is the same run.
     bool m_consuming = false;  ///< Registered as a consumer of m_profilerNode.
     std::vector<Client>   m_clients;
     size_t                m_maxPendingBytes = 16u * 1024u * 1024u;

@@ -65,6 +65,7 @@ target_sources(SNFProfiler
         "${SRC_DIR}/SysMonitor.cpp"
         "${SRC_DIR}/Serialization.cpp"
         "${SRC_DIR}/Marks.cpp"
+        "${SRC_DIR}/Names.cpp"
         "${DASHBOARD_CPP}"
     PUBLIC
         FILE_SET HEADERS

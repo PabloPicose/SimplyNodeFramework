@@ -6,6 +6,11 @@
 
 #include <algorithm>
 
+namespace snf::profiler::detail {
+// Weak no-op in Application.cpp, overridden by the profiler library.
+void onWorkerThreadStarted(const char* role, std::size_t index);
+}  // namespace snf::profiler::detail
+
 namespace snf {
 
 ThreadPool::ThreadPool(std::size_t maxThreadCount, OnQuit onQuit) : m_onQuit(onQuit)
@@ -22,7 +27,10 @@ ThreadPool::ThreadPool(std::size_t maxThreadCount, OnQuit onQuit) : m_onQuit(onQ
     m_workers.reserve(maxThreadCount);
     m_workerLoops.resize(maxThreadCount, nullptr);
     for (std::size_t i = 0; i < maxThreadCount; ++i) {
-        m_workers.emplace_back([this, i]() { workerLoop(i); });
+        m_workers.emplace_back([this, i]() {
+            snf::profiler::detail::onWorkerThreadStarted("pool", i);
+            workerLoop(i);
+        });
     }
 
     std::unique_lock<std::mutex> lock(m_mutex);

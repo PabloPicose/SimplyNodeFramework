@@ -175,6 +175,36 @@ TEST_F(ProfilerServerFixture, ServesDashboardOnTheSamePort)
     EXPECT_NE(fetch("/missing").find(" 404 "), std::string::npos);
 }
 
+// A dashboard opened late still shows who connected before.
+TEST_F(ProfilerServerFixture, LateClientReceivesEarlierMarksAndThreadNames)
+{
+    TRACE_MARK("clients", "early bird");
+    std::thread([]() { SNF_PROFILER_THREAD_NAME("my-worker"); }).join();
+    std::atomic<bool> never{false};
+    runUntil(never, 300ms);  // drained by now, with nobody connected
+
+    auto marks = std::make_shared<std::string>();
+    auto threads = std::make_shared<std::string>();
+    auto done = std::make_shared<std::atomic<bool>>(false);
+    auto* client = new WebSocket();
+    m_clients.push_back(client);
+    auto conn = client->textMessageReceived.connect([=](const std::string& msg) {
+        if (msg.find("early bird") != std::string::npos) *marks = msg;
+        if (msg.find("\"type\":\"threads\"") != std::string::npos) *threads = msg;
+        if (! marks->empty() && ! threads->empty()) done->store(true);
+    });
+    client->connectToHost(HostAddress::LocalHost, snf::profiler::detail::profilerServer()->port(), "/ws");
+    runUntil(*done, 2s);
+    conn.disconnect();
+
+    EXPECT_NE(marks->find("\"seq\":"), std::string::npos) << *marks;
+    const std::string main = '"' + std::to_string(snf::profiler::detail::tid()) + "\":\"main\"";
+    EXPECT_NE(threads->find(main), std::string::npos) << *threads;
+    EXPECT_NE(threads->find("\"my-worker\""), std::string::npos) << *threads;
+    EXPECT_NE(threads->find("\"pool-1\""), std::string::npos) << *threads;
+    EXPECT_NE(threads->find("\"task-1\""), std::string::npos) << *threads;
+}
+
 TEST(ProfilerPort, SetPortBeforeApplicationChoosesTheDashboardPort)
 {
     // A port that was free a moment ago.

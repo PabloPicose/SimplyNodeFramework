@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstring>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -21,16 +22,22 @@ namespace {
 // Marks are few and own their text, so a mutex is enough here; spans keep their
 // lock-free ring buffers.
 constexpr size_t kMaxPendingMarks = 4096;
+constexpr size_t kMaxRecentMarks = 1000;
 constexpr size_t kMaxTextBytes = 1024;
 
 std::mutex g_marksMutex;
 std::vector<Mark> g_marks;
 uint64_t g_marksDropped = 0;
+std::deque<Mark> g_recentMarks;
+uint64_t g_lastSequence = 0;
 
 void addMark(Mark mark)
 {
     if (mark.text.size() > kMaxTextBytes) mark.text.resize(kMaxTextBytes);
     std::lock_guard<std::mutex> lock(g_marksMutex);
+    mark.sequence = ++g_lastSequence;
+    if (g_recentMarks.size() >= kMaxRecentMarks) g_recentMarks.pop_front();
+    g_recentMarks.push_back(mark);
     if (g_marks.size() >= kMaxPendingMarks) {
         ++g_marksDropped;
         return;
@@ -91,6 +98,12 @@ uint64_t drainMarks(std::vector<Mark>& out)
     return std::exchange(g_marksDropped, 0);
 }
 
+std::vector<Mark> recentMarks()
+{
+    std::lock_guard<std::mutex> lock(g_marksMutex);
+    return {g_recentMarks.begin(), g_recentMarks.end()};
+}
+
 void attachToLogger()
 {
     if (g_logSink || ! Application::instance()) return;
@@ -102,6 +115,8 @@ void detachFromLogger()
 {
     if (g_logSink && Application::instance()) Application::instance()->logger().removeSink(g_logSink);
     g_logSink.reset();
+    std::lock_guard<std::mutex> lock(g_marksMutex);
+    g_recentMarks.clear();
 }
 
 }  // namespace snf::profiler::detail

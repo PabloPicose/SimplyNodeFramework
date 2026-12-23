@@ -3,6 +3,8 @@ import { useProfilerSocket } from '../hooks/useProfilerSocket';
 import { buildSpans } from '../spanUtils';
 import type { CompleteSpan } from '../spanUtils';
 import type { MarkMessage } from '../hooks/useProfilerSocket';
+import { StatsPanel } from '../components/StatsPanel';
+import { ThreadNames } from '../threads';
 import { EventsPanel } from '../components/EventsPanel';
 import { TraceTimeline } from '../components/TraceTimeline';
 import { MemoryGraph } from '../components/MemoryGraph';
@@ -11,7 +13,9 @@ import { CallStackPanel } from '../components/CallStackPanel';
 
 export const ProfilerDashboard: React.FC = () => {
   const [paused, setPaused] = useState(false);
-  const { marks, spans, memSamples, sysSamples, connected, droppedEvents } = useProfilerSocket(paused);
+  const {
+    stats, resetStats, threadNames, marks, spans, memSamples, sysSamples, connected, droppedEvents,
+  } = useProfilerSocket(paused);
   const [selectedMark, setSelectedMark] = useState<MarkMessage | null>(null);
   const [filter, setFilter] = useState('');
   const [showLogs, setShowLogs] = useState(true);
@@ -28,6 +32,7 @@ export const ProfilerDashboard: React.FC = () => {
   }, [marks, filter, showLogs]);
 
   return (
+    <ThreadNames.Provider value={threadNames}>
     <div style={{
       background: '#1a1a2e',
       minHeight: '100vh',
@@ -86,6 +91,14 @@ export const ProfilerDashboard: React.FC = () => {
             </div>
           </section>
 
+          {/* Statistics */}
+          <section style={{ marginBottom: 20 }}>
+            <h2 style={{ fontSize: 13, color: '#94a3b8', margin: '0 0 6px' }}>Statistics</h2>
+            <div style={{ background: '#0f172a', borderRadius: 6, padding: 8 }}>
+              <StatsPanel stats={stats} onReset={resetStats} />
+            </div>
+          </section>
+
           {/* Marks and logs */}
           <section style={{ marginBottom: 20 }}>
             <h2 style={{ fontSize: 13, color: '#94a3b8', margin: '0 0 6px' }}>Events</h2>
@@ -139,6 +152,7 @@ export const ProfilerDashboard: React.FC = () => {
         )}
       </div>
     </div>
+    </ThreadNames.Provider>
   );
 };
 

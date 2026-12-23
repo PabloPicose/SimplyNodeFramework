@@ -39,58 +39,6 @@ void appendJsonString(std::string& out, const std::string& s) {
     appendJsonString(out, s.c_str());
 }
 
-char phaseChar(EventPhase phase) {
-    switch (phase) {
-        case EventPhase::BEGIN: return 'B';
-        case EventPhase::END:   return 'E';
-        default:                return 'I';  // INSTANT, ALLOC, FREE
-    }
-}
-
-void appendEvent(std::string& out, const TraceEvent& e) {
-    out += R"({"ph":")";
-    out += phaseChar(e.phase);
-    out += R"(","cat":)";
-    appendJsonString(out, e.category);
-    out += R"(,"name":)";
-    appendJsonString(out, e.name);
-    // Nanoseconds, the same unit as "mem" and "sys".
-    out += R"(,"ts":)";
-    out += std::to_string(e.timestamp_ns);
-    out += R"(,"tid":)";
-    out += std::to_string(e.thread_id);
-    if (e.phase == EventPhase::ALLOC) {
-        out += R"(,"bytes":)";
-        out += std::to_string(e.payload_bytes);
-    }
-    out += '}';
-}
-
-} // namespace
-
-std::string serializeEvent(const TraceEvent& e) {
-    std::string out;
-    out.reserve(128);
-    appendEvent(out, e);
-    return out;
-}
-
-std::string serializeEventBatch(const TraceEvent* events, size_t count, uint64_t dropped) {
-    std::string out;
-    out.reserve(48 + count * 96);
-    out += R"({"type":"spans","dropped":)";
-    out += std::to_string(dropped);
-    out += R"(,"events":[)";
-    for (size_t i = 0; i < count; ++i) {
-        if (i) out += ',';
-        appendEvent(out, events[i]);
-    }
-    out += "]}";
-    return out;
-}
-
-namespace {
-
 // Text comes from the application and may not be valid UTF-8 (or was cut in the
 // middle of a character). A browser closes the connection on an invalid text
 // frame, so bad bytes become U+FFFD.
@@ -130,7 +78,72 @@ std::string toValidUtf8(const std::string& in)
     return out;
 }
 
-}  // namespace
+// Span names are nearly always plain ASCII: only copy the ones that are not.
+void appendName(std::string& out, const char* name)
+{
+    const char* p = name ? name : "";
+    while (*p && static_cast<unsigned char>(*p) < 0x80) ++p;
+    if (*p)
+        appendJsonString(out, toValidUtf8(name));
+    else
+        appendJsonString(out, name);
+}
+
+char phaseChar(EventPhase phase) {
+    switch (phase) {
+        case EventPhase::BEGIN: return 'B';
+        case EventPhase::END:   return 'E';
+        default:                return 'I';  // INSTANT, ALLOC, FREE
+    }
+}
+
+void appendEvent(std::string& out, const TraceEvent& e) {
+    out += R"({"ph":")";
+    out += phaseChar(e.phase);
+    out += R"(","cat":)";
+    appendName(out, e.category);
+    out += R"(,"name":)";
+    appendName(out, e.name);
+    // Nanoseconds, the same unit as "mem" and "sys".
+    out += R"(,"ts":)";
+    out += std::to_string(e.timestamp_ns);
+    out += R"(,"tid":)";
+    out += std::to_string(e.thread_id);
+    if (e.phase == EventPhase::BEGIN || e.phase == EventPhase::END) {
+        out += R"(,"d":)";
+        out += std::to_string(e.depth);
+    }
+    if (e.phase == EventPhase::ALLOC) {
+        out += R"(,"bytes":)";
+        out += std::to_string(e.payload_bytes);
+    }
+    out += '}';
+}
+
+} // namespace
+
+std::string serializeEvent(const TraceEvent& e) {
+    std::string out;
+    out.reserve(128);
+    appendEvent(out, e);
+    return out;
+}
+
+std::string serializeEventBatch(const TraceEvent* events, size_t count, uint64_t dropped) {
+    std::string out;
+    out.reserve(48 + count * 96);
+    out += R"({"type":"spans","dropped":)";
+    out += std::to_string(dropped);
+    out += R"(,"events":[)";
+    for (size_t i = 0; i < count; ++i) {
+        if (i) out += ',';
+        appendEvent(out, events[i]);
+    }
+    out += "]}";
+    return out;
+}
+
+void appendJsonText(std::string& out, const std::string& text) { appendJsonString(out, toValidUtf8(text)); }
 
 std::string serializeMarks(const std::vector<Mark>& marks, uint64_t dropped)
 {
@@ -146,6 +159,8 @@ std::string serializeMarks(const std::vector<Mark>& marks, uint64_t dropped)
             out += logLevelToString(mark.level);
             out += '"';
         }
+        out += R"(,"seq":)";
+        out += std::to_string(mark.sequence);
         out += R"(,"ts":)";
         out += std::to_string(mark.timestamp_ns);
         out += R"(,"wall":)";
@@ -153,9 +168,9 @@ std::string serializeMarks(const std::vector<Mark>& marks, uint64_t dropped)
         out += R"(,"tid":)";
         out += std::to_string(mark.thread_id);
         out += R"(,"cat":)";
-        appendJsonString(out, toValidUtf8(mark.category));
+        appendJsonText(out, mark.category);
         out += R"(,"text":)";
-        appendJsonString(out, toValidUtf8(mark.text));
+        appendJsonText(out, mark.text);
         out += '}';
     }
     out += "]}";

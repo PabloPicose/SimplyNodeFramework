@@ -19,6 +19,7 @@ struct TraceEvent {
     uint64_t   timestamp_ns;
     uint32_t   thread_id;
     EventPhase phase;
+    uint16_t depth;            ///< Spans open in the thread around this one (BEGIN and END).
     const char* category;      ///< Category string literal, not owned.
     const char* name;          ///< Name string literal, not owned.
     size_t     payload_bytes;  ///< Allocation size for memory events.

@@ -13,6 +13,9 @@
  */
 namespace snf::profiler::detail {
 
+/// Appends @p text as a JSON string literal; invalid UTF-8 becomes U+FFFD.
+void appendJsonText(std::string& out, const std::string& text);
+
 /// One trace event as a JSON object (an element of a "spans" message).
 std::string serializeEvent(const TraceEvent& e);
 

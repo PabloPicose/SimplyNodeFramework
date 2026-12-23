@@ -335,6 +335,7 @@ int main(int argc, char** argv)
 
     // ── T1: IO simulation ─────────────────────────────────────────────────────
     std::thread t1([&app, durationSec]() {
+        SNF_PROFILER_THREAD_NAME("io");
         EventLoop* loop = app.getOrCreateCurrentThreadEventLoop();
         auto* worker = new IoSimWorker();
         worker->start(durationSec);
@@ -344,6 +345,7 @@ int main(int argc, char** argv)
 
     // ── T2: Recursive computation ─────────────────────────────────────────────
     std::thread t2([&app, durationSec]() {
+        SNF_PROFILER_THREAD_NAME("compute");
         EventLoop* loop = app.getOrCreateCurrentThreadEventLoop();
         auto* worker = new ComputeWorker();
         worker->start(durationSec);
@@ -353,6 +355,7 @@ int main(int argc, char** argv)
 
     // ── T3: Memory churn ──────────────────────────────────────────────────────
     std::thread t3([&app, durationSec]() {
+        SNF_PROFILER_THREAD_NAME("memory");
         EventLoop* loop = app.getOrCreateCurrentThreadEventLoop();
         auto* worker = new MemoryChurnWorker();
         worker->start(durationSec);

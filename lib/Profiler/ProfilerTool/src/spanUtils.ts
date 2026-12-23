@@ -1,4 +1,5 @@
 import type { SpanMessage } from './hooks/useProfilerSocket';
+import { SpanMatcher } from './spanMatcher.ts';
 
 export interface CompleteSpan {
   tid: number;
@@ -10,39 +11,19 @@ export interface CompleteSpan {
 }
 
 export function buildSpans(msgs: SpanMessage[]): CompleteSpan[] {
-  const stacks = new Map<number, SpanMessage[]>();
+  const matcher = new SpanMatcher();
   const complete: CompleteSpan[] = [];
-
   for (const m of msgs) {
-    if (m.ph === 'B') {
-      const st = stacks.get(m.tid) ?? [];
-      st.push(m);
-      stacks.set(m.tid, st);
-    } else if (m.ph === 'E') {
-      const st = stacks.get(m.tid);
-      if (st && st.length > 0) {
-        const begin = st.pop()!;
-        // depth = stack length after pop = how deep this span is nested
-        complete.push({
-          tid: m.tid,
-          cat: begin.cat,
-          name: begin.name,
-          beginNs: begin.ts,
-          endNs: m.ts,
-          depth: st.length,
-        });
-      }
-    } else if (m.ph === 'X') {
-      const st = stacks.get(m.tid) ?? [];
-      complete.push({
-        tid: m.tid,
-        cat: m.cat,
-        name: m.name,
-        beginNs: m.ts,
-        endNs: m.ts,
-        depth: st.length,
-      });
-    }
+    const span = matcher.feed(m);
+    if (!span) continue;
+    complete.push({
+      tid: m.tid,
+      cat: span.begin.cat,
+      name: span.begin.name,
+      beginNs: span.begin.ts,
+      endNs: m.ts,
+      depth: span.begin.d ?? 0,
+    });
   }
   return complete;
 }

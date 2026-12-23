@@ -6,6 +6,7 @@
 #include <functional>
 #include <string>
 #include <thread>
+#include <type_traits>
 
 #include "TraceBuffer.h"
 #include "TraceEvent.h"
@@ -28,6 +29,61 @@ namespace snf::profiler::detail {
     void setTraceFile(std::string path);
     /// Implementation of TRACE_MARK.
     void pushMark(const char* category, std::string text);
+    /// Implementation of SNF_PROFILER_THREAD_NAME.
+    void setThreadName(std::string name);
+
+    /// Returns a copy of @p name that is never freed; equal names share one.
+    const char* internName(const std::string& name);
+
+    // Events only store pointers. String literals (and __func__) are used as they
+    // are; any other text may be gone when the event is read, so it is interned.
+    template <std::size_t N>
+    const char* stableName(const char (&literal)[N])
+    {
+        return literal;
+    }
+    template <std::size_t N>
+    const char* stableName(char (&buffer)[N])
+    {
+        return internName(buffer);
+    }
+    template <typename T, std::enable_if_t<std::is_pointer_v<T>, int> = 0>
+    const char* stableName(const T& text)
+    {
+        return text ? internName(text) : "";
+    }
+    inline const char* stableName(const std::string& text) { return internName(text); }
+
+    /// Spans currently open in this thread.
+    inline thread_local uint16_t t_spanDepth = 0;
+
+    // Both ends of a span carry its depth, so that losing one of them (full
+    // buffer) does not shift the spans that follow.
+    /// Opens a span. Both names must outlive the event (see stableName).
+    inline void beginSpan(const char* category, const char* name)
+    {
+        TraceEvent e{};
+        e.timestamp_ns = now_ns();
+        e.thread_id = tid();
+        e.phase = EventPhase::BEGIN;
+        e.depth = t_spanDepth++;
+        e.category = category;
+        e.name = name;
+        TraceBuffer::current().push(e);
+    }
+    /// Closes the innermost span of this thread.
+    inline void endSpan(const char* category)
+    {
+        if (t_spanDepth > 0) --t_spanDepth;
+        TraceEvent e{};
+        e.timestamp_ns = now_ns();
+        e.thread_id = tid();
+        e.phase = EventPhase::END;
+        e.depth = t_spanDepth;
+        e.category = category;
+        e.name = "";
+        TraceBuffer::current().push(e);
+    }
 }
 
 /**
@@ -37,25 +93,11 @@ namespace snf::profiler {
 struct ScopeGuard {
     const char* category;
     ScopeGuard(const char* cat, const char* name, const char* /*file*/, int /*line*/) : category(cat) {
-        TraceEvent e{};
-        e.timestamp_ns  = detail::now_ns();
-        e.thread_id     = detail::tid();
-        e.phase         = EventPhase::BEGIN;
-        e.category      = cat;
-        e.name          = name;
-        e.payload_bytes = 0;
-        TraceBuffer::current().push(e);
+        detail::beginSpan(cat, name);
     }
-    ~ScopeGuard() {
-        TraceEvent e{};
-        e.timestamp_ns  = detail::now_ns();
-        e.thread_id     = detail::tid();
-        e.phase         = EventPhase::END;
-        e.category      = category;
-        e.name          = "";
-        e.payload_bytes = 0;
-        TraceBuffer::current().push(e);
-    }
+    ~ScopeGuard() { detail::endSpan(category); }
+    ScopeGuard(const ScopeGuard&) = delete;
+    ScopeGuard& operator=(const ScopeGuard&) = delete;
 };
 }
 
@@ -82,6 +124,12 @@ struct ScopeGuard {
  */
 #define TRACE_MARK(_snf_cat_, _snf_text_) ::snf::profiler::detail::pushMark(_snf_cat_, _snf_text_)
 
+/**
+ * Names the current thread in the dashboard. The main thread ("main") and the
+ * threads of ThreadPool ("pool-1") and TaskPool ("task-1") are named already.
+ */
+#define SNF_PROFILER_THREAD_NAME(_snf_name_) ::snf::profiler::detail::setThreadName(_snf_name_)
+
 // The guard name must be unique per use. Pasting needs two levels so that
 // __COUNTER__ expands before ## (a direct _snf_scope_##__LINE__ yields the
 // literal _snf_scope___LINE__ every time).
@@ -90,41 +138,28 @@ struct ScopeGuard {
 #  define SNF_PROFILER_SCOPE_VAR             SNF_PROFILER_CONCAT(_snf_scope_, __COUNTER__)
 
 /// Starts a scope trace using the current function name.
-#  define TRACE_EVENT_1(_snf_cat_) \
-    ::snf::profiler::ScopeGuard SNF_PROFILER_SCOPE_VAR(_snf_cat_, __func__, __FILE__, __LINE__)
+#define TRACE_EVENT_1(_snf_cat_)                        \
+    ::snf::profiler::ScopeGuard SNF_PROFILER_SCOPE_VAR( \
+        ::snf::profiler::detail::stableName(_snf_cat_), __func__, __FILE__, __LINE__)
 
-/// Starts a scope trace using an explicit span name.
-#  define TRACE_EVENT_2(_snf_cat_, _snf_name_) \
-    ::snf::profiler::ScopeGuard SNF_PROFILER_SCOPE_VAR(_snf_cat_, _snf_name_, __FILE__, __LINE__)
+/// Starts a scope trace using an explicit span name: a literal, a const char* or a
+/// std::string. Anything but a literal is copied once per different name (up to 10000).
+#define TRACE_EVENT_2(_snf_cat_, _snf_name_)                                                            \
+    ::snf::profiler::ScopeGuard SNF_PROFILER_SCOPE_VAR(::snf::profiler::detail::stableName(_snf_cat_),  \
+                                                       ::snf::profiler::detail::stableName(_snf_name_), \
+                                                       __FILE__,                                        \
+                                                       __LINE__)
 
 #  define TRACE_EVENT_GET_MACRO(_1, _2, MACRO, ...) MACRO
 #  define TRACE_EVENT(...) TRACE_EVENT_GET_MACRO(__VA_ARGS__, TRACE_EVENT_2, TRACE_EVENT_1)(__VA_ARGS__)
 
 /// Emits a BEGIN trace event.
-#  define TRACE_EVENT_BEGIN(_snf_cat_, _snf_name_) \
-    do { \
-        ::snf::profiler::TraceEvent _e{}; \
-        _e.timestamp_ns  = ::snf::profiler::detail::now_ns(); \
-        _e.thread_id     = ::snf::profiler::detail::tid(); \
-        _e.phase         = ::snf::profiler::EventPhase::BEGIN; \
-        _e.category      = (_snf_cat_); \
-        _e.name          = (_snf_name_); \
-        _e.payload_bytes = 0; \
-        ::snf::profiler::TraceBuffer::current().push(_e); \
-    } while(0)
+#define TRACE_EVENT_BEGIN(_snf_cat_, _snf_name_)                                       \
+    ::snf::profiler::detail::beginSpan(::snf::profiler::detail::stableName(_snf_cat_), \
+                                       ::snf::profiler::detail::stableName(_snf_name_))
 
 /// Emits an END trace event.
-#  define TRACE_EVENT_END(_snf_cat_) \
-    do { \
-        ::snf::profiler::TraceEvent _e{}; \
-        _e.timestamp_ns  = ::snf::profiler::detail::now_ns(); \
-        _e.thread_id     = ::snf::profiler::detail::tid(); \
-        _e.phase         = ::snf::profiler::EventPhase::END; \
-        _e.category      = (_snf_cat_); \
-        _e.name          = ""; \
-        _e.payload_bytes = 0; \
-        ::snf::profiler::TraceBuffer::current().push(_e); \
-    } while(0)
+#define TRACE_EVENT_END(_snf_cat_) ::snf::profiler::detail::endSpan(::snf::profiler::detail::stableName(_snf_cat_))
 
 /// Emits an allocation marker for the memory timeline.
 #  define TRACE_MEMORY_ALLOC(_snf_ptr_, _snf_size_) \
@@ -162,6 +197,10 @@ struct ScopeGuard {
 /// No-op when profiling is disabled.
 #define SNF_PROFILER_RECORD(...) \
     do {                         \
+    } while (0)
+/// No-op when profiling is disabled.
+#define SNF_PROFILER_THREAD_NAME(...) \
+    do {                              \
     } while (0)
 /// No-op when profiling is disabled.
 #define TRACE_MARK(...) \

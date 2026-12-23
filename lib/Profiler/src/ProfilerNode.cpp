@@ -3,11 +3,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
-#include <functional>
-#include <thread>
 #include <utility>
 
 #include "Marks.h"
+#include "Names.h"
 #include "Profiler/Macros.h"
 #include "Profiler/ProfilerServer.h"
 #include "Profiler/Serialization.h"
@@ -61,6 +60,12 @@ void ProfilerNode::drainAndProcess() {
     const bool recording = m_traceFile.is_open();
     if (! recording && m_consumers.load(std::memory_order_relaxed) == 0) return;
 
+    if (detail::takeThreadNamesChanged()) {
+        const std::string names = detail::serializeThreadNames();
+        if (recording) m_traceFile << names << '\n';
+        publish(names);
+    }
+
     size_t first = 0;
     do {
         const size_t count = std::min<size_t>(PROFILER_CHUNK_SIZE, m_events.size() - first);
@@ -100,24 +105,11 @@ static SysMonitor*     g_sysMonitor     = nullptr;
 static uint16_t g_port = ProfilerServer::kDefaultPort;
 static std::string g_traceFile;
 
-namespace {
-uint64_t nowNs()
-{
-    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                     std::chrono::steady_clock::now().time_since_epoch())
-                                     .count());
-}
-
-uint32_t currentThreadId()
-{
-    return static_cast<uint32_t>(std::hash<std::thread::id>{}(std::this_thread::get_id()));
-}
-}  // namespace
-
 void init() {
     if (g_profilerNode) return;
 
     MemoryTracker::enable();
+    setDefaultThreadName("main");
 
     g_profilerNode = new ProfilerNode(nullptr, g_traceFile);
     g_sysMonitor     = new SysMonitor();
@@ -168,28 +160,8 @@ ProfilerNode*   profilerNode()   { return g_profilerNode; }
 ProfilerServer* profilerServer() { return g_profilerServer; }
 SysMonitor*     sysMonitor()     { return g_sysMonitor; }
 
-void onEventLoopProcessingBegin()
-{
-    TraceEvent e{};
-    e.timestamp_ns  = nowNs();
-    e.thread_id     = currentThreadId();
-    e.phase         = EventPhase::BEGIN;
-    e.category      = "eventloop";
-    e.name          = "processing";
-    e.payload_bytes = 0;
-    TraceBuffer::current().push(e);
-}
+void onEventLoopProcessingBegin() { beginSpan("eventloop", "processing"); }
 
-void onEventLoopProcessingEnd()
-{
-    TraceEvent e{};
-    e.timestamp_ns  = nowNs();
-    e.thread_id     = currentThreadId();
-    e.phase         = EventPhase::END;
-    e.category      = "eventloop";
-    e.name          = "";
-    e.payload_bytes = 0;
-    TraceBuffer::current().push(e);
-}
+void onEventLoopProcessingEnd() { endSpan("eventloop"); }
 
 } // namespace snf::profiler::detail

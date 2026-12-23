@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import type { MarkMessage } from '../hooks/useProfilerSocket';
 import { markColor, wallTime } from '../markUtils';
+import { useThreadLabel } from '../threads';
 
 interface Props {
   marks: MarkMessage[];     // already filtered
@@ -19,6 +20,7 @@ const MAX_ROWS = 200;
 export const EventsPanel: React.FC<Props> = ({
   marks, total, filter, onFilter, showLogs, onShowLogs, selected, onSelect,
 }) => {
+  const threadLabel = useThreadLabel();
   const rows = useMemo(() => marks.slice(-MAX_ROWS).reverse(), [marks]);
 
   return (
@@ -44,7 +46,7 @@ export const EventsPanel: React.FC<Props> = ({
         {rows.length === 0 && <div style={{ padding: 8, color: '#888' }}>No events</div>}
         {rows.map(m => (
           <div
-            key={m.id}
+            key={m.seq}
             onClick={() => onSelect(m === selected ? null : m)}
             style={{
               display: 'flex', gap: 10, padding: '2px 6px', cursor: 'pointer', borderRadius: 3,
@@ -53,6 +55,7 @@ export const EventsPanel: React.FC<Props> = ({
           >
             <span style={{ color: '#64748b', flexShrink: 0 }}>{wallTime(m)}</span>
             <span style={{ color: markColor(m), flexShrink: 0, width: 64 }}>{m.level ?? 'MARK'}</span>
+            <span style={{ color: '#64748b', flexShrink: 0 }}>{threadLabel(m.tid)}</span>
             <span style={{ color: '#94a3b8', flexShrink: 0 }}>{m.cat}</span>
             <span style={{ color: '#e2e8f0', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{m.text}</span>
           </div>

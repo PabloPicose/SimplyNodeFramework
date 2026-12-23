@@ -4,12 +4,15 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <iterator>
+#include <string>
+#include <thread>
+#include <vector>
+
 #include "Profiler/Macros.h"
 #include "Profiler/TraceBuffer.h"
 #include "Profiler/TraceEvent.h"
-
-#include <thread>
-#include <vector>
 
 using namespace snf::profiler;
 
@@ -222,6 +225,49 @@ TEST(MacrosTest, EventsFromOtherThreadNotVisible)
         EXPECT_NE(std::string(e.category), "other_thread_cat")
             << "Should not see events from another thread's buffer";
     }
+}
+
+// The text of a name may be gone by the time the event is read.
+TEST(MacrosTest, NamesThatAreNotLiteralsAreCopied)
+{
+    drainCurrent();
+    {
+        std::string dynamic = "request /clients/paco, long enough to be on the heap";
+        const char* pointer = dynamic.c_str();
+        char buffer[] = "from a buffer";
+        TRACE_EVENT_BEGIN("dynamic", dynamic);
+        TRACE_EVENT_END("dynamic");
+        TRACE_EVENT_BEGIN("dynamic", pointer);
+        TRACE_EVENT_END("dynamic");
+        {
+            TRACE_EVENT("dynamic", buffer);
+        }
+        std::fill(dynamic.begin(), dynamic.end(), 'x');
+        std::fill(std::begin(buffer), std::end(buffer) - 1, 'x');
+    }
+    const auto events = drainCurrent();
+    ASSERT_EQ(events.size(), 6u);
+    EXPECT_STREQ(events[0].name, "request /clients/paco, long enough to be on the heap");
+    EXPECT_EQ(events[2].name, events[0].name) << "equal names must share one copy";
+    EXPECT_STREQ(events[4].name, "from a buffer");
+}
+
+TEST(MacrosTest, BothEndsOfASpanCarryItsDepth)
+{
+    drainCurrent();
+    {
+        TRACE_EVENT("depth", "outer");
+        TRACE_EVENT_BEGIN("depth", "inner");
+        TRACE_EVENT_END("depth");
+        {
+            TRACE_EVENT("depth", "second");
+        }
+    }
+    const auto events = drainCurrent();
+    ASSERT_EQ(events.size(), 6u);
+    const uint16_t base = events[0].depth;
+    const int expected[] = {0, 1, 1, 1, 1, 0};
+    for (std::size_t i = 0; i < events.size(); ++i) EXPECT_EQ(events[i].depth - base, expected[i]) << i;
 }
 
 } // namespace

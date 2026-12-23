@@ -1,4 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { SpanStats } from '../spanStats.ts';
+import type { SpanStat } from '../spanStats.ts';
 
 // One trace event. Events arrive in batches: {"type":"spans","events":[...]}.
 // Every "ts" in the stream is in nanoseconds.
@@ -7,7 +9,8 @@ export interface SpanMessage {
   tid: number;
   cat: string;
   name: string;
-  ph: 'B' | 'E' | 'X' | 'I';
+  ph: 'B' | 'E' | 'I';
+  d?: number;      // spans open around this one, BEGIN and END only
   bytes?: number;  // allocation size, ALLOC events only
 }
 
@@ -36,7 +39,7 @@ export interface SysMessage {
 
 // Something that happened at one instant: TRACE_MARK or a log message.
 export interface MarkMessage {
-  id: number;      // assigned here, unique per page
+  seq: number;     // 1, 2, 3... in each run of the application
   kind: 'mark' | 'log';
   level?: string;  // logs only
   ts: number;
@@ -49,10 +52,23 @@ export interface MarkMessage {
 interface MarksMessage {
   type: 'marks';
   dropped: number;
-  events: Omit<MarkMessage, 'id'>[];
+  events: MarkMessage[];
+}
+
+interface HelloMessage {
+  type: 'hello';
+  session: number;  // different in each run of the application
+}
+
+interface ThreadsMessage {
+  type: 'threads';
+  names: Record<string, string>;
 }
 
 export interface UseProfilerSocketResult {
+  stats: SpanStat[];
+  resetStats: () => void;
+  threadNames: Record<string, string>;
   marks: MarkMessage[];
   spans: SpanMessage[];
   memSamples: MemMessage[];
@@ -66,6 +82,7 @@ const MAX_SAMPLES = 300;
 const MAX_MARKS   = 1000;
 // Same host and port that served the page (with `npm run dev`, Vite proxies /ws).
 const WS_URL      = `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/ws`;
+const STATS_MS    = 500;   // the table is easier to read if it changes less often
 const FLUSH_MS    = 100;   // batch messages → max 10 React re-renders/sec
 
 // Keeps only the newest `max` elements, in place.
@@ -81,6 +98,8 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
   const [memSamples, setMemSamples] = useState<MemMessage[]>([]);
   const [sysSamples, setSysSamples] = useState<SysMessage[]>([]);
   const [connected,  setConnected]  = useState(false);
+  const [stats,      setStats]      = useState<SpanStat[]>([]);
+  const [threadNames, setThreadNames] = useState<Record<string, string>>({});
   const [droppedEvents, setDroppedEvents] = useState(0);
 
   const wsRef      = useRef<WebSocket | null>(null);
@@ -93,7 +112,12 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
   const memBuf  = useRef<MemMessage[]>([]);
   const sysBuf  = useRef<SysMessage[]>([]);
   const markBuf = useRef<MarkMessage[]>([]);
-  const nextMarkId = useRef(1);
+  const lastSeq = useRef(0);
+  const session = useRef(0);
+  const sessionChanged = useRef(false);
+  const statsRef = useRef(new SpanStats());
+  const namesBuf = useRef<Record<string, string> | null>(null);
+  const lastStats = useRef(0);
   const droppedBuf = useRef(0);
 
   const connect = useCallback(() => {
@@ -110,16 +134,38 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
     ws.onmessage = (ev) => {
       if (!mounted.current) return;
       try {
-        const msg = JSON.parse(ev.data as string) as SpansMessage | MarksMessage | MemMessage | SysMessage | { type: string };
-        if      (msg.type === 'spans') {
+        const msg = JSON.parse(ev.data as string) as HelloMessage | ThreadsMessage | SpansMessage | MarksMessage | MemMessage | SysMessage | { type: string };
+        if (msg.type === 'hello') {
+          const hello = msg as HelloMessage;
+          if (session.current !== 0 && session.current !== hello.session) {
+            // The application was restarted: its events do not mix with the old ones.
+            for (const buffer of [spanBuf, markBuf, memBuf, sysBuf]) buffer.current.length = 0;
+            droppedBuf.current = 0;
+            lastSeq.current = 0;
+            namesBuf.current = null;
+            statsRef.current = new SpanStats();
+            sessionChanged.current = true;
+          }
+          session.current = hello.session;
+        }
+        else if (msg.type === 'threads') {
+          namesBuf.current = { ...namesBuf.current, ...(msg as ThreadsMessage).names };
+        }
+        else if (msg.type === 'spans') {
           const batch = msg as SpansMessage;
+          statsRef.current.feed(batch.events);
           spanBuf.current.push(...batch.events);
           trim(spanBuf.current, MAX_SPANS);
           droppedBuf.current += batch.dropped ?? 0;
         }
         else if (msg.type === 'marks') {
           const batch = msg as MarksMessage;
-          for (const m of batch.events) markBuf.current.push({ ...m, id: nextMarkId.current++ });
+          // The marks sent on connecting may arrive again, or be known already.
+          for (const m of batch.events) {
+            if (m.seq <= lastSeq.current) continue;
+            lastSeq.current = m.seq;
+            markBuf.current.push(m);
+          }
           trim(markBuf.current, MAX_MARKS);
           droppedBuf.current += batch.dropped ?? 0;
         }
@@ -152,6 +198,26 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
     if (paused) return;
     const id = setInterval(() => {
       if (!mounted.current) return;
+      if (sessionChanged.current) {
+        sessionChanged.current = false;
+        setSpans([]);
+        setMarks([]);
+        setMemSamples([]);
+        setSysSamples([]);
+        setThreadNames({});
+        setDroppedEvents(0);
+        lastStats.current = 0;
+      }
+      if (namesBuf.current) {
+        const names = namesBuf.current;
+        namesBuf.current = null;
+        setThreadNames(prev => ({ ...prev, ...names }));
+      }
+      const now = Date.now();
+      if (now - lastStats.current >= STATS_MS) {
+        lastStats.current = now;
+        setStats(statsRef.current.snapshot());
+      }
       if (spanBuf.current.length) {
         const batch = spanBuf.current.splice(0);
         setSpans(prev => {
@@ -199,5 +265,10 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
     };
   }, [connect]);
 
-  return { marks, spans, memSamples, sysSamples, connected, droppedEvents };
+  const resetStats = useCallback(() => {
+    statsRef.current.reset();
+    setStats([]);
+  }, []);
+
+  return { stats, resetStats, threadNames, marks, spans, memSamples, sysSamples, connected, droppedEvents };
 }

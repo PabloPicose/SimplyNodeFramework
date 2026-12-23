@@ -85,7 +85,7 @@ export const MemoryGraph: React.FC<Props> = ({ samples, marks, selectedMark, onS
       {dots.map(({ mark, x, y }) => {
         const selected = mark === selectedMark;
         return (
-          <g key={mark.id} style={{ cursor: 'pointer' }} onClick={() => onSelectMark(selected ? null : mark)}>
+          <g key={mark.seq} style={{ cursor: 'pointer' }} onClick={() => onSelectMark(selected ? null : mark)}>
             <title>{markTitle(mark)}</title>
             {selected && <line x1={x} y1={PAD_T} x2={x} y2={PAD_T + CH} stroke="#fff" strokeWidth={1}/>}
             <circle cx={x} cy={y} r={selected ? 5 : 3.5} fill={markColor(mark)}

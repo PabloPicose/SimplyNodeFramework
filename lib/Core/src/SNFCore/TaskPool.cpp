@@ -10,6 +10,11 @@
 #include <exception>
 #include <stdexcept>
 
+namespace snf::profiler::detail {
+// Weak no-op in Application.cpp, overridden by the profiler library.
+void onWorkerThreadStarted(const char* role, std::size_t index);
+}  // namespace snf::profiler::detail
+
 namespace snf {
 
 namespace {
@@ -30,7 +35,10 @@ TaskPool::TaskPool(std::size_t maxThreadCount)
     maxThreadCount = std::max<std::size_t>(1, maxThreadCount);
     m_workers.reserve(maxThreadCount);
     for (std::size_t i = 0; i < maxThreadCount; ++i) {
-        m_workers.emplace_back([this]() { workerLoop(); });
+        m_workers.emplace_back([this, i]() {
+            snf::profiler::detail::onWorkerThreadStarted("task", i);
+            workerLoop();
+        });
     }
 #endif
 }

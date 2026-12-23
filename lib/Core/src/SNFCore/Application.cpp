@@ -33,6 +33,7 @@ namespace snf::profiler::detail {
     __attribute__((weak)) void init() {}
     __attribute__((weak)) void shutdown() {}
     __attribute__((weak)) void disableMemoryTracker() {}
+    __attribute__((weak)) void onWorkerThreadStarted(const char*, std::size_t) {}
 }
 
 namespace snf {

@@ -3,6 +3,7 @@ import type { CompleteSpan } from '../spanUtils';
 import { fmtNs, spanColor, spanKey } from '../spanUtils';
 import type { MarkMessage } from '../hooks/useProfilerSocket';
 import { markColor, markTitle } from '../markUtils';
+import { useThreadLabel } from '../threads';
 
 interface Props {
   completeSpans: CompleteSpan[];
@@ -34,6 +35,11 @@ const SLIDER_COL_W   = 26;    // width of each right-side slider column
 // Content visible height = room between ruler and overview strip
 const CONTENT_VIS_H  = VISIBLE_H - RULER_H - OVERVIEW_H - 4;
 
+// What fits in LABEL_W.
+function shortLabel(label: string): string {
+  return label.length > 13 ? label.slice(0, 12) + '…' : label;
+}
+
 function niceInterval(viewRangeNs: number): number {
   const rough = viewRangeNs / 6;
   const mag   = Math.pow(10, Math.floor(Math.log10(Math.max(rough, 1))));
@@ -44,6 +50,7 @@ function niceInterval(viewRangeNs: number): number {
 export const TraceTimeline: React.FC<Props> = ({
   completeSpans, selectedSpan, onSelectSpan, marks, selectedMark, onSelectMark,
 }) => {
+  const threadLabel = useThreadLabel();
   const [tooltip,    setTooltip]   = useState<TooltipState | null>(null);
   const [zoom,       setZoom]      = useState(1);    // 1=all; ZOOM_MAX=1/ZOOM_MAX of range
   const [panPct,     setPanPct]    = useState(1.0);  // 0=oldest 1=live
@@ -224,7 +231,8 @@ export const TraceTimeline: React.FC<Props> = ({
                       stroke="#1e293b" strokeWidth={1} />
                     <text x={LABEL_W - 4} y={baseY + PAD_TOP + ROW_H * 0.7}
                       textAnchor="end" fill="#64748b" fontSize={10}>
-                      T{tid.toString(16).slice(-4).toUpperCase()}
+                      <title>{threadLabel(tid)}</title>
+                      {shortLabel(threadLabel(tid))}
                     </text>
                   </g>
                 );
@@ -282,7 +290,7 @@ export const TraceTimeline: React.FC<Props> = ({
             const x = xForTs(m.ts);
             const sel = m === selectedMark;
             return (
-              <g key={m.id} style={{ cursor: 'pointer' }}
+              <g key={m.seq} style={{ cursor: 'pointer' }}
                 onClick={e => { e.stopPropagation(); onSelectMark(sel ? null : m); }}>
                 <title>{markTitle(m)}</title>
                 <line x1={x} y1={6} x2={x} y2={RULER_H + CONTENT_VIS_H}
@@ -423,6 +431,7 @@ const SliderColumn: React.FC<SliderColumnProps> = ({
 // ─── SpanTooltip ──────────────────────────────────────────────────────────────
 const SpanTooltip: React.FC<{ tooltip: TooltipState }> = ({ tooltip }) => {
   const { span, clientX, clientY } = tooltip;
+  const threadLabel = useThreadLabel();
   const left = clientX + 16 + 260 > window.innerWidth ? clientX - 268 : clientX + 16;
   return (
     <div style={{
@@ -437,7 +446,7 @@ const SpanTooltip: React.FC<{ tooltip: TooltipState }> = ({ tooltip }) => {
         {span.name}
       </div>
       <TRow label="category" value={span.cat} />
-      <TRow label="thread"   value={`T${span.tid.toString(16).slice(-4).toUpperCase()}`} />
+      <TRow label="thread"   value={threadLabel(span.tid)} />
       <TRow label="depth"    value={String(span.depth)} />
       <TRow label="duration" value={fmtNs(span.endNs - span.beginNs)} valueColor="#4ade80" />
       <div style={{ marginTop: 7, color: '#475569', fontSize: 10 }}>
