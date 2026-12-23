@@ -8,6 +8,7 @@ add_executable(SNFCoreTests
     ManualTimeTests.cpp
     CommandLineParserTests.cpp
     IniParserTests.cpp
+    CsvParserTests.cpp
     AbstractTableModelTests.cpp
     VariantTests.cpp
     RunnableTests.cpp

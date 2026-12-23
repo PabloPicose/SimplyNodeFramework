@@ -57,6 +57,7 @@ exact signatures. Everything is in `namespace snf` (widgets in `snf::widgets`).
 | Base of a device that reads and writes bytes | `IODevice` | `<SNFCore/IODevice.h>` |
 | Why a pool refused a task | `PoolError` | `<SNFCore/PoolError.h>` |
 | INI configuration | `IniParser` | `<SNFCore/IniParser.h>` |
+| CSV files and text | `CsvParser` | `<SNFCore/CsvParser.h>` |
 | Command line arguments | `CommandLineParser` | `<SNFCore/CommandLineParser.h>` |
 | One command line option | `CommandLineOption` | `<SNFCore/CommandLineOption.h>` |
 | Child processes | `Process` | `<SNFCore/Process.h>` |

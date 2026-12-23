@@ -487,6 +487,7 @@ doxygen docs/Doxyfile
 
 ### General
 - [x] Ini parser
+- [x] CSV parser
 - [x] JSON wrapper (nlohmann/json)
 - [x] HTTP server + request/response parser
 - [ ] TLV Packet helper (`[magic:4][flags:1][type:2][len:4][payload:N]`)
