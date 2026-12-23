@@ -34,6 +34,8 @@ namespace snf::profiler::detail {
     void pushMark(const char* category, std::string text);
     /// Implementation of SNF_PROFILER_THREAD_NAME.
     void setThreadName(std::string name);
+    /// Implementation of SNF_PROFILER_THREAD_INFO.
+    void addThreadInfo(const std::string& text);
 
     /// Returns a copy of @p name that is never freed; equal names share one.
     const char* internName(const std::string& name);
@@ -149,6 +151,15 @@ struct ScopeGuard {
  */
 #define SNF_PROFILER_THREAD_NAME(_snf_name_) ::snf::profiler::detail::setThreadName(_snf_name_)
 
+/**
+ * Says what the current thread is for, e.g. SNF_PROFILER_THREAD_INFO("Reads the
+ * sensors"). The dashboard shows it when the mouse is over the name of the thread.
+ *
+ * Each different text adds a line, up to 10, because several nodes can share a thread
+ * of the ThreadPool. Repeating one does nothing.
+ */
+#define SNF_PROFILER_THREAD_INFO(_snf_text_) ::snf::profiler::detail::addThreadInfo(_snf_text_)
+
 // The guard name must be unique per use. Pasting needs two levels so that
 // __COUNTER__ expands before ## (a direct _snf_scope_##__LINE__ yields the
 // literal _snf_scope___LINE__ every time).
@@ -219,6 +230,10 @@ struct ScopeGuard {
     } while (0)
 /// No-op when profiling is disabled.
 #define SNF_PROFILER_THREAD_NAME(...) \
+    do {                              \
+    } while (0)
+/// No-op when profiling is disabled.
+#define SNF_PROFILER_THREAD_INFO(...) \
     do {                              \
     } while (0)
 /// No-op when profiling is disabled.

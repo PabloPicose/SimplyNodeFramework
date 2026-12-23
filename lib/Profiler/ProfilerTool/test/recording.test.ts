@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
+import { threadCpu } from '../src/threads.ts';
 import { slowestSpans } from '../src/spanUtils.ts';
 import { Recording, loadRecording, samplesIn } from '../src/recording.ts';
 
@@ -108,4 +109,16 @@ test('the slowest calls, of a name or of the application', async () => {
     assert.equal(r.slowest(wanted).length, 50);
   }
   assert.equal(r.slowest(null)[0].endNs - r.slowest(null)[0].beginNs, 200);
+});
+
+test('the CPU and the description of a thread stay with it', async () => {
+  const r = await loadRecording([source('t-1.json', json(header(1, 1000, 0),
+    { type: 'threads', names: { 7: 'main' }, about: { 7: ['Does this'] } },
+    ...[0.5, 0.1, 0.3].map((cpu, i) => ({ type: 'sys', ts: (i + 1) * 5e8, cpu: [], ram_used: 0, ram_free: 0, net: {}, threads: { 7: cpu } }))))]);
+  const tid = Number(Object.keys(r.threadNames)[0]);
+  assert.deepEqual(r.threadAbout[tid], ['Does this']);
+  const used = (from: number, to: number) => threadCpu(r.sys, from, to).get(tid)?.toFixed(2);
+  assert.equal(used(6e8, 1.4e9), '0.20');
+  assert.equal(used(6e8, 7e8), '0.10');   // shorter than the time between samples
+  assert.equal(used(9e9, 10e9), undefined);
 });

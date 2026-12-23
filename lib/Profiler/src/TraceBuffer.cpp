@@ -1,9 +1,12 @@
 #include "Profiler/TraceBuffer.h"
+
 #include <algorithm>
 #include <cstdlib>
-#include <new>
 #include <mutex>
+#include <new>
 #include <vector>
+
+#include "Names.h"
 
 namespace snf::profiler {
 
@@ -25,6 +28,7 @@ TraceBuffer::TraceBuffer()
     : m_data(static_cast<TraceEvent*>(std::malloc(sizeof(TraceEvent) * kCapacity)))
 {
     if (!m_data) throw std::bad_alloc();
+    detail::registerThread();
     std::lock_guard<std::mutex> lk(g_registryMutex);
     g_registry.push_back(this);
 }

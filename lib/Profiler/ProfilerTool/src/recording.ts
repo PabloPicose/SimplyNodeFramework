@@ -69,6 +69,7 @@ export class Recording {
   forgottenSpans = 0; // did not fit here
   forgottenMarks = 0;
   threadNames: Record<string, string> = {};
+  threadAbout: Record<string, string[]> = {};
   marks: MarkMessage[] = [];
   mem: MemMessage[] = [];
   sys: SysMessage[] = [];
@@ -97,13 +98,17 @@ export class Recording {
     else if (m.type === 'threads') {
       for (const [tid, name] of Object.entries((m as unknown as { names: Record<string, string> }).names))
         this.threadNames[this.thread(Number(tid))] = name;
+      for (const [tid, lines] of Object.entries((m as unknown as { about?: Record<string, string[]> }).about ?? {}))
+        this.threadAbout[this.thread(Number(tid))] = lines;
     } else if (m.type === 'marks') this.feedMarks((m as unknown as { events: MarkMessage[] }).events);
     else if (m.type === 'mem') {
       const mem = m as unknown as MemMessage;
       this.mem.push({ ...mem, ts: this.time(mem.ts) });
     } else if (m.type === 'sys') {
       const sys = m as unknown as SysMessage;
-      this.sys.push({ ...sys, ts: this.time(sys.ts) });
+      const threads = sys.threads && Object.fromEntries(
+        Object.entries(sys.threads).map(([tid, cpu]) => [this.thread(Number(tid)), cpu]));
+      this.sys.push({ ...sys, threads, ts: this.time(sys.ts) });
       if (this.sys.length > MAX_SYS) this.sys = this.sys.filter((_, i) => i % 2 === 0);
     } else if (m.type === 'dropped') this.dropped += (m as unknown as { events: number }).events;
   }

@@ -65,10 +65,13 @@ TEST(Serialization, SysSampleWithManyInterfacesIsComplete)
     for (int i = 0; i < 40; ++i)
         s.net["veth" + std::to_string(1000000 + i)] = {123456789, 987654321};
 
+    s.thread_cpu = {{7, 0.25f}, {4294967295u, 1.0f}};
+
     auto obj = parseObject(profiler::detail::serializeSysSample(s));
 
     EXPECT_EQ(obj["cpu"].asArray().size(), 64u);
     EXPECT_EQ(obj["net"].asObject().size(), 40u);
+    EXPECT_EQ(obj["threads"].asObject().size(), 2u);
 }
 
 TEST(Serialization, BatchHoldsEveryEventInOrder)

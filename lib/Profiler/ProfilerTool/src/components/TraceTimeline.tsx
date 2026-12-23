@@ -1,10 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import type { CompleteSpan } from '../spanUtils';
 import { fmtNs, spanColor, spanKey } from '../spanUtils';
-import type { MarkMessage } from '../hooks/useProfilerSocket';
+import type { MarkMessage, SysMessage } from '../hooks/useProfilerSocket';
 import { useTimeGestures, useWidth } from '../hooks/useTimeControl';
 import { markColor, markTitle } from '../markUtils';
-import { useThreadLabel } from '../threads';
+import { fmtCpu, threadCpu, useThreadLabel } from '../threads';
 import type { TimeCursor } from '../hooks/useTimeCursor';
 import type { TimeControl } from '../timeView';
 import { rulerTicks, shortTime } from '../timeView';
@@ -13,6 +13,8 @@ import { TimeScrollbar } from './TimeControls';
 
 interface Props {
   spans: CompleteSpan[];   // there can be more than those of the window
+  about: Record<string, string[]>;  // what each thread is for
+  sys: SysMessage[];
   time: TimeControl;
   cursor: TimeCursor;
   selectedSpan: CompleteSpan | null;
@@ -53,7 +55,7 @@ function stack<T extends { rows: number }>(sorted: T[]) {
 }
 
 export const TraceTimeline: React.FC<Props> = ({
-  spans, time, cursor, selectedSpan, onSelectSpan, marks, selectedMark, onSelectMark,
+  spans, about, sys, time, cursor, selectedSpan, onSelectSpan, marks, selectedMark, onSelectMark,
 }) => {
   const threadLabel = useThreadLabel();
   const [tooltip, setTooltip] = useState<TooltipState | null>(null);
@@ -76,6 +78,16 @@ export const TraceTimeline: React.FC<Props> = ({
         a.label.localeCompare(b.label, 'en', { numeric: true }) || a.tid - b.tid);
     return stack(sorted);
   }, [spans, threadLabel]);
+
+  const cpu = useMemo(() => threadCpu(sys, view.from, view.to), [sys, view.from, view.to]);
+  const threadTip = (tid: number, label: string) => {
+    const used = cpu.get(tid);
+    return [
+      label,
+      ...(about[tid] ?? ['Say here what it is for with SNF_PROFILER_THREAD_INFO']).map(line => `• ${line}`),
+      ...(used === undefined ? [] : ['', `CPU: ${fmtCpu(used)} of one core, on average in the time shown`]),
+    ].join('\n');
+  };
 
   // The bars to draw. Those too thin to tell from the previous one are left out.
   const bars = useMemo(() => {
@@ -132,10 +144,17 @@ export const TraceTimeline: React.FC<Props> = ({
               {threads.map(t => (
                 <g key={t.tid}>
                   <line x1={0} x2={width} y1={t.y + t.height} y2={t.y + t.height} stroke="#1e293b" />
-                  <text x={LABEL_W - 8} y={t.y + PAD + ROW_H * 0.66} textAnchor="end" fill="#cbd5e1" fontSize={12}
-                    data-tip={`Thread "${t.label}". Name yours with SNF_PROFILER_THREAD_NAME`}>
-                    {shortLabel(t.label)}
-                  </text>
+                  <g data-tip={threadTip(t.tid, t.label)}>
+                    <rect x={0} y={t.y} width={LABEL_W} height={t.height} fill="transparent" />
+                    <text x={LABEL_W - 8} y={t.y + 16} textAnchor="end" fill="#cbd5e1" fontSize={12}>
+                      {shortLabel(t.label)}
+                    </text>
+                    {cpu.has(t.tid) && (
+                      <text x={LABEL_W - 8} y={t.y + 30} textAnchor="end" fill="#60a5fa" fontSize={11}>
+                        {fmtCpu(cpu.get(t.tid)!)} CPU
+                      </text>
+                    )}
+                  </g>
                 </g>
               ))}
               {bars.map(({ span, x, y, w }) => {

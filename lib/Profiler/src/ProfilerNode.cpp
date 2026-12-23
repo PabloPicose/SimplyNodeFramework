@@ -31,7 +31,10 @@ ProfilerNode::ProfilerNode(snf::Node* parent, std::unique_ptr<detail::TraceRecor
         const MemoryTracker::Uncounted uncounted;
         m_history.reserve(kMemoryHistory);
     }
-    timer->timeout.connect([this]() { drainAndProcess(); });
+    timer->timeout.connect([this]() {
+        SNF_PROFILER_THREAD_INFO("SNF Profiler: collects the measurements, 10 times per second");
+        drainAndProcess();
+    });
     timer->start(std::chrono::milliseconds(PROFILER_FLUSH_INTERVAL_MS));
     // Placement only: if no worker is available the node keeps working on its current thread.
     (void) moveToThreadPool();
@@ -184,6 +187,8 @@ void init() {
 
     MemoryTracker::enable();
     setDefaultThreadName("main");
+    addThreadInfo("The main thread: the one that created the Application");
+    addThreadInfo("SNF Profiler: sends the data to this page");
 
     g_profilerNode = new ProfilerNode(nullptr, makeRecorder());
     g_sysMonitor     = new SysMonitor();

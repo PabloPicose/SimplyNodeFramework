@@ -36,6 +36,7 @@ export interface SysMessage {
   ram_used: number;
   ram_free: number;
   net: Record<string, { rx_Bps: number; tx_Bps: number }>;
+  threads?: Record<string, number>;  // CPU of each thread, 1 is a whole core; older recordings do not have it
 }
 
 // Something that happened at one instant: TRACE_MARK or a log message.
@@ -65,6 +66,7 @@ interface HelloMessage {
 interface ThreadsMessage {
   type: 'threads';
   names: Record<string, string>;
+  about?: Record<string, string[]>;
 }
 
 export interface UseProfilerSocketResult {
@@ -72,6 +74,7 @@ export interface UseProfilerSocketResult {
   resetStats: () => void;
   clearMarks: () => void;
   threadNames: Record<string, string>;
+  threadAbout: Record<string, string[]>;
   marks: MarkMessage[];
   spans: SpanMessage[];
   memSamples: MemMessage[];
@@ -82,7 +85,7 @@ export interface UseProfilerSocketResult {
 
 const MAX_SPANS   = 40000;
 const MAX_MEM     = 36000;  // 1 hour
-const MAX_SYS     = 120;   // 1 minute
+const MAX_SYS     = 7200;  // 1 hour
 const MAX_MARKS   = 1000;
 // Same host and port that served the page (with `npm run dev`, Vite proxies /ws).
 const WS_URL      = `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/ws`;
@@ -106,6 +109,7 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
   const [connected,  setConnected]  = useState(false);
   const [stats,      setStats]      = useState<SpanStat[]>([]);
   const [threadNames, setThreadNames] = useState<Record<string, string>>({});
+  const [threadAbout, setThreadAbout] = useState<Record<string, string[]>>({});
   const [droppedEvents, setDroppedEvents] = useState(0);
 
   const wsRef      = useRef<WebSocket | null>(null);
@@ -125,6 +129,7 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
   const sessionChanged = useRef(false);
   const statsRef = useRef(new SpanStats());
   const namesBuf = useRef<Record<string, string> | null>(null);
+  const aboutBuf = useRef<Record<string, string[]> | null>(null);
   const lastStats = useRef(0);
   const droppedBuf = useRef(0);
 
@@ -166,6 +171,7 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
             lastSeq.current = 0;
             lastMemTs.current = 0;
             namesBuf.current = null;
+            aboutBuf.current = null;
             statsRef.current = new SpanStats();
             sessionChanged.current = true;
           }
@@ -173,6 +179,7 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
         }
         else if (msg.type === 'threads') {
           namesBuf.current = { ...namesBuf.current, ...(msg as ThreadsMessage).names };
+          aboutBuf.current = { ...aboutBuf.current, ...(msg as ThreadsMessage).about };
         }
         else if (msg.type === 'spans') {
           const batch = msg as SpansMessage;
@@ -231,6 +238,7 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
         setMemSamples([]);
         setSysSamples([]);
         setThreadNames({});
+        setThreadAbout({});
         setDroppedEvents(0);
         lastStats.current = 0;
       }
@@ -238,6 +246,11 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
         const names = namesBuf.current;
         namesBuf.current = null;
         setThreadNames(prev => ({ ...prev, ...names }));
+      }
+      if (aboutBuf.current) {
+        const about = aboutBuf.current;
+        aboutBuf.current = null;
+        setThreadAbout(prev => ({ ...prev, ...about }));
       }
       const now = Date.now();
       if (now - lastStats.current >= STATS_MS) {
@@ -301,5 +314,5 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
     setMarks([]);
   }, []);
 
-  return { stats, resetStats, clearMarks, threadNames, marks, spans, memSamples, sysSamples, connected, droppedEvents };
+  return { stats, resetStats, clearMarks, threadNames, threadAbout, marks, spans, memSamples, sysSamples, connected, droppedEvents };
 }

@@ -221,6 +221,15 @@ std::string serializeSysSample(const SysSample& s) {
         out += std::to_string(stat.tx_Bps);
         out += '}';
     }
+    out += R"(},"threads":{)";
+    first = true;
+    for (const auto& [id, usage] : s.thread_cpu) {
+        if (! first) out += ',';
+        first = false;
+        char tmp[48];
+        std::snprintf(tmp, sizeof(tmp), "\"%u\":%.4f", static_cast<unsigned>(id), static_cast<double>(usage));
+        out += tmp;
+    }
     out += "}}";
     return out;
 }

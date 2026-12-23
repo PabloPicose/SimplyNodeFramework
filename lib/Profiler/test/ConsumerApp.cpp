@@ -22,6 +22,7 @@ void work(bool traced)
     TRACE_EVENT("app");
     TRACE_EVENT("app", spanName());
     SNF_PROFILER_THREAD_NAME("worker");
+    SNF_PROFILER_THREAD_INFO("does the work");
 
     // Each macro must be a single statement in both modes.
     if (traced)

@@ -2,13 +2,6 @@
 
 #include <gtest/gtest.h>
 
-#include "Profiler/SysMonitor.h"
-#include "Profiler/integration.h"
-#include "SNFCore/Application.h"
-#include "SNFCore/Connection.h"
-#include "SNFCore/EventLoop.h"
-#include "SNFCore/Timer.h"
-
 #include <atomic>
 #include <chrono>
 #include <memory>
@@ -17,6 +10,15 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+#include "Names.h"
+#include "Profiler/Macros.h"
+#include "Profiler/SysMonitor.h"
+#include "Profiler/integration.h"
+#include "SNFCore/Application.h"
+#include "SNFCore/Connection.h"
+#include "SNFCore/EventLoop.h"
+#include "SNFCore/Timer.h"
 
 using namespace snf;
 using namespace snf::profiler;
@@ -191,6 +193,59 @@ TEST_F(SysMonitorFixture, CpuUsageValuesInRange)
         EXPECT_LE(usage, 1.0f)
             << "cpu_usage value out of [0,1] range: " << usage;
     }
+}
+
+TEST(ThreadStat, ReadsTheCpuTimeWhateverTheNameOfTheThread)
+{
+    uint64_t time = 0;
+    const std::string line = "42 (odd ) name) S 1 2 3 4 5 6 7 8 9 10 30 12 0 0 20 0 1";
+    ASSERT_TRUE(snf::profiler::detail::parseThreadStat(line, 100, time));
+    EXPECT_EQ(time, 420'000'000u);
+    EXPECT_FALSE(snf::profiler::detail::parseThreadStat("42 (cut", 100, time));
+    EXPECT_FALSE(snf::profiler::detail::parseThreadStat("42 (name) S 1 2", 100, time));
+}
+
+TEST_F(SysMonitorFixture, TellsTheBusyThreadFromTheIdleOne)
+{
+    std::atomic<bool> stop{false};
+    std::atomic<uint32_t> busyId{0};
+    std::atomic<uint32_t> idleId{0};
+    std::thread busy([&]() {
+        SNF_PROFILER_THREAD_NAME("busy");
+        busyId = snf::profiler::detail::tid();
+        while (! stop) {
+        }
+    });
+    std::thread idle([&]() {
+        SNF_PROFILER_THREAD_NAME("idle");
+        idleId = snf::profiler::detail::tid();
+        while (! stop) std::this_thread::sleep_for(20ms);
+    });
+
+    auto busyUsage = std::make_shared<float>(-1.0f);
+    auto idleUsage = std::make_shared<float>(-1.0f);
+    auto done = std::make_shared<std::atomic<bool>>(false);
+    auto conn =
+        snf::profiler::detail::sysMonitor()->sampleReady.connect([&, busyUsage, idleUsage, done](const SysSample& s) {
+            const auto b = s.thread_cpu.find(busyId);
+            const auto i = s.thread_cpu.find(idleId);
+            if (done->load() || b == s.thread_cpu.end() || i == s.thread_cpu.end()) return;
+            *busyUsage = b->second;
+            *idleUsage = i->second;
+            done->store(true);
+        });
+    runUntil(*done, 5000ms);
+    conn.disconnect();
+    stop = true;
+    busy.join();
+    idle.join();
+
+    ASSERT_TRUE(done->load());
+    // Not close to 1: the tests can share the core with others.
+    EXPECT_GT(*busyUsage, 0.1f);
+    EXPECT_LE(*busyUsage, 1.0f);
+    EXPECT_GE(*idleUsage, 0.0f);
+    EXPECT_LT(*idleUsage, *busyUsage);
 }
 
 TEST_F(SysMonitorFixture, RamValuesArePositive)

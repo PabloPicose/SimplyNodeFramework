@@ -28,7 +28,7 @@ import { CallStackPanel } from '../components/CallStackPanel';
 export const ProfilerDashboard: React.FC = () => {
   const [paused, setPaused] = useState(false);
   const {
-    stats, resetStats, clearMarks, threadNames, marks, spans, memSamples, sysSamples, connected, droppedEvents,
+    stats, resetStats, clearMarks, threadNames, threadAbout, marks, spans, memSamples, sysSamples, connected, droppedEvents,
   } = useProfilerSocket(paused);
   const [selectedMark, setSelectedMark] = useState<MarkMessage | null>(null);
   const [filter, setFilter] = useState('');
@@ -48,6 +48,7 @@ export const ProfilerDashboard: React.FC = () => {
     }
     return to > from ? { from, to } : { from: 0, to: 1 };
   }, [completeSpans, marks, memSamples]);
+  const lastMinute = useMemo(() => sysSamples.slice(-120), [sysSamples]);
   const pause = () => setPaused(true);
   const timelineOwn = useLiveTime(5e9, limits, paused, pause);
   const memoryOwn = useLiveTime(30e9, limits, paused, pause);
@@ -152,7 +153,7 @@ export const ProfilerDashboard: React.FC = () => {
             <SlowestCalls slowest={slowest} names={stats} />
             <TimeControls time={timeline} widths={[1e9, 5e9, 30e9]} cursor={cursor} />
             <TraceTimeline
-              spans={completeSpans} time={timeline} cursor={cursor} selectedSpan={selectedSpan} onSelectSpan={setSelectedSpan}
+              spans={completeSpans} about={threadAbout} sys={sysSamples} time={timeline} cursor={cursor} selectedSpan={selectedSpan} onSelectSpan={setSelectedSpan}
               marks={visibleMarks} selectedMark={selectedMark} onSelectMark={setSelectedMark}
             />
           </Section>
@@ -178,7 +179,7 @@ export const ProfilerDashboard: React.FC = () => {
           </Section>
 
           <Section title="System" help={HELP.system}>
-            <SysMonitor samples={sysSamples} />
+            <SysMonitor samples={lastMinute} />
           </Section>
         </div>
 

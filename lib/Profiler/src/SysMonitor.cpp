@@ -1,10 +1,14 @@
 #include "Profiler/SysMonitor.h"
 
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <utility>
 
+#include "Names.h"
+#include "Profiler/Macros.h"
 #include "Profiler/MemoryTracker.h"
 #include "SNFCore/Timer.h"
 
@@ -14,7 +18,10 @@ SysMonitor::SysMonitor(snf::Node* parent, std::chrono::milliseconds interval)
     : snf::Node(parent)
 {
     auto* timer = new snf::Timer(this);
-    timer->timeout.connect([this]() { onTimer(); });
+    timer->timeout.connect([this]() {
+        SNF_PROFILER_THREAD_INFO("SNF Profiler: reads the CPU, memory and network usage twice per second");
+        onTimer();
+    });
     timer->start(interval);
     // Placement only: if no worker is available the node keeps working on its current thread.
     (void) moveToThreadPool();
@@ -116,6 +123,7 @@ void SysMonitor::onTimer() {
         std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count());
 
+    auto curThreads = detail::threadCpuTimes();
     auto curCpu = readCpuStats();
     auto curNet = readNetStats();
     uint64_t ramUsed = 0, ramFree = 0;
@@ -123,6 +131,7 @@ void SysMonitor::onTimer() {
 
     if (m_firstSample) {
         m_prevCpu     = curCpu;
+        m_prevThreads = curThreads;
         m_prevNet     = curNet;
         m_prevTs      = ts;
         m_firstSample = false;
@@ -154,6 +163,14 @@ void SysMonitor::onTimer() {
         }
     }
 
+    for (const auto& [id, time] : curThreads) {
+        const auto it = m_prevThreads.find(id);
+        if (it == m_prevThreads.end() || time < it->second || elapsed.count() <= 0) continue;
+        const double usage = static_cast<double>(time - it->second) / static_cast<double>(elapsed.count());
+        sample.thread_cpu[id] = static_cast<float>(std::min(usage, 1.0));
+    }
+
+    m_prevThreads = std::move(curThreads);
     m_prevCpu = curCpu;
     m_prevNet = curNet;
     m_prevTs  = ts;

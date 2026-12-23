@@ -183,7 +183,12 @@ TEST_F(ProfilerServerFixture, ServesDashboardOnTheSamePort)
 TEST_F(ProfilerServerFixture, LateClientReceivesEarlierMarksAndThreadNames)
 {
     TRACE_MARK("clients", "early bird");
-    std::thread([]() { SNF_PROFILER_THREAD_NAME("my-worker"); }).join();
+    std::thread([]() {
+        SNF_PROFILER_THREAD_NAME("my-worker");
+        SNF_PROFILER_THREAD_INFO("Does this");
+        SNF_PROFILER_THREAD_INFO("Does that");
+        SNF_PROFILER_THREAD_INFO("Does this");
+    }).join();
     std::atomic<bool> never{false};
     runUntil(never, 300ms);  // drained by now, with nobody connected
 
@@ -207,6 +212,7 @@ TEST_F(ProfilerServerFixture, LateClientReceivesEarlierMarksAndThreadNames)
     EXPECT_NE(threads->find("\"my-worker\""), std::string::npos) << *threads;
     EXPECT_NE(threads->find("\"pool-1\""), std::string::npos) << *threads;
     EXPECT_NE(threads->find("\"task-1\""), std::string::npos) << *threads;
+    EXPECT_NE(threads->find(R"(["Does this","Does that"])"), std::string::npos) << *threads;
 }
 
 // The memory graph shows also what happened before the page was opened.

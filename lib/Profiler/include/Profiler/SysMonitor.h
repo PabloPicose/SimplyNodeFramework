@@ -36,10 +36,11 @@ struct SysSample {
     uint64_t                            ram_free_bytes;
     struct NetIface { uint64_t rx_Bps; uint64_t tx_Bps; };
     std::map<std::string, NetIface>     net;
+    std::map<uint32_t, float> thread_cpu;  ///< By thread id: 1.0 is one whole core.
 };
 
 /**
- * @brief Periodically samples host CPU, memory, and network usage.
+ * @brief Periodically samples host CPU, memory, and network usage, and the CPU of each thread.
  */
 class SysMonitor : public snf::Node {
 public:
@@ -61,6 +62,7 @@ private:
 
     std::vector<CpuStat>           m_prevCpu;
     std::map<std::string, NetStat> m_prevNet;
+    std::map<uint32_t, uint64_t> m_prevThreads;
     uint64_t                       m_prevTs{0};
     bool                           m_firstSample{true};
 

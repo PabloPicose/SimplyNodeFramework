@@ -1,4 +1,6 @@
 #pragma once
+#include <cstdint>
+#include <map>
 #include <string>
 
 namespace snf::profiler::detail {
@@ -6,10 +8,20 @@ namespace snf::profiler::detail {
 /// Names the current thread unless it already has a name.
 void setDefaultThreadName(const char* name);
 
-/// {"type":"threads","names":{"<tid>":"<name>"}} with every named thread.
+/// Lets the CPU usage of the current thread be measured, whether or not it has a name.
+void registerThread();
+
+/// CPU time used so far by each registered thread that is still running, in nanoseconds.
+std::map<uint32_t, uint64_t> threadCpuTimes();
+
+/// {"type":"threads","names":{"<tid>":"<name>"},"about":{"<tid>":["<line>",..]}} with
+/// every thread that has a name or a description.
 std::string serializeThreadNames();
 
-/// True once after any thread was named or renamed.
+/// CPU time in a line of /proc/<pid>/task/<tid>/stat.
+bool parseThreadStat(const std::string& line, uint64_t ticksPerSecond, uint64_t& time);
+
+/// True once after any thread was named, renamed or described.
 bool takeThreadNamesChanged();
 
 }  // namespace snf::profiler::detail

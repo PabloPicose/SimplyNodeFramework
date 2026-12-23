@@ -81,7 +81,7 @@ export const RecordingView: React.FC<{ recording: Recording }> = ({ recording })
             <SlowestCalls slowest={slowest} names={recording.stats} />
             <TimeControls time={time} widths={[1e7, 1e8, 1e9, 1e10]} cursor={cursor} />
             <TraceTimeline
-              spans={spans} time={time} cursor={cursor} selectedSpan={selectedSpan} onSelectSpan={setSelectedSpan}
+              spans={spans} about={recording.threadAbout} sys={recording.sys} time={time} cursor={cursor} selectedSpan={selectedSpan} onSelectSpan={setSelectedSpan}
               marks={marks} selectedMark={selectedMark} onSelectMark={setSelectedMark}
             />
           </Section>

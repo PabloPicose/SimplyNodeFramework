@@ -34,7 +34,8 @@ target_link_libraries(SNFProfilerTests
         SNFJson
         GTest::gtest_main
 )
-target_include_directories(SNFProfilerTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../../test/support")
+target_include_directories(SNFProfilerTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../../test/support"
+                                                    "${CMAKE_CURRENT_SOURCE_DIR}/../src")
 if(ZLIB_FOUND)
     target_link_libraries(SNFProfilerTests PRIVATE ZLIB::ZLIB)
     target_compile_definitions(SNFProfilerTests PRIVATE SNF_PROFILER_HAS_ZLIB)

@@ -37,7 +37,10 @@ using namespace std::chrono_literals;
 void amasar()
 {
     TRACE_EVENT("cocina", "amasar");
-    std::this_thread::sleep_for(100ms);
+    // Trabaja de verdad: ocupa la CPU 100 ms. Las demas solo esperan (sleep_for).
+    const auto fin = std::chrono::steady_clock::now() + 100ms;
+    while (std::chrono::steady_clock::now() < fin) {
+    }
 }
 
 void ponerIngredientes()
@@ -70,6 +73,11 @@ void hacerPizza(const std::string& cliente, bool familiar)
     static std::atomic<int> cocineros{0};
     thread_local const int numero = ++cocineros;
     SNF_PROFILER_THREAD_NAME("cocinero " + std::to_string(numero));
+
+    // Y esto explica para que sirve: pon el raton sobre "cocinero 1" para leerlo.
+    // Debajo del nombre sale la CPU que gasta. Es poca, y casi toda de "amasar":
+    // durante "hornear" el cocinero solo espera. Una barra larga no siempre es trabajo.
+    SNF_PROFILER_THREAD_INFO("Hace las pizzas de una en una");
 
     {
         TRACE_EVENT("cocina", "hacer pizza");
@@ -106,6 +114,8 @@ int main(int argc, char** argv)
     snf::Application app(argc, argv);  // arranca tambien el dashboard
     app.watchUnixSignals({SIGINT, SIGTERM});
     app.unixSignal.connect([&app](int) { app.quit(); });
+
+    SNF_PROFILER_THREAD_INFO("El camarero: apunta los pedidos");
 
     snf::TaskPool cocina(2);
 

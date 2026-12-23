@@ -32,6 +32,7 @@ Que cualquier aplicación pueda enlazar `SNFProfiler`, abrir el dashboard y ente
 
 - [x] Tabla por span: llamadas, total, media, p99 y máximo.
 - [x] `SNF_PROFILER_THREAD_NAME(nombre)`, y nombres automáticos para el hilo principal y los del pool.
+- [x] `SNF_PROFILER_THREAD_INFO(texto)` explica en el dashboard para qué es cada hilo, y se ve su uso de CPU.
 - [x] Nombres de span dinámicos sin riesgo: `TRACE_EVENT` guarda el puntero, y con `c_str()` puede leer memoria liberada.
 - [x] Un evento de cierre perdido (buffer lleno) no debe descolocar los spans siguientes del hilo.
 
