@@ -497,6 +497,8 @@ TEST_F(PooledSocketFixture, pooledServerMovedBackToMainKeepsServing)
     const std::uint16_t port = echo->server->serverPort();
     ASSERT_TRUE(echo->moveToTaskPool(&pool));
     EXPECT_EQ(tcpEcho(port, "in pool"), "in pool");
+    // The client closed, but its handler stays in the pool until it sees the disconnection.
+    ASSERT_TRUE(waitUntil([&]() { return pool.ioWatchCount() == 1u; }));  // the listening socket
 
     ASSERT_TRUE(echo->moveToThread(std::this_thread::get_id()));  // posted to the strand
     pool.waitForDone();
