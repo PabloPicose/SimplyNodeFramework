@@ -1,12 +1,14 @@
 #pragma once
 
 #ifdef SNF_ENABLE_PROFILING
-#  include "TraceBuffer.h"
-#  include "TraceEvent.h"
-#  include <chrono>
-#  include <cstdint>
-#  include <functional>
-#  include <thread>
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <thread>
+
+#include "TraceBuffer.h"
+#include "TraceEvent.h"
 
 namespace snf::profiler::detail {
     /// Returns a monotonic timestamp in nanoseconds.
@@ -22,6 +24,10 @@ namespace snf::profiler::detail {
     }
     /// Implementation of SNF_PROFILER_SET_PORT.
     void setPort(uint16_t port);
+    /// Implementation of SNF_PROFILER_RECORD.
+    void setTraceFile(std::string path);
+    /// Implementation of TRACE_MARK.
+    void pushMark(const char* category, std::string text);
 }
 
 /**
@@ -60,6 +66,21 @@ struct ScopeGuard {
  * takes a free one and prints its URL.
  */
 #define SNF_PROFILER_SET_PORT(_snf_port_) ::snf::profiler::detail::setPort(_snf_port_)
+
+/**
+ * Records the trace into a file, one JSON object per line, whether or not a
+ * dashboard is connected. Nothing is written unless this is used. An existing
+ * file is replaced, and the file grows for as long as the application runs.
+ * Must run before the snf::Application is constructed.
+ */
+#define SNF_PROFILER_RECORD(_snf_path_) ::snf::profiler::detail::setTraceFile(_snf_path_)
+
+/**
+ * Marks that something happened now, e.g. TRACE_MARK("clients", "connected: " + id).
+ * The text is copied, so it can be built on the spot (up to 1 KB is kept). The
+ * messages of snf::Logger appear as marks by themselves.
+ */
+#define TRACE_MARK(_snf_cat_, _snf_text_) ::snf::profiler::detail::pushMark(_snf_cat_, _snf_text_)
 
 // The guard name must be unique per use. Pasting needs two levels so that
 // __COUNTER__ expands before ## (a direct _snf_scope_##__LINE__ yields the
@@ -137,6 +158,14 @@ struct ScopeGuard {
 #define SNF_PROFILER_SET_PORT(_snf_port_) \
     do {                                  \
         (void) sizeof(_snf_port_);        \
+    } while (0)
+/// No-op when profiling is disabled.
+#define SNF_PROFILER_RECORD(...) \
+    do {                         \
+    } while (0)
+/// No-op when profiling is disabled.
+#define TRACE_MARK(...) \
+    do {                \
     } while (0)
 /// No-op when profiling is disabled.
 #  define TRACE_EVENT(...)         do {} while(0)

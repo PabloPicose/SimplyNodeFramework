@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <string>
 
 #include "Profiler/Macros.h"
 #include "SNFCore/Application.h"
@@ -30,17 +31,19 @@ void work(bool traced)
 
     TRACE_MEMORY_ALLOC(nullptr, 16);
     TRACE_MEMORY_FREE(nullptr);
+    TRACE_MARK("app", std::string("mark ") + spanName());
 }
 
 int main(int argc, char** argv)
 {
     const std::uint16_t port = 0;  // any free port
     SNF_PROFILER_SET_PORT(port);
+    SNF_PROFILER_RECORD("");  // no file
     snf::Application app(argc, argv);
     work(true);
 
 #ifdef SNF_ENABLE_PROFILING
-    const int expected = 2;
+    const int expected = 3;
 #else
     const int expected = 0;  // no cost at all: not even the arguments
 #endif

@@ -3,6 +3,18 @@
 // detail::init().  We access it through the getter exposed in integration.h.
 
 #include <gtest/gtest.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <chrono>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
 
 #include "Profiler/Macros.h"
 #include "Profiler/ProfilerNode.h"
@@ -11,17 +23,11 @@
 #include "Profiler/integration.h"
 #include "SNFCore/Application.h"
 #include "SNFCore/EventLoop.h"
+#include "SNFCore/Logging.h"
 #include "SNFCore/Timer.h"
-
-#include <atomic>
-#include <chrono>
-#include <dirent.h>
-#include <memory>
-#include <mutex>
-#include <string>
-#include <thread>
-#include <unistd.h>
-#include <vector>
+#include "SNFJson/JsonArray.h"
+#include "SNFJson/JsonDocument.h"
+#include "SNFJson/JsonObject.h"
 
 using namespace snf;
 using namespace snf::profiler;
@@ -34,7 +40,12 @@ namespace {
 class ProfilerNodeFixture : public ::testing::Test
 {
 public:
-    void SetUp() override { m_app = new Application(0, nullptr); }
+    void SetUp() override
+    {
+        m_app = new Application(0, nullptr);
+        // The tests read broadcastMessage directly, without a dashboard.
+        snf::profiler::detail::profilerNode()->addConsumer();
+    }
 
     void TearDown() override
     {
@@ -168,53 +179,124 @@ TEST_F(ProfilerNodeFixture, BroadcastMessageContainsValidJson)
     EXPECT_NE(firstMsg.find("\"type\""), std::string::npos);
 }
 
-TEST_F(ProfilerNodeFixture, TraceFileIsCreatedOnChunkFlush)
+// Serializing for nobody would only disturb the application being measured.
+TEST_F(ProfilerNodeFixture, NothingIsBroadcastWithoutConsumers)
 {
     auto* pn = snf::profiler::detail::profilerNode();
-    ASSERT_NE(pn, nullptr);
+    pn->removeConsumer();
 
     auto probe = std::make_shared<BroadcastProbe>();
-    ScopedConnection connection(pn->broadcastMessage.connect([probe](const std::string&) {
-        probe->done.store(true);
-    }));
-
-    pushEvents(PROFILER_CHUNK_SIZE + 1);
+    std::this_thread::sleep_for(200ms);  // a tick that already saw the consumer has ended
+    ScopedConnection connection(
+        pn->broadcastMessage.connect([probe](const std::string&) { probe->count.fetch_add(1); }));
+    pushEvents(10);
     runUntil(probe->done, 400ms);
+    EXPECT_EQ(probe->count.load(), 0);
 
-    EXPECT_TRUE(probe->done.load());
+    // The buffers were emptied all the same.
+    std::vector<TraceEvent> left;
+    TraceBuffer::current().drain(left);
+    for (const TraceEvent& e : left) EXPECT_STRNE(e.category, "test_cat");
+}
 
-    auto hasTraceFileInDir = [](const std::string& dirPath) {
-        if (DIR* d = opendir(dirPath.c_str())) {
-            struct dirent* entry;
-            while ((entry = readdir(d)) != nullptr) {
-                std::string fname(entry->d_name);
-                if (fname.rfind("snf_profile_", 0) == 0 &&
-                    fname.size() > 5 &&
-                    fname.substr(fname.size() - 5) == ".json") {
-                    closedir(d);
-                    return true;
-                }
+// Returns the first "marks" message that contains `text`.
+std::string waitForMark(ProfilerNodeFixture& fixture, const std::string& text, const std::function<void()>& produce)
+{
+    auto probe = std::make_shared<BroadcastProbe>();
+    ScopedConnection connection(
+        snf::profiler::detail::profilerNode()->broadcastMessage.connect([probe, text](const std::string& msg) {
+            std::lock_guard<std::mutex> lock(probe->mutex);
+            if (! probe->done.load() && msg.find("\"type\":\"marks\"") != std::string::npos &&
+                msg.find(text) != std::string::npos) {
+                probe->firstMessage = msg;
+                probe->done.store(true);
             }
-            closedir(d);
-        }
-        return false;
-    };
+        }));
+    produce();
+    fixture.runUntil(probe->done, 1s);
+    std::lock_guard<std::mutex> lock(probe->mutex);
+    return probe->firstMessage;
+}
 
-    bool fileFound = hasTraceFileInDir(".");
-    if (!fileFound) {
-        char exePath[1024] = {};
-        ssize_t len = ::readlink("/proc/self/exe", exePath, sizeof(exePath) - 1);
-        if (len > 0) {
-            std::string exeDir(exePath, len);
-            auto sep = exeDir.rfind('/');
-            if (sep != std::string::npos) {
-                exeDir.resize(sep);
-                fileFound = hasTraceFileInDir(exeDir + "/profiler");
-            }
-        }
+JsonObject findEvent(const std::string& message, const std::string& text)
+{
+    JsonDocument doc;
+    EXPECT_TRUE(doc.loadFromString(message)) << doc.errorText() << "\n" << message;
+    const JsonArray events = doc.object()["events"].asArray();
+    for (std::size_t i = 0; i < events.size(); ++i) {
+        JsonObject event = events.value(i).asObject();
+        if (event["text"].asString().find(text) != std::string::npos) return event;
     }
-    EXPECT_TRUE(fileFound)
-        << "expected a snf_profile_*.json file to exist in '.' or '<exe_dir>/profiler'";
+    ADD_FAILURE() << "no event with " << text << " in " << message;
+    return {};
+}
+
+TEST_F(ProfilerNodeFixture, MarkKeepsItsDynamicText)
+{
+    const uint64_t before = snf::profiler::detail::now_ns();
+    const std::string message = waitForMark(*this, "paco", []() {
+        const std::string id = "paco";
+        TRACE_MARK("clients", "connected: " + id);
+    });
+    ASSERT_FALSE(message.empty()) << "the mark did not arrive";
+
+    JsonObject event = findEvent(message, "paco");
+    EXPECT_EQ(event["kind"].asString(), "mark");
+    EXPECT_EQ(event["cat"].asString(), "clients");
+    EXPECT_EQ(event["text"].asString(), "connected: paco");
+    EXPECT_EQ(event["tid"].asUInt64(), snf::profiler::detail::tid());
+    EXPECT_GE(event["ts"].asUInt64(), before);
+    EXPECT_LE(event["ts"].asUInt64(), snf::profiler::detail::now_ns());
+}
+
+TEST_F(ProfilerNodeFixture, LogMessagesBecomeMarks)
+{
+    const uint64_t before = snf::profiler::detail::now_ns();
+    const std::string message = waitForMark(*this, "from the logger", []() { sWarning() << "from the logger " << 42; });
+    ASSERT_FALSE(message.empty()) << "the log did not arrive";
+
+    JsonObject event = findEvent(message, "from the logger");
+    EXPECT_EQ(event["kind"].asString(), "log");
+    EXPECT_EQ(event["level"].asString(), "WARNING");
+    EXPECT_EQ(event["text"].asString(), "from the logger 42");
+    EXPECT_EQ(event["cat"].asString().rfind("ProfilerNodeTests.cpp:", 0), 0u) << event["cat"].asString();
+    // The thread that logged, not the one of the logger, and the time it did.
+    EXPECT_EQ(event["tid"].asUInt64(), snf::profiler::detail::tid());
+    EXPECT_GE(event["ts"].asUInt64() + 5000000u, before);  // two clocks are read: allow 5 ms
+    EXPECT_LE(event["ts"].asUInt64(), snf::profiler::detail::now_ns());
+}
+
+// A browser closes the WebSocket if a text frame is not valid UTF-8.
+TEST_F(ProfilerNodeFixture, InvalidUtf8InMarkIsReplaced)
+{
+    const std::string message = waitForMark(*this, "raw", []() { TRACE_MARK("bytes", "raw \xFF\xC3 \xC3\xB1"); });
+    ASSERT_FALSE(message.empty());
+    EXPECT_EQ(findEvent(message, "raw")["text"].asString(), "raw \xEF\xBF\xBD\xEF\xBF\xBD \xC3\xB1");
+}
+
+TEST(ProfilerRecord, TraceFileIsWrittenOnlyWhenRequested)
+{
+    const std::string path = ::testing::TempDir() + "snf_record_" + std::to_string(::getpid()) + ".json";
+    SNF_PROFILER_RECORD(path);
+    {
+        Application app(0, nullptr);
+        TRACE_MARK("record", "without any dashboard");
+        std::this_thread::sleep_for(350ms);
+    }
+    SNF_PROFILER_RECORD("");
+
+    std::ifstream file(path);
+    ASSERT_TRUE(file.is_open());
+    const std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    EXPECT_NE(content.find("without any dashboard"), std::string::npos) << content;
+    EXPECT_NE(content.find("\"type\":\"mem\""), std::string::npos);
+    ::unlink(path.c_str());
+
+    {
+        Application app(0, nullptr);
+        std::this_thread::sleep_for(250ms);
+    }
+    EXPECT_NE(::access(path.c_str(), F_OK), 0) << "recorded without being asked";
 }
 
 TEST_F(ProfilerNodeFixture, MacroEventsReachBroadcast)

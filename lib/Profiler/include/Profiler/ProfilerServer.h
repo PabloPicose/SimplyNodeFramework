@@ -24,12 +24,13 @@ public:
     /// Port used unless SNF_PROFILER_SET_PORT chooses another one.
     static constexpr uint16_t kDefaultPort = 8765;
 
-    /// Creates a server bound to @p port and wired to the profiler sources.
+    /// Creates a server bound to @p port and wired to the profiler sources,
+    /// which must outlive it.
     explicit ProfilerServer(ProfilerNode* profilerNode,
                             SysMonitor* sysMonitor,
                             snf::Node* parent = nullptr,
                             uint16_t port = kDefaultPort);
-    ~ProfilerServer() override = default;
+    ~ProfilerServer() override;
 
     void update() override {}
 
@@ -45,6 +46,7 @@ public:
 
 private:
     void onNewConnection();
+    void updateConsumer();
     void onClientDisconnected(snf::WebSocket* client);
     void broadcast(const std::string& msg);
     void onSysSample(const SysSample& s);
@@ -56,6 +58,8 @@ private:
 
     snf::HttpServer* m_httpServer = nullptr;
     snf::WebSocketServer* m_wsServer = nullptr;  ///< Never listens: fed by m_httpServer.
+    ProfilerNode* m_profilerNode = nullptr;
+    bool m_consuming = false;  ///< Registered as a consumer of m_profilerNode.
     std::vector<Client>   m_clients;
     size_t                m_maxPendingBytes = 16u * 1024u * 1024u;
 };

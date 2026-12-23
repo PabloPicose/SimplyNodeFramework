@@ -1,7 +1,25 @@
 import React, { useMemo } from 'react';
-import type { MemMessage } from '../hooks/useProfilerSocket';
+import type { MarkMessage, MemMessage } from '../hooks/useProfilerSocket';
+import { markColor, markTitle } from '../markUtils';
 
-interface Props { samples: MemMessage[]; }
+interface Props {
+  samples: MemMessage[];
+  marks: MarkMessage[];
+  selectedMark: MarkMessage | null;
+  onSelectMark: (m: MarkMessage | null) => void;
+}
+
+// Live bytes at `ts`, interpolated between the samples around it.
+function bytesAt(samples: MemMessage[], ts: number): number {
+  let lo = 0, hi = samples.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (samples[mid].ts < ts) lo = mid + 1; else hi = mid;
+  }
+  const next = samples[lo], prev = samples[Math.max(lo - 1, 0)];
+  const range = next.ts - prev.ts;
+  return range > 0 ? prev.bytes + (next.bytes - prev.bytes) * ((ts - prev.ts) / range) : next.bytes;
+}
 
 function fmtBytes(n: number): string {
   if (n >= 1e9) return (n / 1e9).toFixed(1) + ' GB';
@@ -18,7 +36,7 @@ const W = 500, H = 140, PAD_L = 60, PAD_B = 20, PAD_T = 10, PAD_R = 10;
 const CW = W - PAD_L - PAD_R;
 const CH = H - PAD_T - PAD_B;
 
-export const MemoryGraph: React.FC<Props> = ({ samples }) => {
+export const MemoryGraph: React.FC<Props> = ({ samples, marks, selectedMark, onSelectMark }) => {
   const { livePoints, peakPoints, maxBytes } = useMemo(() => {
     if (!samples.length) return { livePoints: [], peakPoints: [], maxBytes: 1 };
     const minTs   = samples[0].ts;
@@ -33,6 +51,19 @@ export const MemoryGraph: React.FC<Props> = ({ samples }) => {
       maxBytes,
     };
   }, [samples]);
+
+  // Each mark is a dot on the live line, at the moment it happened.
+  const dots = useMemo(() => {
+    if (samples.length < 2) return [];
+    const minTs = samples[0].ts, maxTs = samples[samples.length - 1].ts;
+    return marks
+      .filter(m => m.ts >= minTs && m.ts <= maxTs)
+      .map(m => ({
+        mark: m,
+        x: PAD_L + ((m.ts - minTs) / (maxTs - minTs || 1)) * CW,
+        y: PAD_T + CH - (bytesAt(samples, m.ts) / maxBytes) * CH,
+      }));
+  }, [samples, marks, maxBytes]);
 
   if (!samples.length) {
     return <div style={{ padding: 16, color: '#888' }}>No memory data yet…</div>;
@@ -50,6 +81,18 @@ export const MemoryGraph: React.FC<Props> = ({ samples }) => {
       {/* lines */}
       <polyline points={polyline(peakPoints)} fill="none" stroke="#f87171" strokeWidth={1.5} strokeDasharray="4 2"/>
       <polyline points={polyline(livePoints)} fill="none" stroke="#34d399" strokeWidth={2}/>
+      {/* marks */}
+      {dots.map(({ mark, x, y }) => {
+        const selected = mark === selectedMark;
+        return (
+          <g key={mark.id} style={{ cursor: 'pointer' }} onClick={() => onSelectMark(selected ? null : mark)}>
+            <title>{markTitle(mark)}</title>
+            {selected && <line x1={x} y1={PAD_T} x2={x} y2={PAD_T + CH} stroke="#fff" strokeWidth={1}/>}
+            <circle cx={x} cy={y} r={selected ? 5 : 3.5} fill={markColor(mark)}
+              stroke={selected ? '#fff' : '#0f172a'} strokeWidth={1}/>
+          </g>
+        );
+      })}
       {/* legend */}
       <line x1={PAD_L + 8}  y1={PAD_T + 12} x2={PAD_L + 28} y2={PAD_T + 12} stroke="#34d399" strokeWidth={2}/>
       <text x={PAD_L + 32} y={PAD_T + 16} fill="#ccc">live</text>

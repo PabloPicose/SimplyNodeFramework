@@ -34,9 +34,8 @@ void serveDashboard(snf::HttpServer& http)
 
 }  // namespace
 
-ProfilerServer::ProfilerServer(ProfilerNode* profilerNode, SysMonitor* sysMonitor,
-                               snf::Node* parent, uint16_t port)
-    : snf::Node(parent)
+ProfilerServer::ProfilerServer(ProfilerNode* profilerNode, SysMonitor* sysMonitor, snf::Node* parent, uint16_t port)
+    : snf::Node(parent), m_profilerNode(profilerNode)
 {
     m_wsServer = new snf::WebSocketServer(this);
     m_wsServer->newConnection.connect([this]() { onNewConnection(); });
@@ -71,6 +70,26 @@ ProfilerServer::ProfilerServer(ProfilerNode* profilerNode, SysMonitor* sysMonito
         snf::ConnectionType::Queued);
 }
 
+ProfilerServer::~ProfilerServer()
+{
+    // The sockets are children and close after this body: they must not call back.
+    for (Client& client : m_clients) client.disconnected.disconnect();
+    m_clients.clear();
+    updateConsumer();
+}
+
+// The profiler node only serializes while somebody is connected.
+void ProfilerServer::updateConsumer()
+{
+    const bool wanted = ! m_clients.empty();
+    if (wanted == m_consuming) return;
+    m_consuming = wanted;
+    if (wanted)
+        m_profilerNode->addConsumer();
+    else
+        m_profilerNode->removeConsumer();
+}
+
 uint16_t ProfilerServer::port() const { return m_httpServer->serverPort(); }
 
 size_t ProfilerServer::clientCount() const {
@@ -94,6 +113,7 @@ void ProfilerServer::onNewConnection() {
             onClientDisconnected(client);
         });
         m_clients.push_back({client, conn});
+        updateConsumer();
     }
 }
 
@@ -120,12 +140,13 @@ void ProfilerServer::onClientDisconnected(snf::WebSocket* client) {
     if (it != m_clients.end()) {
         it->disconnected.disconnect();
         m_clients.erase(it);
+        updateConsumer();
     }
     client->deleteLater();
 }
 
 void ProfilerServer::onSysSample(const SysSample& s) {
-    broadcast(detail::serializeSysSample(s));
+    if (! m_clients.empty()) broadcast(detail::serializeSysSample(s));
 }
 
 } // namespace snf::profiler

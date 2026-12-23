@@ -1,11 +1,16 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react';
 import type { CompleteSpan } from '../spanUtils';
 import { fmtNs, spanColor, spanKey } from '../spanUtils';
+import type { MarkMessage } from '../hooks/useProfilerSocket';
+import { markColor, markTitle } from '../markUtils';
 
 interface Props {
   completeSpans: CompleteSpan[];
   selectedSpan: CompleteSpan | null;
   onSelectSpan: (s: CompleteSpan | null) => void;
+  marks: MarkMessage[];
+  selectedMark: MarkMessage | null;
+  onSelectMark: (m: MarkMessage | null) => void;
 }
 
 interface TooltipState {
@@ -36,7 +41,9 @@ function niceInterval(viewRangeNs: number): number {
   return (norm < 2 ? 1 : norm < 5 ? 2 : 5) * mag;
 }
 
-export const TraceTimeline: React.FC<Props> = ({ completeSpans, selectedSpan, onSelectSpan }) => {
+export const TraceTimeline: React.FC<Props> = ({
+  completeSpans, selectedSpan, onSelectSpan, marks, selectedMark, onSelectMark,
+}) => {
   const [tooltip,    setTooltip]   = useState<TooltipState | null>(null);
   const [zoom,       setZoom]      = useState(1);    // 1=all; ZOOM_MAX=1/ZOOM_MAX of range
   const [panPct,     setPanPct]    = useState(1.0);  // 0=oldest 1=live
@@ -269,6 +276,23 @@ export const TraceTimeline: React.FC<Props> = ({ completeSpans, selectedSpan, on
 
             </g>
           </g>
+
+          {/* ── Marks and logs: a line across every thread, a dot in the ruler ── */}
+          {marks.filter(m => m.ts >= viewStartNs && m.ts <= viewEndNs).map(m => {
+            const x = xForTs(m.ts);
+            const sel = m === selectedMark;
+            return (
+              <g key={m.id} style={{ cursor: 'pointer' }}
+                onClick={e => { e.stopPropagation(); onSelectMark(sel ? null : m); }}>
+                <title>{markTitle(m)}</title>
+                <line x1={x} y1={6} x2={x} y2={RULER_H + CONTENT_VIS_H}
+                  stroke={sel ? '#fff' : markColor(m)} strokeWidth={sel ? 1.5 : 1}
+                  opacity={sel ? 1 : 0.55} style={{ pointerEvents: 'none' }} />
+                <circle cx={x} cy={6} r={sel ? 5 : 4} fill={markColor(m)}
+                  stroke={sel ? '#fff' : 'none'} strokeWidth={1} />
+              </g>
+            );
+          })}
 
           {/* ── Overview strip (fixed at bottom) — canvas for perf ──── */}
           <rect x={0} y={overviewY} width={SVG_W} height={OVERVIEW_H + 1} fill="#060d1a" />

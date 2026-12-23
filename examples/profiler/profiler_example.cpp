@@ -12,11 +12,6 @@
 // Then open the dashboard at the URL printed on start
 // (http://localhost:8765, or another port if that one is in use).
 
-#include "Profiler/Macros.h"
-#include "SNFCore/Application.h"
-#include "SNFCore/Node.h"
-#include "SNFCore/Timer.h"
-
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -26,6 +21,12 @@
 #include <random>
 #include <thread>
 #include <vector>
+
+#include "Profiler/Macros.h"
+#include "SNFCore/Application.h"
+#include "SNFCore/Logging.h"
+#include "SNFCore/Node.h"
+#include "SNFCore/Timer.h"
 
 using namespace snf;
 using namespace std::chrono_literals;
@@ -372,6 +373,17 @@ int main(int argc, char** argv)
         app.quit();
     });
     shutdownTimer->start(std::chrono::seconds(durationSec) + 200ms);
+
+    // ── Marks and logs ────────────────────────────────────────────────────────
+    // Simulated clients: each connection is a mark and the log shows by itself.
+    auto* clientsTimer = new Timer(cascadeWorker);
+    clientsTimer->timeout.connect([n = 0]() mutable {
+        static const char* const kIds[] = {"paco", "lola", "manolo"};
+        const std::string id = kIds[n % 3];
+        TRACE_MARK("clients", "connected: " + id);
+        if (++n % 3 == 0) sWarning() << "client " << id << " is slow";
+    });
+    clientsTimer->start(700ms);
 
     int ret = app.run();
     t1.join();

@@ -1,5 +1,8 @@
 #include "Profiler/Serialization.h"
+
 #include <cstdio>
+
+#include "Marks.h"
 
 namespace snf::profiler::detail {
 
@@ -81,6 +84,79 @@ std::string serializeEventBatch(const TraceEvent* events, size_t count, uint64_t
     for (size_t i = 0; i < count; ++i) {
         if (i) out += ',';
         appendEvent(out, events[i]);
+    }
+    out += "]}";
+    return out;
+}
+
+namespace {
+
+// Text comes from the application and may not be valid UTF-8 (or was cut in the
+// middle of a character). A browser closes the connection on an invalid text
+// frame, so bad bytes become U+FFFD.
+std::string toValidUtf8(const std::string& in)
+{
+    std::string out;
+    out.reserve(in.size());
+    for (size_t i = 0; i < in.size();) {
+        const auto byte = [&](size_t k) { return static_cast<unsigned char>(in[k]); };
+        const unsigned char c = byte(i);
+        size_t length = 0;
+        if (c < 0x80)
+            length = 1;
+        else if (c >= 0xC2 && c <= 0xDF)
+            length = 2;
+        else if (c >= 0xE0 && c <= 0xEF)
+            length = 3;
+        else if (c >= 0xF0 && c <= 0xF4)
+            length = 4;
+
+        bool valid = length != 0 && i + length <= in.size();
+        for (size_t k = 1; valid && k < length; ++k) valid = (byte(i + k) & 0xC0) == 0x80;
+        // Overlong forms, surrogates and values above U+10FFFF.
+        if (valid && c == 0xE0) valid = byte(i + 1) >= 0xA0;
+        if (valid && c == 0xED) valid = byte(i + 1) <= 0x9F;
+        if (valid && c == 0xF0) valid = byte(i + 1) >= 0x90;
+        if (valid && c == 0xF4) valid = byte(i + 1) <= 0x8F;
+
+        if (valid) {
+            out.append(in, i, length);
+            i += length;
+        } else {
+            out += "\xEF\xBF\xBD";
+            ++i;
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+std::string serializeMarks(const std::vector<Mark>& marks, uint64_t dropped)
+{
+    std::string out = R"({"type":"marks","dropped":)";
+    out += std::to_string(dropped);
+    out += R"(,"events":[)";
+    bool first = true;
+    for (const Mark& mark : marks) {
+        if (! first) out += ',';
+        first = false;
+        out += mark.isLog ? R"({"kind":"log","level":")" : R"({"kind":"mark")";
+        if (mark.isLog) {
+            out += logLevelToString(mark.level);
+            out += '"';
+        }
+        out += R"(,"ts":)";
+        out += std::to_string(mark.timestamp_ns);
+        out += R"(,"wall":)";
+        out += std::to_string(mark.wall_ms);
+        out += R"(,"tid":)";
+        out += std::to_string(mark.thread_id);
+        out += R"(,"cat":)";
+        appendJsonString(out, toValidUtf8(mark.category));
+        out += R"(,"text":)";
+        appendJsonString(out, toValidUtf8(mark.text));
+        out += '}';
     }
     out += "]}";
     return out;

@@ -1,0 +1,48 @@
+# TODO: SNFProfiler
+
+Estado: bloque 1 hecho.
+
+## Objetivo
+
+Que cualquier aplicación pueda enlazar `SNFProfiler`, abrir el dashboard y entender qué ocurre y cuándo, sin que el profiler distorsione lo que mide.
+
+## Decisiones
+
+- El dashboard va embebido en la librería y comparte puerto con los datos (`/ws`). Tras cambiarlo hay que ejecutar `npm run build` y versionar `lib/Profiler/dashboard/`.
+- Con `SNF_ENABLE_PROFILING=OFF` las macros existen y no hacen nada. Toda macro nueva necesita su versión vacía.
+- Lo que se configura (`SNF_PROFILER_SET_PORT`, `SNF_PROFILER_RECORD`) va antes de crear la `Application`.
+- Las marcas (`TRACE_MARK`) y los logs van en un buffer aparte del de spans: llevan texto propio y son pocos. El dashboard los conserva más tiempo que los spans.
+- Los logs llegan por un `LogSink`, así que respetan el nivel configurado en `Logger`.
+
+## Bloque 1: medir sin molestar y ver qué ocurrió
+
+- [x] No serializar nada si no hay dashboard conectado ni grabación.
+- [x] Archivo de traza solo si se pide, con `SNF_PROFILER_RECORD(path)`.
+- [x] `TRACE_MARK(categoria, texto)`, con texto dinámico.
+- [x] Logs de `Logger` como marcas.
+- [x] Dashboard: marcas en el timeline y en la gráfica de memoria, y lista de eventos con filtro.
+- [x] Dashboard: pausar.
+
+## Bloque 2: entender los spans
+
+- [ ] Tabla por span: llamadas, total, media, p99 y máximo.
+- [ ] `SNF_PROFILER_THREAD_NAME(nombre)`, y nombres automáticos para el hilo principal y los del pool.
+- [ ] Nombres de span dinámicos sin riesgo: `TRACE_EVENT` guarda el puntero, y con `c_str()` puede leer memoria liberada.
+- [ ] Un evento de cierre perdido (buffer lleno) no debe descolocar los spans siguientes del hilo.
+
+## Bloque 3: ver SNF por dentro
+
+- [ ] Spans automáticos de timers, tareas del `TaskPool` y slots en cola.
+- [ ] Latencia de cola: tiempo entre `post()` y la ejecución.
+
+## Bloque 4: más datos
+
+- [ ] `TRACE_COUNTER(nombre, valor)` con su gráfica.
+- [ ] Memoria reservada por span.
+- [ ] CPU y RAM del proceso, además de las del host.
+- [ ] Marcas también en las gráficas de CPU, RAM y red.
+- [ ] Enviar las últimas marcas al conectar: hoy solo se ven las que ocurren con el dashboard abierto.
+
+## Bloque 5: análisis posterior
+
+- [ ] Exportar a formato Chrome Trace, para abrir la captura en Perfetto. Incluir muestras de sistema y eventos perdidos.

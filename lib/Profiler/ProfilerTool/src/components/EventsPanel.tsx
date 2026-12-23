@@ -1,0 +1,63 @@
+import React, { useMemo } from 'react';
+import type { MarkMessage } from '../hooks/useProfilerSocket';
+import { markColor, wallTime } from '../markUtils';
+
+interface Props {
+  marks: MarkMessage[];     // already filtered
+  total: number;
+  filter: string;
+  onFilter: (text: string) => void;
+  showLogs: boolean;
+  onShowLogs: (show: boolean) => void;
+  selected: MarkMessage | null;
+  onSelect: (m: MarkMessage | null) => void;
+}
+
+const MAX_ROWS = 200;
+
+// TRACE_MARK events and log messages, newest first.
+export const EventsPanel: React.FC<Props> = ({
+  marks, total, filter, onFilter, showLogs, onShowLogs, selected, onSelect,
+}) => {
+  const rows = useMemo(() => marks.slice(-MAX_ROWS).reverse(), [marks]);
+
+  return (
+    <div style={{ fontFamily: 'monospace', fontSize: 12, textAlign: 'left' }}>
+      <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 8, color: '#94a3b8' }}>
+        <input
+          value={filter}
+          onChange={e => onFilter(e.target.value)}
+          placeholder="Filter by text or category"
+          aria-label="Filter events"
+          style={{
+            flex: '0 1 280px', background: '#1e293b', color: '#e2e8f0',
+            border: '1px solid #334155', borderRadius: 4, padding: '4px 8px', font: 'inherit',
+          }}
+        />
+        <label style={{ cursor: 'pointer' }}>
+          <input type="checkbox" checked={showLogs} onChange={e => onShowLogs(e.target.checked)} /> logs
+        </label>
+        <span>{marks.length} of {total}</span>
+      </div>
+
+      <div style={{ height: 190, overflowY: 'auto' }}>
+        {rows.length === 0 && <div style={{ padding: 8, color: '#888' }}>No events</div>}
+        {rows.map(m => (
+          <div
+            key={m.id}
+            onClick={() => onSelect(m === selected ? null : m)}
+            style={{
+              display: 'flex', gap: 10, padding: '2px 6px', cursor: 'pointer', borderRadius: 3,
+              background: m === selected ? '#172554' : 'transparent',
+            }}
+          >
+            <span style={{ color: '#64748b', flexShrink: 0 }}>{wallTime(m)}</span>
+            <span style={{ color: markColor(m), flexShrink: 0, width: 64 }}>{m.level ?? 'MARK'}</span>
+            <span style={{ color: '#94a3b8', flexShrink: 0 }}>{m.cat}</span>
+            <span style={{ color: '#e2e8f0', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{m.text}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
