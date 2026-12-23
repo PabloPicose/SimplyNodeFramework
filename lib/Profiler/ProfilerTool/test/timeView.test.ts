@@ -26,6 +26,11 @@ test('the peak is where it grew for the last time', () => {
   assert.deepEqual(findPeak([mem(1, 10, 20), mem(2, 10, 500), mem(3, 10, 500)]), { bytes: 500, ts: 2, known: true });
 });
 
+test('a peak between two samples', () => {
+  const samples = [mem(1, 10, 20), { ...mem(2, 10, 500), high: 500 }, { ...mem(3, 40, 500), high: 40 }];
+  assert.deepEqual(findPeak(samples), { bytes: 500, ts: 2, known: true });
+});
+
 test('a peak before the first sample has no known moment', () => {
   assert.equal(findPeak([mem(1, 10, 500), mem(2, 10, 500)])!.known, false);
   assert.equal(findPeak([]), null);

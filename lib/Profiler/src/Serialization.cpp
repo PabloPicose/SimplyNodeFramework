@@ -186,6 +186,8 @@ std::string serializeMemSnapshot(const MemSnapshot& snap, uint64_t ts_ns) {
     out += std::to_string(snap.live_bytes);
     out += R"(,"peak":)";
     out += std::to_string(snap.peak_bytes);
+    out += R"(,"high":)";
+    out += std::to_string(snap.high_bytes);
     out += '}';
     return out;
 }

@@ -26,6 +26,7 @@ export interface MemMessage {
   live: number;
   bytes: number;
   peak: number;
+  high?: number;  // the most since the previous sample; older recordings do not have it
 }
 
 export interface SysMessage {

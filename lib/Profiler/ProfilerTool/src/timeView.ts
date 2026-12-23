@@ -72,12 +72,21 @@ export interface Peak {
   known: boolean;  // false if it was before the first sample
 }
 
-// When the memory reached its maximum. The application measures it between
-// samples too, so it can be more than any of them.
+// The most memory in use since the previous sample.
+export function highest(s: MemMessage): number {
+  return Math.max(s.bytes, s.high ?? 0);
+}
+
+// When the memory reached its maximum.
 export function findPeak(samples: MemMessage[]): Peak | null {
   if (!samples.length) return null;
-  let best = 0;
-  for (let i = 1; i < samples.length; i++) if (samples[i].peak > samples[best].peak) best = i;
-  const { peak, ts, bytes } = samples[best];
-  return { bytes: peak, ts, known: best > 0 || bytes === peak };
+  let bytes = 0, top = 0, grew = 0;
+  for (let i = 0; i < samples.length; i++) {
+    bytes = Math.max(bytes, samples[i].peak);
+    if (highest(samples[i]) > highest(samples[top])) top = i;
+    if (samples[i].peak > samples[grew].peak) grew = i;
+  }
+  if (highest(samples[top]) >= bytes) return { bytes, ts: samples[top].ts, known: true };
+  // Without `high`, it was just before the sample in which it grew for the last time.
+  return { bytes, ts: samples[grew].ts, known: grew > 0 };
 }

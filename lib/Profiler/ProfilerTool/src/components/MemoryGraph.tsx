@@ -4,7 +4,7 @@ import { useTimeGestures, useWidth } from '../hooks/useTimeControl';
 import { markColor, markTitle } from '../markUtils';
 import { samplesIn } from '../recording';
 import type { TimeControl, TimeWindow } from '../timeView';
-import { findPeak, rulerTicks, shortTime } from '../timeView';
+import { findPeak, highest as highOf, rulerTicks, shortTime } from '../timeView';
 import { Button } from './Section';
 import { TimeControls, TimeScrollbar } from './TimeControls';
 
@@ -63,7 +63,7 @@ export const MemoryGraph: React.FC<Props> = ({
   const peak = useMemo(() => findPeak(samples), [samples]);
 
   const shown = useMemo(
-    () => samplesIn(samples, view.from, view.to, 800, s => s.bytes),
+    () => samplesIn(samples, view.from, view.to, 800, highOf),
     [samples, view.from, view.to]);
 
   if (!samples.length) return <div style={{ padding: 16, color: '#888' }}>No memory data yet…</div>;
@@ -72,7 +72,7 @@ export const MemoryGraph: React.FC<Props> = ({
   const toScale = (v: number) => scale === 'log' ? Math.log10(Math.max(v, 1)) : v;
   const fromScale = (v: number) => scale === 'log' ? 10 ** v : v;
   let low = Infinity, high = 0;
-  for (const s of shown) { low = Math.min(low, s.bytes); high = Math.max(high, s.bytes); }
+  for (const s of shown) { low = Math.min(low, s.bytes); high = Math.max(high, highOf(s)); }
   if (scale === 'zero' || low === Infinity) low = 0;
   let min = toScale(low), max = toScale(high);
   const room = (max - min) * 0.08 || Math.max(Math.abs(max) * 0.05, 1e-3);
@@ -95,8 +95,13 @@ export const MemoryGraph: React.FC<Props> = ({
   }
 
   const mouseTs = mouseX === null ? null : view.from + ((mouseX - LABEL_W) / plotW) * viewWidth;
+  // What went up and down between two samples is drawn as a spike at the second.
+  const points = shown.flatMap(s => {
+    const x = xOf(s.ts).toFixed(1), end = `${x},${yOf(s.bytes).toFixed(1)}`;
+    return highOf(s) > s.bytes ? [end, `${x},${yOf(highOf(s)).toFixed(1)}`, end] : [end];
+  }).join(' ');
   const highest = shown.reduce<MemMessage | null>(
-    (best, s) => inView(s.ts) && (!best || s.bytes > best.bytes) ? s : best, null);
+    (best, s) => inView(s.ts) && (!best || highOf(s) > highOf(best)) ? s : best, null);
   const peakX = peak?.known && inView(peak.ts) ? xOf(peak.ts) : null;
 
   return (
@@ -141,7 +146,7 @@ export const MemoryGraph: React.FC<Props> = ({
                 <rect x={xOf(other.from)} y={TOP} width={Math.max(2, xOf(other.to) - xOf(other.from))} height={PLOT_H}
                   fill="#38bdf8" fillOpacity={0.1} style={{ pointerEvents: 'none' }} />
               )}
-              <polyline points={shown.map(s => `${xOf(s.ts).toFixed(1)},${yOf(s.bytes).toFixed(1)}`).join(' ')}
+              <polyline points={points}
                 fill="none" stroke="#34d399" strokeWidth={2} />
               {peakX !== null && (
                 <g style={{ pointerEvents: 'none' }}>
@@ -157,10 +162,10 @@ export const MemoryGraph: React.FC<Props> = ({
               )}
               {highest && (
                 <g style={{ pointerEvents: 'none' }}>
-                  <circle cx={xOf(highest.ts)} cy={yOf(highest.bytes)} r={3} fill="#fff" />
-                  <text x={xOf(highest.ts)} y={yOf(highest.bytes) - 7} fill="#e2e8f0" fontSize={11}
+                  <circle cx={xOf(highest.ts)} cy={yOf(highOf(highest))} r={3} fill="#fff" />
+                  <text x={xOf(highest.ts)} y={yOf(highOf(highest)) - 7} fill="#e2e8f0" fontSize={11}
                     textAnchor={xOf(highest.ts) > width - 60 ? 'end' : xOf(highest.ts) < LABEL_W + 60 ? 'start' : 'middle'}>
-                    max {fmtBytes(highest.bytes, digits)}
+                    max {fmtBytes(highOf(highest), digits)}
                   </text>
                 </g>
               )}

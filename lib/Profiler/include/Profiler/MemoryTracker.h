@@ -11,6 +11,7 @@ struct MemSnapshot {
     size_t live_count;
     size_t live_bytes;
     size_t peak_bytes;
+    size_t high_bytes = 0;  ///< The most since the previous MemoryTracker::sample().
 };
 
 /**
@@ -39,6 +40,10 @@ public:
 
     /// Returns the current session's counters, or zeros when disabled.
     static MemSnapshot snapshot();
+
+    /// The same, and starts a new interval for high_bytes. With one caller, called
+    /// periodically, the largest high_bytes is the peak: it tells when it was.
+    static MemSnapshot sample();
 
     /**
      * @brief While one exists, what its thread allocates is not counted.

@@ -39,6 +39,7 @@ struct alignas(64) Slot {
 Slot g_slots[kSlots];
 std::atomic<uint32_t> g_nextSlot{0};
 std::atomic<size_t> g_peakBytes{0};
+std::atomic<size_t> g_highBytes{0};  // the same, since the last sample()
 
 // Trivially destructible on purpose: no TLS destructor to register from
 // inside operator new.
@@ -60,11 +61,19 @@ void totals(int64_t& count, int64_t& bytes) {
     }
 }
 
-void raisePeak(size_t live) {
-    size_t peak = g_peakBytes.load(std::memory_order_relaxed);
-    while (live > peak &&
-           !g_peakBytes.compare_exchange_weak(peak, live, std::memory_order_relaxed)) {
+void raise(std::atomic<size_t>& maximum, size_t live)
+{
+    size_t current = maximum.load(std::memory_order_relaxed);
+    while (live > current &&
+           ! maximum.compare_exchange_weak(current, live, std::memory_order_acq_rel, std::memory_order_relaxed)) {
     }
+}
+
+void raisePeak(size_t live)
+{
+    // In this order: who sees the new peak, finds it in g_highBytes too.
+    raise(g_highBytes, live);
+    raise(g_peakBytes, live);
 }
 
 void accountAlloc(size_t size) {
@@ -100,6 +109,7 @@ void MemoryTracker::enable() {
         slot.syncedBytes.store(0, std::memory_order_relaxed);
     }
     g_peakBytes.store(0, std::memory_order_relaxed);
+    g_highBytes.store(0, std::memory_order_relaxed);
     uint32_t id = g_lastSession.fetch_add(1, std::memory_order_relaxed) + 1;
     if (id == 0) id = g_lastSession.fetch_add(1, std::memory_order_relaxed) + 1;  // wrapped
     g_session.store(id, std::memory_order_release);
@@ -124,8 +134,15 @@ MemSnapshot MemoryTracker::snapshot() {
     // negative sum is clamped.
     const size_t live = bytes > 0 ? static_cast<size_t>(bytes) : 0;
     raisePeak(live);
-    return {count > 0 ? static_cast<size_t>(count) : 0, live,
-            g_peakBytes.load(std::memory_order_relaxed)};
+    return {count > 0 ? static_cast<size_t>(count) : 0, live, g_peakBytes.load(std::memory_order_acquire), live};
+}
+
+MemSnapshot MemoryTracker::sample()
+{
+    MemSnapshot result = snapshot();
+    const size_t high = g_highBytes.exchange(0, std::memory_order_acq_rel);
+    if (isEnabled() && high > result.high_bytes) result.high_bytes = high;
+    return result;
 }
 
 namespace detail {

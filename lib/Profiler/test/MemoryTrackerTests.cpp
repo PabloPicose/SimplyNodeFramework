@@ -228,6 +228,22 @@ TEST(MemoryTrackerSessions, ConcurrentAllocationsBalance)
     EXPECT_GE(after.peak_bytes, after.live_bytes);
 }
 
+// A peak shorter than the time between samples still shows, and in its place.
+TEST(MemoryTrackerTest, SampleTellsInWhichIntervalThePeakWas)
+{
+    MemoryTracker::enable();
+    (void) MemoryTracker::sample();
+    ::operator delete(::operator new(1'000'000));
+    const MemSnapshot during = MemoryTracker::sample();
+    const MemSnapshot later = MemoryTracker::sample();
+    EXPECT_LT(during.live_bytes, 1'000'000u);
+    EXPECT_GE(during.high_bytes, 1'000'000u);
+    EXPECT_EQ(during.high_bytes, during.peak_bytes);
+    EXPECT_LT(later.high_bytes, 1'000'000u);
+    EXPECT_EQ(later.peak_bytes, during.peak_bytes);
+    MemoryTracker::disable();
+}
+
 // They are kept for whoever opens the dashboard later: it is not a leak of the application.
 TEST(MemoryTrackerTest, MarksDoNotLookLikeALeak)
 {

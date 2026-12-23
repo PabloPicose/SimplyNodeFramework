@@ -98,7 +98,7 @@ void ProfilerNode::drainAndProcess() {
     const uint64_t ts_ns = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
             .count());
-    const MemSnapshot memory = MemoryTracker::snapshot();
+    const MemSnapshot memory = MemoryTracker::sample();
     rememberMemory(memory, ts_ns);
 
     // Nobody is looking: the buffers had to be emptied, but serializing would
