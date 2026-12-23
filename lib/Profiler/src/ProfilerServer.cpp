@@ -59,6 +59,8 @@ ProfilerServer::ProfilerServer(ProfilerNode* profilerNode, SysMonitor* sysMonito
     // The port may not be the requested one, so say where the dashboard is.
     if (this->port() != 0)
         std::fprintf(stderr, "[SNFProfiler] dashboard: http://localhost:%u\n", static_cast<unsigned>(this->port()));
+    else
+        std::fprintf(stderr, "[SNFProfiler] no dashboard: this system does not let it listen on any port\n");
 
     // Connect to profilerNode's broadcastMessage (Queued: profilerNode is on pool thread)
     profilerNode->broadcastMessage.connect(

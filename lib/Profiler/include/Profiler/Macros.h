@@ -26,7 +26,10 @@ namespace snf::profiler::detail {
     /// Implementation of SNF_PROFILER_SET_PORT.
     void setPort(uint16_t port);
     /// Implementation of SNF_PROFILER_RECORD.
-    void setTraceFile(std::string path);
+    void setRecording(std::string path,
+                      uint64_t maxFileBytes = 0,
+                      std::chrono::seconds maxAge = {},
+                      uint64_t maxTotalBytes = 0);
     /// Implementation of TRACE_MARK.
     void pushMark(const char* category, std::string text);
     /// Implementation of SNF_PROFILER_THREAD_NAME.
@@ -110,12 +113,24 @@ struct ScopeGuard {
 #define SNF_PROFILER_SET_PORT(_snf_port_) ::snf::profiler::detail::setPort(_snf_port_)
 
 /**
- * Records the trace into a file, one JSON object per line, whether or not a
- * dashboard is connected. Nothing is written unless this is used. An existing
- * file is replaced, and the file grows for as long as the application runs.
- * Must run before the snf::Application is constructed.
+ * SNF_PROFILER_RECORD(path [, maxFileBytes [, maxAge [, maxTotalBytes]]])
+ *
+ * Records the trace on disk, one JSON object per line, whether or not there is a
+ * dashboard. Nothing is written unless this is used. Must run before the
+ * snf::Application is constructed.
+ *
+ * With only a path, that file is replaced and grows without limit. With any limit
+ * (0 disables each one) the trace is split into blocks next to it,
+ * "trace-<UTC start>-<n>.json", and the oldest are deleted, also those of earlier
+ * runs. Each block can be read on its own. For files of 50 MB, the last two days,
+ * and never more than 2 GB:
+ *
+ *     SNF_PROFILER_RECORD("traces/trace.json", 50'000'000, std::chrono::hours(48), 2'000'000'000);
+ *
+ * A busy application can write hundreds of KB per second: set maxTotalBytes if the
+ * disk is small.
  */
-#define SNF_PROFILER_RECORD(_snf_path_) ::snf::profiler::detail::setTraceFile(_snf_path_)
+#define SNF_PROFILER_RECORD(...) ::snf::profiler::detail::setRecording(__VA_ARGS__)
 
 /**
  * Marks that something happened now, e.g. TRACE_MARK("clients", "connected: " + id).

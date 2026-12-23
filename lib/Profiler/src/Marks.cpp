@@ -113,7 +113,11 @@ void attachToLogger()
 
 void detachFromLogger()
 {
-    if (g_logSink && Application::instance()) Application::instance()->logger().removeSink(g_logSink);
+    if (g_logSink && Application::instance()) {
+        Logger& logger = Application::instance()->logger();
+        (void) logger.flush(std::chrono::milliseconds(100));  // the last messages, if it is quick
+        logger.removeSink(g_logSink);
+    }
     g_logSink.reset();
     std::lock_guard<std::mutex> lock(g_marksMutex);
     g_recentMarks.clear();

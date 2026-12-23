@@ -1,7 +1,7 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
-#include <fstream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -20,16 +20,23 @@
 #define PROFILER_FLUSH_INTERVAL_MS 100
 #endif
 
+namespace snf::profiler::detail {
+class TraceRecorder;
+}
+
 namespace snf::profiler {
+
+struct SysSample;
 
 /**
  * @brief Drains profiler buffers and serializes them for the dashboard.
  */
 class ProfilerNode : public snf::Node {
 public:
-    /// Creates a profiler node attached to @p parent. If @p traceFile is not
-    /// empty, everything is also written there, one JSON object per line.
-    explicit ProfilerNode(snf::Node* parent = nullptr, const std::string& traceFile = {});
+    /// Creates a profiler node attached to @p parent.
+    explicit ProfilerNode(snf::Node* parent = nullptr);
+    /// The same, and also writes everything to @p recorder.
+    ProfilerNode(snf::Node* parent, std::unique_ptr<detail::TraceRecorder> recorder);
     ~ProfilerNode() override;
 
     void update() override {}
@@ -37,9 +44,12 @@ public:
     /// Drains every ring buffer and emits the events as "spans" messages of at
     /// most PROFILER_CHUNK_SIZE events, followed by one "mem" message.
     /// Marks and logs go in a "marks" message, only if there are any.
-    /// Runs every PROFILER_FLUSH_INTERVAL_MS. With no consumer and no trace file
+    /// Runs every PROFILER_FLUSH_INTERVAL_MS. With no consumer and no recording
     /// the events are discarded without being serialized.
     void drainAndProcess();
+
+    /// Adds a system sample to the recording, if there is one.
+    void recordSystemSample(const SysSample& sample);
 
     /// Whoever reads broadcastMessage must register: nothing is emitted while
     /// there are no consumers. Thread-safe.
@@ -54,7 +64,7 @@ private:
 
     std::atomic<int> m_consumers{0};
     std::vector<TraceEvent> m_events;  ///< Reused drain buffer.
-    std::ofstream m_traceFile;
+    std::unique_ptr<detail::TraceRecorder> m_recorder;  ///< Null when not recording.
 };
 
 } // namespace snf::profiler

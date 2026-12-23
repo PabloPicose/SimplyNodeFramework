@@ -12,6 +12,7 @@ Que cualquier aplicación pueda enlazar `SNFProfiler`, abrir el dashboard y ente
 - Con `SNF_ENABLE_PROFILING=OFF` las macros existen y no hacen nada. Toda macro nueva necesita su versión vacía.
 - Lo que se configura (`SNF_PROFILER_SET_PORT`, `SNF_PROFILER_RECORD`) va antes de crear la `Application`.
 - Las marcas (`TRACE_MARK`) y los logs van en un buffer aparte del de spans: llevan texto propio y son pocos. El dashboard los conserva más tiempo que los spans.
+- Grabación con límites: bloques con la hora de inicio en el nombre, que nunca se renombran. Cada uno empieza con su cabecera y los nombres de hilo, y no se parte ninguna línea, así que se lee por separado.
 - Los logs llegan por un `LogSink`, así que respetan el nivel configurado en `Logger`.
 
 ## Bloque 1: medir sin molestar y ver qué ocurrió
@@ -49,4 +50,6 @@ Que cualquier aplicación pueda enlazar `SNFProfiler`, abrir el dashboard y ente
 
 ## Bloque 5: análisis posterior
 
-- [ ] Exportar a formato Chrome Trace, para abrir la captura en Perfetto. Incluir muestras de sistema y eventos perdidos.
+- [x] Grabar en disco sin dashboard, en bloques, con límite de tamaño por archivo, antigüedad y tamaño total. Incluye muestras de sistema y eventos perdidos.
+- [ ] Abrir una grabación (uno o varios bloques) en el dashboard.
+- [ ] Exportar una grabación a formato Chrome Trace, para abrirla en Perfetto.

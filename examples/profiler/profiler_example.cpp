@@ -311,6 +311,9 @@ int main(int argc, char** argv)
             durationSec = std::atoi(argv[++i]);
             if (durationSec <= 0) durationSec = 10;
         }
+        // Blocks of 1 MB, at most two days and 20 MB in all.
+        if (std::strcmp(argv[i], "--record") == 0 && i + 1 < argc)
+            SNF_PROFILER_RECORD(argv[++i], 1'000'000, std::chrono::hours(48), 20'000'000);
     }
 
     Application app(argc, argv);
@@ -319,6 +322,7 @@ int main(int argc, char** argv)
     std::printf(" SNF Profiler Example\n");
     std::printf("=================================================\n");
     std::printf(" Duration:          %d seconds  (--duration N to change)\n", durationSec);
+    std::printf(" Recording:         --record traces/trace.json\n");
     std::printf("-------------------------------------------------\n");
     std::printf(" Threads:\n");
     std::printf("   main   — timer cascade (50ms tick)\n");

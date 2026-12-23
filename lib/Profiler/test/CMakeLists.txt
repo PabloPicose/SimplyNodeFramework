@@ -24,6 +24,8 @@ add_executable(SNFProfilerTests
     SysMonitorTests.cpp
     EventLoopProfilingTests.cpp
     SerializationTests.cpp
+    RecordingTests.cpp
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../../test/support/SyscallFailure.cpp"
 )
 
 target_link_libraries(SNFProfilerTests
@@ -32,6 +34,7 @@ target_link_libraries(SNFProfilerTests
         SNFJson
         GTest::gtest_main
 )
+target_include_directories(SNFProfilerTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../../test/support")
 
 include(GoogleTest)
 gtest_discover_tests(SNFProfilerTests

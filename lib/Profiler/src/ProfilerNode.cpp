@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <memory>
 #include <utility>
 
 #include "Marks.h"
@@ -13,19 +14,15 @@
 #include "Profiler/SysMonitor.h"
 #include "Profiler/TraceBuffer.h"
 #include "SNFCore/Timer.h"
+#include "TraceRecorder.h"
 
 namespace snf::profiler {
 
-ProfilerNode::ProfilerNode(snf::Node* parent, const std::string& traceFile) : snf::Node(parent)
-{
-    if (! traceFile.empty()) {
-        m_traceFile.open(traceFile, std::ios::trunc);
-        if (m_traceFile.is_open())
-            std::fprintf(stderr, "[SNFProfiler] recording to %s\n", traceFile.c_str());
-        else
-            std::fprintf(stderr, "[SNFProfiler] cannot record to %s\n", traceFile.c_str());
-    }
+ProfilerNode::ProfilerNode(snf::Node* parent) : ProfilerNode(parent, nullptr) {}
 
+ProfilerNode::ProfilerNode(snf::Node* parent, std::unique_ptr<detail::TraceRecorder> recorder)
+    : snf::Node(parent), m_recorder(std::move(recorder))
+{
     auto* timer = new snf::Timer(this);
     timer->timeout.connect([this]() { drainAndProcess(); });
     timer->start(std::chrono::milliseconds(PROFILER_FLUSH_INTERVAL_MS));
@@ -33,9 +30,15 @@ ProfilerNode::ProfilerNode(snf::Node* parent, const std::string& traceFile) : sn
     (void) moveToThreadPool();
 }
 
-ProfilerNode::~ProfilerNode() {
-    if (m_traceFile.is_open())
-        m_traceFile.close();
+ProfilerNode::~ProfilerNode()
+{
+    // What happened since the last tick.
+    if (m_recorder) drainAndProcess();
+}
+
+void ProfilerNode::recordSystemSample(const SysSample& sample)
+{
+    if (m_recorder) m_recorder->write(detail::serializeSysSample(sample));
 }
 
 void ProfilerNode::publish(const std::string& message)
@@ -57,22 +60,24 @@ void ProfilerNode::drainAndProcess() {
 
     // Nobody is looking: the buffers had to be emptied, but serializing would
     // only disturb the application being measured.
-    const bool recording = m_traceFile.is_open();
+    const bool recording = m_recorder && m_recorder->isOpen();
     if (! recording && m_consumers.load(std::memory_order_relaxed) == 0) return;
 
     if (detail::takeThreadNamesChanged()) {
         const std::string names = detail::serializeThreadNames();
-        if (recording) m_traceFile << names << '\n';
+        if (recording) m_recorder->write(names);
         publish(names);
     }
+
+    if (recording && dropped + droppedMarks != 0)
+        m_recorder->write(R"({"type":"dropped","events":)" + std::to_string(dropped + droppedMarks) + '}');
 
     size_t first = 0;
     do {
         const size_t count = std::min<size_t>(PROFILER_CHUNK_SIZE, m_events.size() - first);
         if (count == 0 && dropped == 0) break;
         if (recording) {
-            for (size_t i = first; i < first + count; ++i)
-                m_traceFile << detail::serializeEvent(m_events[i]) << '\n';
+            for (size_t i = first; i < first + count; ++i) m_recorder->write(detail::serializeEvent(m_events[i]));
         }
         publish(detail::serializeEventBatch(m_events.data() + first, count, dropped));
         dropped = 0;
@@ -81,7 +86,10 @@ void ProfilerNode::drainAndProcess() {
 
     if (! marks.empty() || droppedMarks != 0) {
         const std::string marksJson = detail::serializeMarks(marks, droppedMarks);
-        if (recording) m_traceFile << marksJson << '\n';
+        // One per line, so that a block can end between any two.
+        if (recording) {
+            for (const detail::Mark& mark : marks) m_recorder->write(detail::serializeMarks({mark}, 0));
+        }
         publish(marksJson);
     }
 
@@ -90,7 +98,10 @@ void ProfilerNode::drainAndProcess() {
         std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count());
     std::string memJson = detail::serializeMemSnapshot(MemoryTracker::snapshot(), ts_ns);
-    if (recording) m_traceFile << memJson << '\n';
+    if (recording) {
+        m_recorder->write(memJson);
+        m_recorder->flush();
+    }
     publish(memJson);
 }
 
@@ -103,7 +114,23 @@ static ProfilerNode*   g_profilerNode   = nullptr;
 static ProfilerServer* g_profilerServer = nullptr;
 static SysMonitor*     g_sysMonitor     = nullptr;
 static uint16_t g_port = ProfilerServer::kDefaultPort;
-static std::string g_traceFile;
+static RecordOptions g_recording;
+
+// What every file of a recording starts with. "wall" (ms since the epoch) and "ts"
+// (ns) are the same instant: they turn any other "ts" into a date.
+static std::string recordingPrologue()
+{
+    const auto wall =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch());
+    return R"({"type":"recording","version":1,"wall":)" + std::to_string(wall.count()) + R"(,"ts":)" +
+           std::to_string(now_ns()) + "}\n" + serializeThreadNames() + '\n';
+}
+
+static std::unique_ptr<TraceRecorder> makeRecorder()
+{
+    if (g_recording.path.empty()) return nullptr;
+    return std::make_unique<TraceRecorder>(g_recording, recordingPrologue);
+}
 
 void init() {
     if (g_profilerNode) return;
@@ -111,9 +138,15 @@ void init() {
     MemoryTracker::enable();
     setDefaultThreadName("main");
 
-    g_profilerNode = new ProfilerNode(nullptr, g_traceFile);
+    g_profilerNode = new ProfilerNode(nullptr, makeRecorder());
     g_sysMonitor     = new SysMonitor();
     g_profilerServer = new ProfilerServer(g_profilerNode, g_sysMonitor, nullptr, g_port);
+    if (! g_recording.path.empty()) {
+        g_sysMonitor->sampleReady.connect(
+            snf::NodePtr<ProfilerNode>(g_profilerNode),
+            [](ProfilerNode& node, SysSample sample) { node.recordSystemSample(sample); },
+            snf::ConnectionType::Queued);
+    }
     attachToLogger();
 }
 
@@ -128,13 +161,16 @@ void setPort(uint16_t port)
     g_port = port;
 }
 
-void setTraceFile(std::string path)
+void setRecording(std::string path, uint64_t maxFileBytes, std::chrono::seconds maxAge, uint64_t maxTotalBytes)
 {
     if (g_profilerNode) {
         std::fprintf(stderr, "[SNFProfiler] SNF_PROFILER_RECORD ignored: call it before creating the Application\n");
         return;
     }
-    g_traceFile = std::move(path);
+    g_recording.path = std::move(path);
+    g_recording.maxFileBytes = maxFileBytes;
+    g_recording.maxAge = maxAge;
+    g_recording.maxTotalBytes = maxTotalBytes;
 }
 
 void shutdown() {

@@ -3,13 +3,10 @@
 // detail::init().  We access it through the getter exposed in integration.h.
 
 #include <gtest/gtest.h>
-#include <unistd.h>
 
 #include <atomic>
 #include <chrono>
-#include <fstream>
 #include <functional>
-#include <iterator>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -272,31 +269,6 @@ TEST_F(ProfilerNodeFixture, InvalidUtf8InMarkIsReplaced)
     const std::string message = waitForMark(*this, "raw", []() { TRACE_MARK("bytes", "raw \xFF\xC3 \xC3\xB1"); });
     ASSERT_FALSE(message.empty());
     EXPECT_EQ(findEvent(message, "raw")["text"].asString(), "raw \xEF\xBF\xBD\xEF\xBF\xBD \xC3\xB1");
-}
-
-TEST(ProfilerRecord, TraceFileIsWrittenOnlyWhenRequested)
-{
-    const std::string path = ::testing::TempDir() + "snf_record_" + std::to_string(::getpid()) + ".json";
-    SNF_PROFILER_RECORD(path);
-    {
-        Application app(0, nullptr);
-        TRACE_MARK("record", "without any dashboard");
-        std::this_thread::sleep_for(350ms);
-    }
-    SNF_PROFILER_RECORD("");
-
-    std::ifstream file(path);
-    ASSERT_TRUE(file.is_open());
-    const std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    EXPECT_NE(content.find("without any dashboard"), std::string::npos) << content;
-    EXPECT_NE(content.find("\"type\":\"mem\""), std::string::npos);
-    ::unlink(path.c_str());
-
-    {
-        Application app(0, nullptr);
-        std::this_thread::sleep_for(250ms);
-    }
-    EXPECT_NE(::access(path.c_str(), F_OK), 0) << "recorded without being asked";
 }
 
 TEST_F(ProfilerNodeFixture, MacroEventsReachBroadcast)
