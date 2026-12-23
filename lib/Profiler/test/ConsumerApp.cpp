@@ -1,6 +1,7 @@
 // An application that uses the profiler without any #ifdef of its own.
 // Built with profiling on and off (see CMakeLists.txt).
 
+#include <cstdint>
 #include <cstdio>
 
 #include "Profiler/Macros.h"
@@ -33,6 +34,8 @@ void work(bool traced)
 
 int main(int argc, char** argv)
 {
+    const std::uint16_t port = 0;  // any free port
+    SNF_PROFILER_SET_PORT(port);
     snf::Application app(argc, argv);
     work(true);
 

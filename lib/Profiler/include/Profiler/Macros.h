@@ -20,6 +20,8 @@ namespace snf::profiler::detail {
         return static_cast<uint32_t>(
             std::hash<std::thread::id>{}(std::this_thread::get_id()));
     }
+    /// Implementation of SNF_PROFILER_SET_PORT.
+    void setPort(uint16_t port);
 }
 
 /**
@@ -50,6 +52,14 @@ struct ScopeGuard {
     }
 };
 }
+
+/**
+ * Chooses the port of the web dashboard (8765 by default, 0 for any free port).
+ * Must run before the snf::Application is constructed, which starts the server;
+ * later calls are ignored with a warning. If the port is in use, the dashboard
+ * takes a free one and prints its URL.
+ */
+#define SNF_PROFILER_SET_PORT(_snf_port_) ::snf::profiler::detail::setPort(_snf_port_)
 
 // The guard name must be unique per use. Pasting needs two levels so that
 // __COUNTER__ expands before ## (a direct _snf_scope_##__LINE__ yields the
@@ -123,6 +133,11 @@ struct ScopeGuard {
 
 #else // SNF_ENABLE_PROFILING not defined — all macros are no-ops
 
+/// No-op when profiling is disabled. sizeof: the port counts as used, but is not evaluated.
+#define SNF_PROFILER_SET_PORT(_snf_port_) \
+    do {                                  \
+        (void) sizeof(_snf_port_);        \
+    } while (0)
 /// No-op when profiling is disabled.
 #  define TRACE_EVENT(...)         do {} while(0)
 /// No-op when profiling is disabled.

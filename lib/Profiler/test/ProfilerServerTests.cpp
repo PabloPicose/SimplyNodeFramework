@@ -2,20 +2,12 @@
 // Creates a fresh ProfilerServer instance on an OS-assigned port alongside
 // the auto-initialised global one (port 8765) to avoid port conflicts.
 
+#include <arpa/inet.h>
 #include <gtest/gtest.h>
-
-#include "Profiler/ProfilerNode.h"
-#include "Profiler/ProfilerServer.h"
-#include "Profiler/SysMonitor.h"
-#include "Profiler/TraceBuffer.h"
-#include "Profiler/TraceEvent.h"
-#include "Profiler/integration.h"
-#include "SNFCore/Application.h"
-#include "SNFCore/EventLoop.h"
-#include "SNFCore/Timer.h"
-#include "SNFCore/Connection.h"
-#include "SNFWebSocket/WebSocket.h"
-#include "SNFWebSocket/WebSocketServer.h"
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
 
 #include <atomic>
 #include <chrono>
@@ -24,11 +16,19 @@
 #include <thread>
 #include <vector>
 
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <sys/time.h>
-#include <unistd.h>
+#include "Profiler/Macros.h"
+#include "Profiler/ProfilerNode.h"
+#include "Profiler/ProfilerServer.h"
+#include "Profiler/SysMonitor.h"
+#include "Profiler/TraceBuffer.h"
+#include "Profiler/TraceEvent.h"
+#include "Profiler/integration.h"
+#include "SNFCore/Application.h"
+#include "SNFCore/Connection.h"
+#include "SNFCore/EventLoop.h"
+#include "SNFCore/Timer.h"
+#include "SNFWebSocket/WebSocket.h"
+#include "SNFWebSocket/WebSocketServer.h"
 
 using namespace snf;
 using namespace snf::profiler;
@@ -173,6 +173,34 @@ TEST_F(ProfilerServerFixture, ServesDashboardOnTheSamePort)
     EXPECT_GE(references, 2) << "expected at least a script and a stylesheet";
 
     EXPECT_NE(fetch("/missing").find(" 404 "), std::string::npos);
+}
+
+TEST(ProfilerPort, SetPortBeforeApplicationChoosesTheDashboardPort)
+{
+    // A port that was free a moment ago.
+    int s = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    ASSERT_EQ(::bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)), 0);
+    socklen_t length = sizeof(addr);
+    ASSERT_EQ(::getsockname(s, reinterpret_cast<sockaddr*>(&addr), &length), 0);
+    const uint16_t wanted = ntohs(addr.sin_port);
+    ::close(s);
+
+    SNF_PROFILER_SET_PORT(wanted);
+    {
+        Application app(0, nullptr);
+        ASSERT_NE(snf::profiler::detail::profilerServer(), nullptr);
+        EXPECT_EQ(snf::profiler::detail::profilerServer()->port(), wanted);
+
+        // Too late: the server is already running.
+        ::testing::internal::CaptureStderr();
+        SNF_PROFILER_SET_PORT(static_cast<uint16_t>(wanted + 1));
+        EXPECT_NE(::testing::internal::GetCapturedStderr().find("ignored"), std::string::npos);
+        EXPECT_EQ(snf::profiler::detail::profilerServer()->port(), wanted);
+    }
+    SNF_PROFILER_SET_PORT(ProfilerServer::kDefaultPort);
 }
 
 TEST_F(ProfilerServerFixture, HelloHandshakeContainsExpectedCapabilities)

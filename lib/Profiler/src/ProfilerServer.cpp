@@ -49,6 +49,7 @@ ProfilerServer::ProfilerServer(ProfilerNode* profilerNode, SysMonitor* sysMonito
     if (! m_httpServer->listen(snf::HostAddress::AnyIPv4, port) && port != 0) {
         // Requested port is in use (common in parallel test runs); fall back to
         // an OS-assigned ephemeral port so callers can still use server->port().
+        std::fprintf(stderr, "[SNFProfiler] cannot listen on port %u, using a free one\n", static_cast<unsigned>(port));
         (void) m_httpServer->listen(snf::HostAddress::AnyIPv4,
                                     0);  // Port 0 only fails without any free port; the error is emitted.
     }

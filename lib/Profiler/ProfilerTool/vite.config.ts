@@ -4,9 +4,10 @@ import react from '@vitejs/plugin-react'
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react()],
-  // `npm run dev`: the dashboard always connects to its own origin.
+  // `npm run dev`: the dashboard always connects to its own origin. For an
+  // application on another port: SNF_PROFILER_PORT=9000 npm run dev
   server: {
-    proxy: { '/ws': { target: 'ws://localhost:8765', ws: true } },
+    proxy: { '/ws': { target: `ws://localhost:${process.env.SNF_PROFILER_PORT ?? 8765}`, ws: true } },
   },
   build: {
     // Committed to git and embedded into SNFProfiler by CMake, so building the

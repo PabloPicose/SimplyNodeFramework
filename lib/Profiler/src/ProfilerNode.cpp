@@ -1,16 +1,20 @@
 #include "Profiler/ProfilerNode.h"
-#include "Profiler/ProfilerServer.h"
-#include "Profiler/Serialization.h"
-#include "Profiler/SysMonitor.h"
-#include "Profiler/TraceBuffer.h"
-#include "SNFCore/Timer.h"
+
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <functional>
 #include <thread>
-#include <sys/stat.h>
-#include <unistd.h>
+
+#include "Profiler/Macros.h"
+#include "Profiler/ProfilerServer.h"
+#include "Profiler/Serialization.h"
+#include "Profiler/SysMonitor.h"
+#include "Profiler/TraceBuffer.h"
+#include "SNFCore/Timer.h"
 
 namespace snf::profiler {
 
@@ -91,6 +95,7 @@ namespace snf::profiler::detail {
 static ProfilerNode*   g_profilerNode   = nullptr;
 static ProfilerServer* g_profilerServer = nullptr;
 static SysMonitor*     g_sysMonitor     = nullptr;
+static uint16_t g_port = ProfilerServer::kDefaultPort;
 
 namespace {
 uint64_t nowNs()
@@ -113,7 +118,18 @@ void init() {
 
     g_profilerNode   = new ProfilerNode();
     g_sysMonitor     = new SysMonitor();
-    g_profilerServer = new ProfilerServer(g_profilerNode, g_sysMonitor);
+    g_profilerServer = new ProfilerServer(g_profilerNode, g_sysMonitor, nullptr, g_port);
+}
+
+void setPort(uint16_t port)
+{
+    if (g_profilerServer) {
+        std::fprintf(stderr,
+                     "[SNFProfiler] SNF_PROFILER_SET_PORT(%u) ignored: call it before creating the Application\n",
+                     static_cast<unsigned>(port));
+        return;
+    }
+    g_port = port;
 }
 
 void shutdown() {

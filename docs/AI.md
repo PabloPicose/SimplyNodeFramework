@@ -193,7 +193,7 @@ Link `SNFProfiler` and use the macros unconditionally, without `#ifdef`. With
 
 | Need | Header |
 | --- | --- |
-| `TRACE_EVENT` and memory macros | `<Profiler/Macros.h>` |
+| `TRACE_EVENT` and memory macros; `SNF_PROFILER_SET_PORT(port)` before creating the `Application` (default 8765) | `<Profiler/Macros.h>` |
 | Web dashboard and its data stream, on one port | `<Profiler/ProfilerServer.h>` |
 | Host CPU, memory and network samples | `<Profiler/SysMonitor.h>` |
 

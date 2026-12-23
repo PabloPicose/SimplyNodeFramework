@@ -21,11 +21,14 @@ namespace snf::profiler {
  */
 class ProfilerServer : public snf::Node {
 public:
+    /// Port used unless SNF_PROFILER_SET_PORT chooses another one.
+    static constexpr uint16_t kDefaultPort = 8765;
+
     /// Creates a server bound to @p port and wired to the profiler sources.
     explicit ProfilerServer(ProfilerNode* profilerNode,
-                            SysMonitor*   sysMonitor,
-                            snf::Node*    parent = nullptr,
-                            uint16_t      port   = 8765);
+                            SysMonitor* sysMonitor,
+                            snf::Node* parent = nullptr,
+                            uint16_t port = kDefaultPort);
     ~ProfilerServer() override = default;
 
     void update() override {}
