@@ -3,6 +3,43 @@ cmake_minimum_required(VERSION 3.26)
 set(INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include")
 set(SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
+# ── Profiling disabled ────────────────────────────────────────────────────────
+# Same target and header as the real library, but nothing is compiled, linked or
+# defined: without SNF_ENABLE_PROFILING every macro in Macros.h is empty.
+if(NOT SNF_PROFILER_ACTIVE)
+    add_library(SNFProfiler INTERFACE)
+
+    target_sources(SNFProfiler
+        INTERFACE
+            FILE_SET HEADERS
+            BASE_DIRS "${INCLUDE_DIR}"
+            FILES "${INCLUDE_DIR}/Profiler/Macros.h"
+    )
+
+    target_link_libraries(SNFProfiler INTERFACE SNFCore)
+    target_compile_features(SNFProfiler INTERFACE cxx_std_17)
+
+    add_library(SNFProfiler::SNFProfiler ALIAS SNFProfiler)
+
+    install(TARGETS SNFProfiler
+        EXPORT SNFProfilerTargets
+        FILE_SET HEADERS DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+    )
+
+    install(
+        EXPORT SNFProfilerTargets
+        FILE SNFProfilerTargets.cmake
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/SNFProfiler
+    )
+
+    if(SNF_ENABLE_TESTS)
+        add_subdirectory(test)
+    endif()
+
+    return()
+endif()
+
+# ── Profiling enabled ─────────────────────────────────────────────────────────
 # The web dashboard (ProfilerTool, built with `npm run build`) is compiled into
 # the library, so ProfilerServer can serve it without any file on disk.
 set(DASHBOARD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/dashboard")

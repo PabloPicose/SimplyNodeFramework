@@ -187,6 +187,10 @@ Internal: `<SNFJson/JsonStorage.h>`.
 
 ## SNFProfiler (`SNF_ENABLE_PROFILING`, Linux)
 
+Link `SNFProfiler` and use the macros unconditionally, without `#ifdef`. With
+`SNF_ENABLE_PROFILING=OFF`, and always on WebAssembly, the target only provides
+`<Profiler/Macros.h>` and the macros do nothing, not even evaluate their arguments.
+
 | Need | Header |
 | --- | --- |
 | `TRACE_EVENT` and memory macros | `<Profiler/Macros.h>` |

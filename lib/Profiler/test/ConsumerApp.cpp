@@ -1,0 +1,49 @@
+// An application that uses the profiler without any #ifdef of its own.
+// Built with profiling on and off (see CMakeLists.txt).
+
+#include <cstdio>
+
+#include "Profiler/Macros.h"
+#include "SNFCore/Application.h"
+
+int g_evaluated = 0;
+
+// Counts how often a macro evaluates its arguments.
+const char* spanName()
+{
+    ++g_evaluated;
+    return "work";
+}
+
+void work(bool traced)
+{
+    TRACE_EVENT("app");
+    TRACE_EVENT("app", spanName());
+
+    // Each macro must be a single statement in both modes.
+    if (traced)
+        TRACE_EVENT_BEGIN("app", spanName());
+    else
+        std::puts("not traced");
+    TRACE_EVENT_END("app");
+
+    TRACE_MEMORY_ALLOC(nullptr, 16);
+    TRACE_MEMORY_FREE(nullptr);
+}
+
+int main(int argc, char** argv)
+{
+    snf::Application app(argc, argv);
+    work(true);
+
+#ifdef SNF_ENABLE_PROFILING
+    const int expected = 2;
+#else
+    const int expected = 0;  // no cost at all: not even the arguments
+#endif
+    if (g_evaluated != expected) {
+        std::fprintf(stderr, "macro arguments evaluated %d times, expected %d\n", g_evaluated, expected);
+        return 1;
+    }
+    return 0;
+}

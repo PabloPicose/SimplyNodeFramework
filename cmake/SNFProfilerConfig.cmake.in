@@ -2,9 +2,12 @@
 
 include(CMakeFindDependencyMacro)
 find_dependency(SNFCore CONFIG REQUIRED)
-find_dependency(SNFNetwork CONFIG REQUIRED)
-find_dependency(SNFWebSocket CONFIG REQUIRED)
-find_dependency(SNFHttpServer CONFIG REQUIRED)
+# Built without SNF_ENABLE_PROFILING, the target only provides the no-op macros.
+if(@SNF_PROFILER_ACTIVE@)
+    find_dependency(SNFNetwork CONFIG REQUIRED)
+    find_dependency(SNFWebSocket CONFIG REQUIRED)
+    find_dependency(SNFHttpServer CONFIG REQUIRED)
+endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/SNFProfilerTargets.cmake")
 

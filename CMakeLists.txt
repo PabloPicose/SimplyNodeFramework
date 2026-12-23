@@ -99,8 +99,15 @@ endif()
 # SNF_ENABLE_SSL. Its server and manual framing backend are native-only.
 add_subdirectory(lib/WebSocket)
 
+# SNFProfiler always exists, so applications can link it unconditionally: without
+# profiling it only provides Profiler/Macros.h, whose macros expand to nothing.
 if(SNF_ENABLE_PROFILING AND NOT SNF_WEB_ASSEMBLY)
-    add_subdirectory(lib/Profiler)
+    set(SNF_PROFILER_ACTIVE ON)
+else()
+    set(SNF_PROFILER_ACTIVE OFF)
+endif()
+add_subdirectory(lib/Profiler)
+if(SNF_PROFILER_ACTIVE)
     target_compile_definitions(SNFCore PRIVATE SNF_ENABLE_PROFILING)
     target_include_directories(SNFCore PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/lib/Profiler/include")
 endif()
@@ -193,6 +200,4 @@ if(NOT SNF_WEB_ASSEMBLY)
     endif()
 endif()
 
-if(SNF_ENABLE_PROFILING AND NOT SNF_WEB_ASSEMBLY)
-    snf_install_package_config(SNFProfiler)
-endif()
+snf_install_package_config(SNFProfiler)

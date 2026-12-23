@@ -1,3 +1,19 @@
+# The same application source must build and run with and without profiling.
+add_executable(SNFProfilerConsumerApp ConsumerApp.cpp)
+target_link_libraries(SNFProfilerConsumerApp PRIVATE SNFProfiler)
+add_test(NAME SNFProfilerConsumerApp COMMAND SNFProfilerConsumerApp)
+
+if(NOT SNF_PROFILER_ACTIVE)
+    return()
+endif()
+
+# What the app gets when SNFProfiler is built without profiling, so that a build
+# with profiling covers the no-op macros too.
+add_executable(SNFProfilerConsumerAppDisabled ConsumerApp.cpp)
+target_link_libraries(SNFProfilerConsumerAppDisabled PRIVATE SNFCore)
+target_include_directories(SNFProfilerConsumerAppDisabled PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../include")
+add_test(NAME SNFProfilerConsumerAppDisabled COMMAND SNFProfilerConsumerAppDisabled)
+
 add_executable(SNFProfilerTests
     asan_options.cpp
     TraceBufferTests.cpp

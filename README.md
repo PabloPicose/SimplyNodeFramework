@@ -454,6 +454,7 @@ The `Application` comes with two pools, and each one has its own job:
 | `SNF_SQLITE_STATIC`   | `ON`              | SQLite built into `SNFDatabase`; `OFF` uses the system one      |
 | `SNF_ENABLE_MYSQL`    | `OFF`             | Build `SNFDatabase` with MySQL support                          |
 | `SNF_ENABLE_SNMP`     | `OFF`             | Build `SNFSnmp` with net-snmp support                           |
+| `SNF_ENABLE_PROFILING` | `OFF`            | Activate `SNFProfiler`; when `OFF` its macros do nothing        |
 
 
 `top-level` means the root CMakeLists.txt is being configured, as opposed to being included via `add_subdirectory()` or `FetchContent`. This allows downstream projects to disable tests and examples when including SNF as a dependency.
