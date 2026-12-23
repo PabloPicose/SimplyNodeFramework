@@ -89,15 +89,18 @@ void hacerPizza(const std::string& cliente, bool familiar)
     // ── PASO 4: apuntar que ha pasado algo ────────────────────────────────────
     // TRACE_MARK no mide: deja un punto en el momento en que ocurre, con texto.
     //
-    // Mira "Events": escribe "paco" en el filtro y veras solo lo suyo. Pulsa una
-    // fila y se resalta ese momento en las graficas.
-    TRACE_MARK("pizzas", "lista la de " + cliente);
+    // Lo primero es la categoria: el nombre que quieras. Cada una sale con su color.
+    //
+    // Mira "Events": elige "Pizzas" en la lista de categorias, o escribe "paco" en
+    // el filtro, y veras solo eso. Pulsa una fila y se resalta ese momento en las
+    // graficas.
+    TRACE_MARK("Pizzas", "lista la de " + cliente);
 }
 
 void apuntarPedido(snf::TaskPool& cocina, const std::string& cliente, bool familiar)
 {
     TRACE_EVENT("sala", "apuntar pedido");
-    TRACE_MARK("pedidos", cliente + (familiar ? " pide una familiar" : " pide una normal"));
+    TRACE_MARK("Pedidos", cliente + (familiar ? " pide una familiar" : " pide una normal"));
 
     // ── PASO 5: los logs salen solos ──────────────────────────────────────────
     // Mira "Events": los avisos aparecen en amarillo, sin usar ninguna macro.

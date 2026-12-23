@@ -112,9 +112,9 @@ export const MemoryGraph: React.FC<Props> = ({
     <div style={{ userSelect: 'none', fontFamily: 'monospace' }}>
       <TimeControls time={time} widths={WIDTHS}>
         {peak && (
-          <Button disabled={!peak.known} onClick={() => onGoTo(peak.ts)} style={{ borderColor: '#f87171', color: '#fca5a5' }}
+          <Button disabled={!peak.known} onClick={() => { onGoTo(peak.ts); cursor.setPin(peak.ts, 'timeline'); }} style={{ borderColor: '#f87171', color: '#fca5a5' }}
             data-tip={peak.known
-              ? 'The most memory in use at once since the application started. Click to go to that moment'
+              ? 'The most memory in use at once since the application started. Click to go to that moment and mark it in both graphs'
               : 'The most memory in use at once since the application started. It was before the oldest data of this page'}>
             peak {fmtBytes(peak.bytes)} {peak.known ? `· ${time.label(peak.ts)}` : '· earlier'}
           </Button>

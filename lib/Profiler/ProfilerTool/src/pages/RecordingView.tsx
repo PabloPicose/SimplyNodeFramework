@@ -4,6 +4,7 @@ import type { Recording } from '../recording';
 import { samplesIn } from '../recording';
 import { HELP } from '../help';
 import { Help } from '../components/Tooltips';
+import type { MarkGroup } from '../markUtils';
 import { filterMarks } from '../markUtils';
 import type { CompleteSpan } from '../spanUtils';
 import { ThreadNames } from '../threads';
@@ -34,11 +35,11 @@ export const RecordingView: React.FC<{ recording: Recording }> = ({ recording })
     ts => new Date(recording.startWall + ts / 1e6).toLocaleTimeString());
   const { view } = time;
   const [filter, setFilter] = useState('');
-  const [showLogs, setShowLogs] = useState(true);
+  const [group, setGroup] = useState<MarkGroup>({});
   const [selectedMark, setSelectedMark] = useState<MarkMessage | null>(null);
   const [selectedSpan, setSelectedSpan] = useState<CompleteSpan | null>(null);
 
-  const marks = useMemo(() => filterMarks(recording.marks, filter, showLogs), [recording, filter, showLogs]);
+  const marks = useMemo(() => filterMarks(recording.marks, filter, group), [recording, filter, group]);
   const { spans, total } = useMemo(() => recording.spansIn(view.from, view.to, MAX_SPANS), [recording, view]);
   const sys = useMemo(() => {
     const extra = Math.max(0, MIN_SYS_NS - (view.to - view.from)) / 2;
@@ -96,8 +97,8 @@ export const RecordingView: React.FC<{ recording: Recording }> = ({ recording })
 
           <Section title="Events" help={HELP.events}>
             <EventsPanel
-              marks={marks} total={recording.marks.length} filter={filter} onFilter={setFilter}
-              showLogs={showLogs} onShowLogs={setShowLogs} selected={selectedMark} onSelect={goToMark}
+              marks={marks} all={recording.marks} filter={filter} onFilter={setFilter}
+              group={group} onGroup={setGroup} selected={selectedMark} onSelect={goToMark}
             />
           </Section>
 

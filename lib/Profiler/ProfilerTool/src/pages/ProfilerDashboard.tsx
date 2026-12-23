@@ -9,6 +9,7 @@ import type { TimeControl, TimeWindow } from '../timeView';
 import { TimeControls } from '../components/TimeControls';
 import { HELP } from '../help';
 import { Help, Tooltips } from '../components/Tooltips';
+import type { MarkGroup } from '../markUtils';
 import { filterMarks } from '../markUtils';
 import type { Recording } from '../recording';
 import { RecordingView } from './RecordingView';
@@ -32,7 +33,7 @@ export const ProfilerDashboard: React.FC = () => {
   } = useProfilerSocket(paused);
   const [selectedMark, setSelectedMark] = useState<MarkMessage | null>(null);
   const [filter, setFilter] = useState('');
-  const [showLogs, setShowLogs] = useState(true);
+  const [group, setGroup] = useState<MarkGroup>({});
   const [selectedSpan, setSelectedSpan] = useState<CompleteSpan | null>(null);
 
   const completeSpans = useMemo(() => buildSpans(spans), [spans]);
@@ -87,7 +88,7 @@ export const ProfilerDashboard: React.FC = () => {
   });
 
   // The filter applies to the list and to the dots of both graphs.
-  const visibleMarks = useMemo(() => filterMarks(marks, filter, showLogs), [marks, filter, showLogs]);
+  const visibleMarks = useMemo(() => filterMarks(marks, filter, group), [marks, filter, group]);
 
   // Recordings: null while watching live.
   const [recording, setRecording] = useState<Recording | null>(null);
@@ -168,8 +169,8 @@ export const ProfilerDashboard: React.FC = () => {
 
           <Section title="Events" help={HELP.events}>
             <EventsPanel
-              marks={visibleMarks} total={marks.length} filter={filter} onFilter={setFilter}
-              showLogs={showLogs} onShowLogs={setShowLogs} onClear={clearMarks}
+              marks={visibleMarks} all={marks} filter={filter} onFilter={setFilter}
+              group={group} onGroup={setGroup} onClear={clearMarks}
               selected={selectedMark} onSelect={goToMark}
             />
           </Section>
