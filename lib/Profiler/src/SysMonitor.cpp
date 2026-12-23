@@ -8,8 +8,6 @@
 #include <utility>
 
 #include "Names.h"
-#include "Profiler/Macros.h"
-#include "Profiler/MemoryTracker.h"
 #include "SNFCore/Timer.h"
 
 namespace snf::profiler {
@@ -18,13 +16,10 @@ SysMonitor::SysMonitor(snf::Node* parent, std::chrono::milliseconds interval)
     : snf::Node(parent)
 {
     auto* timer = new snf::Timer(this);
-    timer->timeout.connect([this]() {
-        SNF_PROFILER_THREAD_INFO("SNF Profiler: reads the CPU, memory and network usage twice per second");
-        onTimer();
-    });
+    timer->timeout.connect([this]() { onTimer(); });
     timer->start(interval);
     // Placement only: if no worker is available the node keeps working on its current thread.
-    (void) moveToThreadPool();
+    if (! detail::isProfilerThread()) (void) moveToThreadPool();
 }
 
 std::vector<SysMonitor::CpuStat> SysMonitor::readCpuStats() {
@@ -116,9 +111,8 @@ uint64_t bytesPerSecond(uint64_t prev, uint64_t cur, std::chrono::nanoseconds el
 
 namespace snf::profiler {
 
-void SysMonitor::onTimer() {
-    // Reading /proc takes some KB each time: they would show as peaks of the application.
-    const MemoryTracker::Uncounted uncounted;
+void SysMonitor::onTimer()
+{
     uint64_t ts = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count());

@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "Profiler/Macros.h"
+#include "Profiler/MemoryTracker.h"
 #include "Profiler/ProfilerNode.h"
 #include "Profiler/ProfilerServer.h"
 #include "Profiler/SysMonitor.h"
@@ -245,6 +246,42 @@ TEST_F(ProfilerServerFixture, LateClientReceivesEarlierMemory)
         if (ts < connectedAt) ++earlier;
     }
     EXPECT_GE(earlier, 3) << *history;
+}
+
+// Neither the turns of its loops nor its memory are of the application, and it answers
+// while the main thread is busy.
+TEST_F(ProfilerServerFixture, TheProfilerDoesNotShowInItsOwnData)
+{
+    const uint16_t port = snf::profiler::detail::profilerServer()->port();
+    std::vector<TraceEvent> discarded;
+    TraceBuffer::drainAll(discarded);
+    const size_t before = MemoryTracker::snapshot().live_bytes;
+
+    // The main loop does not run here.
+    const int s = ::socket(AF_INET, SOCK_STREAM, 0);
+    timeval limit{2, 0};
+    ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit));
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    ASSERT_EQ(::connect(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)), 0);
+    const char request[] =
+        "GET /ws HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
+    ASSERT_GT(::send(s, request, sizeof(request) - 1, 0), 0);
+    char answer[64] = {};
+    EXPECT_GT(::recv(s, answer, sizeof(answer) - 1, 0), 0);
+    EXPECT_NE(std::string(answer).find(" 101 "), std::string::npos) << answer;
+    std::this_thread::sleep_for(700ms);  // several turns of everything it does
+
+    // Taken before allocating anything here.
+    const size_t after = MemoryTracker::snapshot().live_bytes;
+    EXPECT_LE(after, before);  // less if it returns what its thread took while starting
+    std::vector<TraceEvent> events;
+    TraceBuffer::drainAll(events);
+    EXPECT_EQ(events.size(), 0u);
+    ::close(s);
 }
 
 TEST(ProfilerPort, SetPortBeforeApplicationChoosesTheDashboardPort)

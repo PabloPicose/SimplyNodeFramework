@@ -18,6 +18,9 @@ namespace snf::profiler {
  *
  * Everything is on one port: `http://<host>:<port>/` is the dashboard, embedded
  * in the library, and `ws://<host>:<port>/ws` is the data stream.
+ *
+ * The one started by the Application lives in the thread of the profiler: from any
+ * other, only port() can be called.
  */
 class ProfilerServer : public snf::Node {
 public:

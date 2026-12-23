@@ -8,6 +8,11 @@ namespace snf::profiler::detail {
 /// Names the current thread unless it already has a name.
 void setDefaultThreadName(const char* name);
 
+/// Turns the current thread into that of the profiler, for as long as it lives: what it
+/// allocates and the turns of its EventLoop are not of the application, and do not show.
+void becomeProfilerThread();
+bool isProfilerThread();
+
 /// Lets the CPU usage of the current thread be measured, whether or not it has a name.
 void registerThread();
 

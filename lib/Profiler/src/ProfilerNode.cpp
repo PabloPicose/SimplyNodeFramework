@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <functional>
 #include <memory>
 #include <utility>
 
@@ -13,6 +14,8 @@
 #include "Profiler/Serialization.h"
 #include "Profiler/SysMonitor.h"
 #include "Profiler/TraceBuffer.h"
+#include "SNFCore/Runnable.h"
+#include "SNFCore/ThreadPool.h"
 #include "SNFCore/Timer.h"
 #include "TraceRecorder.h"
 
@@ -27,17 +30,11 @@ ProfilerNode::ProfilerNode(snf::Node* parent, std::unique_ptr<detail::TraceRecor
     : snf::Node(parent), m_recorder(std::move(recorder))
 {
     auto* timer = new snf::Timer(this);
-    {
-        const MemoryTracker::Uncounted uncounted;
-        m_history.reserve(kMemoryHistory);
-    }
-    timer->timeout.connect([this]() {
-        SNF_PROFILER_THREAD_INFO("SNF Profiler: collects the measurements, 10 times per second");
-        drainAndProcess();
-    });
+    m_history.reserve(kMemoryHistory);
+    timer->timeout.connect([this]() { drainAndProcess(); });
     timer->start(std::chrono::milliseconds(PROFILER_FLUSH_INTERVAL_MS));
     // Placement only: if no worker is available the node keeps working on its current thread.
-    (void) moveToThreadPool();
+    if (! detail::isProfilerThread()) (void) moveToThreadPool();
 }
 
 ProfilerNode::~ProfilerNode()
@@ -85,8 +82,8 @@ std::string ProfilerNode::memoryHistory() const
     return out + "]}";
 }
 
-void ProfilerNode::drainAndProcess() {
-    const MemoryTracker::Uncounted uncounted;
+void ProfilerNode::drainAndProcess()
+{
     // One message per batch, not per event: each message is a task on the
     // server's EventLoop and a WebSocket frame, and every loop wake-up is
     // itself traced.
@@ -156,9 +153,30 @@ namespace snf::profiler::detail {
 static ProfilerNode*   g_profilerNode   = nullptr;
 static ProfilerServer* g_profilerServer = nullptr;
 static SysMonitor*     g_sysMonitor     = nullptr;
+// The profiler works in a thread of its own, so that the application does not carry its
+// work, and the dashboard answers also while the main thread is busy.
+static std::unique_ptr<ThreadPool> g_thread;
 static uint16_t g_port = ProfilerServer::kDefaultPort;
 static RecordOptions g_recording;
 static uint64_t g_recordingSession = 0;  ///< Different in each run: joins the blocks of one.
+
+// Runs @p body in the thread of the profiler and waits for it.
+static void runInProfilerThread(std::function<void()> body)
+{
+    class Task final : public Runnable
+    {
+    public:
+        explicit Task(std::function<void()> body) : m_body(std::move(body)) {}
+
+    protected:
+        void run() override { m_body(); }
+
+    private:
+        std::function<void()> m_body;
+    };
+    if (g_thread->start(std::make_shared<Task>(std::move(body))).isErr()) return;
+    g_thread->waitForDone();
+}
 
 // What every file of a recording starts with. "wall" (ms since the epoch) and "ts"
 // (ns) are the same instant: they turn any other "ts" into a date.
@@ -188,17 +206,22 @@ void init() {
     MemoryTracker::enable();
     setDefaultThreadName("main");
     addThreadInfo("The main thread: the one that created the Application");
-    addThreadInfo("SNF Profiler: sends the data to this page");
 
-    g_profilerNode = new ProfilerNode(nullptr, makeRecorder());
-    g_sysMonitor     = new SysMonitor();
-    g_profilerServer = new ProfilerServer(g_profilerNode, g_sysMonitor, nullptr, g_port);
-    if (! g_recording.path.empty()) {
-        g_sysMonitor->sampleReady.connect(
-            snf::NodePtr<ProfilerNode>(g_profilerNode),
-            [](ProfilerNode& node, SysSample sample) { node.recordSystemSample(sample); },
-            snf::ConnectionType::Queued);
-    }
+    const MemoryTracker::Uncounted uncounted;
+    // Application::quit() must not stop it: the application may go on, or run again.
+    g_thread = std::make_unique<ThreadPool>(1, ThreadPool::OnQuit::KeepWorkersRunning);
+    runInProfilerThread([]() {
+        becomeProfilerThread();
+        g_profilerNode = new ProfilerNode(nullptr, makeRecorder());
+        g_sysMonitor = new SysMonitor();
+        g_profilerServer = new ProfilerServer(g_profilerNode, g_sysMonitor, nullptr, g_port);
+        if (! g_recording.path.empty()) {
+            g_sysMonitor->sampleReady.connect(
+                snf::NodePtr<ProfilerNode>(g_profilerNode),
+                [](ProfilerNode& node, SysSample sample) { node.recordSystemSample(sample); },
+                snf::ConnectionType::Queued);
+        }
+    });
     attachToLogger();
 }
 
@@ -234,9 +257,14 @@ void shutdown() {
     // NOTE: MemoryTracker::disable() is NOT called here — it must happen
     // only after all EventLoop I/O threads have been joined (see disableMemoryTracker()).
     detachFromLogger();
-    delete g_profilerServer;  g_profilerServer = nullptr;
-    delete g_sysMonitor;      g_sysMonitor     = nullptr;
-    delete g_profilerNode;    g_profilerNode   = nullptr;
+    if (! g_thread) return;
+    // In their own thread, where their sockets and timers are.
+    runInProfilerThread([]() {
+        delete std::exchange(g_profilerServer, nullptr);
+        delete std::exchange(g_sysMonitor, nullptr);
+        delete std::exchange(g_profilerNode, nullptr);
+    });
+    g_thread.reset();
 }
 
 void disableMemoryTracker() {
@@ -248,8 +276,14 @@ ProfilerNode*   profilerNode()   { return g_profilerNode; }
 ProfilerServer* profilerServer() { return g_profilerServer; }
 SysMonitor*     sysMonitor()     { return g_sysMonitor; }
 
-void onEventLoopProcessingBegin() { beginSpan("eventloop", "processing"); }
+void onEventLoopProcessingBegin()
+{
+    if (! isProfilerThread()) beginSpan("eventloop", "processing");
+}
 
-void onEventLoopProcessingEnd() { endSpan("eventloop"); }
+void onEventLoopProcessingEnd()
+{
+    if (! isProfilerThread()) endSpan("eventloop");
+}
 
 } // namespace snf::profiler::detail

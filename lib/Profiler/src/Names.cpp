@@ -26,6 +26,8 @@ constexpr std::size_t kMaxInternedNames = 10000;
 std::mutex g_threadsMutex;
 bool g_threadNamesChanged = false;
 
+thread_local bool t_profilerThread = false;
+
 struct ThreadInfo {
     std::string name;
     std::vector<std::string> about;
@@ -119,6 +121,17 @@ void setDefaultThreadName(const char* name)
     info.name = name;
     g_threadNamesChanged = true;
 }
+
+void becomeProfilerThread()
+{
+    thread_local const MemoryTracker::Uncounted uncounted;
+    (void) uncounted;
+    t_profilerThread = true;
+    std::lock_guard<std::mutex> lock(g_threadsMutex);
+    g_threads.erase(tid());  // the name given by the ThreadPool
+}
+
+bool isProfilerThread() { return t_profilerThread; }
 
 void registerThread()
 {

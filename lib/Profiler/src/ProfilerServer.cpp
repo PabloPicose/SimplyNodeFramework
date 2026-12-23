@@ -4,7 +4,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
-#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -13,10 +12,7 @@
 #include "Marks.h"
 #include "Names.h"
 #include "Profiler/Macros.h"
-#include "Profiler/MemoryTracker.h"
 #include "Profiler/Serialization.h"
-#include "SNFCore/Application.h"
-#include "SNFCore/EventLoop.h"
 #include "SNFNetwork/HostAddress.h"
 #include "SNFWebSocket/WebSocket.h"
 #include "TraceRecorder.h"
@@ -25,21 +21,12 @@ namespace snf::profiler {
 
 namespace {
 
-// The server copies the answer after the handler returns, before the EventLoop goes
-// on with something else: do not count what this thread allocates until then.
-void doNotCountThisAnswer()
-{
-    auto uncounted = std::make_shared<MemoryTracker::Uncounted>();
-    snf::Application::instance()->getOrCreateCurrentThreadEventLoop()->post([uncounted]() {});
-}
-
 void serveDashboard(snf::HttpServer& http)
 {
     const detail::DashboardAsset* assets = detail::dashboardAssets();
     for (size_t i = 0; i < detail::dashboardAssetCount(); ++i) {
         const detail::DashboardAsset& asset = assets[i];
         auto handler = [&asset](const snf::HttpRequest&) {
-            doNotCountThisAnswer();
             snf::HttpResponse response;
             response.header("Content-Type", asset.contentType);
             // File names are the same in every version of the dashboard.
@@ -64,7 +51,7 @@ std::string dashboardVersion()
     return std::to_string(version);
 }
 
-// The handlers run in the thread of the application: read little at a time.
+// The handlers run in the thread that collects the measurements: read little at a time.
 constexpr std::size_t kMaxRecordingPiece = 1024 * 1024;
 
 // GET /recordings                          {"files":[{"name":"..","size":N},..]}, oldest first
@@ -72,7 +59,6 @@ constexpr std::size_t kMaxRecordingPiece = 1024 * 1024;
 void serveRecordings(snf::HttpServer& http)
 {
     http.get("/recordings", [](const snf::HttpRequest&) {
-        doNotCountThisAnswer();
         std::string json = R"({"files":[)";
         bool first = true;
         for (const detail::RecordingFile& file : detail::listRecording(detail::recordOptions())) {
@@ -88,7 +74,6 @@ void serveRecordings(snf::HttpServer& http)
         return response;
     });
     http.get("/recordings/file", [](const snf::HttpRequest& request) {
-        doNotCountThisAnswer();
         const uint64_t offset = std::strtoull(request.getQueryParam("offset").c_str(), nullptr, 10);
         snf::HttpResponse response;
         if (! detail::readRecording(
@@ -128,13 +113,13 @@ ProfilerServer::ProfilerServer(ProfilerNode* profilerNode, SysMonitor* sysMonito
     else
         std::fprintf(stderr, "[SNFProfiler] no dashboard: this system does not let it listen on any port\n");
 
-    // Connect to profilerNode's broadcastMessage (Queued: profilerNode is on pool thread)
+    // Connect to profilerNode's broadcastMessage (Queued: it may live in another thread)
     profilerNode->broadcastMessage.connect(
         snf::NodePtr<ProfilerServer>(this),
         [](ProfilerServer& self, std::string msg) { self.broadcast(msg); },
         snf::ConnectionType::Queued);
 
-    // Connect to sysMonitor's sampleReady (Queued: sysMonitor is on pool thread)
+    // Connect to sysMonitor's sampleReady (Queued: it may live in another thread)
     sysMonitor->sampleReady.connect(
         snf::NodePtr<ProfilerServer>(this),
         [](ProfilerServer& self, SysSample s) { self.onSysSample(s); },
@@ -172,8 +157,8 @@ void ProfilerServer::setMaxPendingBytes(size_t bytes) {
     m_maxPendingBytes = bytes;
 }
 
-void ProfilerServer::onNewConnection() {
-    const MemoryTracker::Uncounted uncounted;
+void ProfilerServer::onNewConnection()
+{
     static const std::string kDashboard = dashboardVersion();
     while (m_wsServer->hasPendingConnections()) {
         snf::WebSocket* client = m_wsServer->nextPendingConnection();
@@ -198,8 +183,8 @@ void ProfilerServer::onNewConnection() {
     }
 }
 
-void ProfilerServer::broadcast(const std::string& msg) {
-    const MemoryTracker::Uncounted uncounted;
+void ProfilerServer::broadcast(const std::string& msg)
+{
     for (Client& c : m_clients) {
         if (!c.socket->isOpen())
             continue;  // closing; removed once disconnected fires
@@ -227,8 +212,8 @@ void ProfilerServer::onClientDisconnected(snf::WebSocket* client) {
     client->deleteLater();
 }
 
-void ProfilerServer::onSysSample(const SysSample& s) {
-    const MemoryTracker::Uncounted uncounted;
+void ProfilerServer::onSysSample(const SysSample& s)
+{
     if (! m_clients.empty()) broadcast(detail::serializeSysSample(s));
 }
 
