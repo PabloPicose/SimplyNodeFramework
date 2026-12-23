@@ -111,7 +111,7 @@ TEST_F(ProfilerServerFixture, ClientReceivesHelloOnConnect)
         gotMsg->store(true);
     });
 
-    client->connectToHost(HostAddress::LocalHost, port);
+    client->connectToHost(HostAddress::LocalHost, port, "/ws");
     runUntil(*gotMsg, 2s);
     c1.disconnect(); c2.disconnect();
 
@@ -120,6 +120,59 @@ TEST_F(ProfilerServerFixture, ClientReceivesHelloOnConnect)
         << "first message must contain \"type\":\"hello\", got: " << *received;
     EXPECT_NE(received->find("\"version\""), std::string::npos);
     EXPECT_NE(received->find("\"capabilities\""), std::string::npos);
+}
+
+// The dashboard is embedded in the library and shares the port of the stream.
+TEST_F(ProfilerServerFixture, ServesDashboardOnTheSamePort)
+{
+    auto* server = snf::profiler::detail::profilerServer();
+    ASSERT_NE(server, nullptr);
+    const uint16_t port = server->port();
+
+    auto fetch = [&](const std::string& path) {
+        auto response = std::make_shared<std::string>();
+        std::atomic<bool> done{false};
+        std::thread client([&]() {
+            int s = ::socket(AF_INET, SOCK_STREAM, 0);
+            timeval tv{2, 0};
+            ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+            sockaddr_in addr{};
+            addr.sin_family = AF_INET;
+            addr.sin_port = htons(port);
+            addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            if (::connect(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
+                const std::string req = "GET " + path + " HTTP/1.1\r\nHost: localhost\r\n\r\n";
+                ::send(s, req.data(), req.size(), 0);
+                char buf[4096];
+                ssize_t n;
+                while ((n = ::recv(s, buf, sizeof(buf), 0)) > 0) response->append(buf, static_cast<size_t>(n));
+            }
+            ::close(s);
+            done.store(true);
+        });
+        runUntil(done, 5s);
+        client.join();
+        return *response;
+    };
+
+    const std::string index = fetch("/");
+    EXPECT_NE(index.find(" 200 "), std::string::npos) << index;
+    EXPECT_NE(index.find("Content-Type: text/html"), std::string::npos) << index;
+    EXPECT_NE(index.find("<div id=\"root\">"), std::string::npos) << index;
+
+    // Every file the page refers to must be embedded too.
+    int references = 0;
+    for (const std::string attribute : {"src=\"/", "href=\"/"}) {
+        for (size_t pos = index.find(attribute); pos != std::string::npos; pos = index.find(attribute, pos + 1)) {
+            const size_t begin = pos + attribute.size() - 1;
+            const std::string path = index.substr(begin, index.find('"', begin) - begin);
+            EXPECT_NE(fetch(path).find(" 200 "), std::string::npos) << path;
+            ++references;
+        }
+    }
+    EXPECT_GE(references, 2) << "expected at least a script and a stylesheet";
+
+    EXPECT_NE(fetch("/missing").find(" 404 "), std::string::npos);
 }
 
 TEST_F(ProfilerServerFixture, HelloHandshakeContainsExpectedCapabilities)
@@ -137,7 +190,7 @@ TEST_F(ProfilerServerFixture, HelloHandshakeContainsExpectedCapabilities)
     auto conn = client->textMessageReceived.connect([hello, gotHello](const std::string& msg) {
         if (!gotHello->exchange(true)) *hello = msg;
     });
-    client->connectToHost(HostAddress::LocalHost, port);
+    client->connectToHost(HostAddress::LocalHost, port, "/ws");
     runUntil(*gotHello, 2s);
     conn.disconnect();
 
@@ -167,7 +220,7 @@ TEST_F(ProfilerServerFixture, MultipleClientsAllReceiveHello)
                     allDone->store(true);
             }
         }));
-        c->connectToHost(HostAddress::LocalHost, port);
+        c->connectToHost(HostAddress::LocalHost, port, "/ws");
     }
 
     runUntil(*allDone, 3s);
@@ -200,7 +253,7 @@ TEST_F(ProfilerServerFixture, ClientReceivesSpanAfterChunkFlush)
         if (msg.find("\"type\":\"spans\"") != std::string::npos)
             gotSpan->store(true);
     });
-    client->connectToHost(HostAddress::LocalHost, port);
+    client->connectToHost(HostAddress::LocalHost, port, "/ws");
 
     // Wait for the hello message — this guarantees the server-side per-connection
     // WebSocket is in m_clients (hello is sent inside onNewConnection()).
@@ -256,7 +309,7 @@ TEST_F(ProfilerServerFixture, QuietAppSendsFewMessages)
             counter->bytes.fetch_add(msg.size());
         }
     });
-    client->connectToHost(HostAddress::LocalHost, server->port());
+    client->connectToHost(HostAddress::LocalHost, server->port(), "/ws");
     runUntil(*gotHello, 2s);
     ASSERT_TRUE(gotHello->load());
 
@@ -299,7 +352,7 @@ TEST_F(ProfilerServerFixture, DisconnectedClientDoesNotCrash)
     auto c1 = client->connected.connect([connected]() { connected->store(true); });
     auto c2 = client->disconnected.connect([disconnected]() { disconnected->store(true); });
 
-    client->connectToHost(HostAddress::LocalHost, port);
+    client->connectToHost(HostAddress::LocalHost, port, "/ws");
     runUntil(*connected, 2s);
     c1.disconnect();
     ASSERT_TRUE(connected->load());
@@ -357,7 +410,7 @@ TEST_F(ProfilerServerFixture, SlowClientIsDisconnected)
             return;
         }
         const std::string req =
-            "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\n"
+            "GET /ws HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\n"
             "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
             "Sec-WebSocket-Version: 13\r\n\r\n";
         ::send(s, req.data(), req.size(), 0);

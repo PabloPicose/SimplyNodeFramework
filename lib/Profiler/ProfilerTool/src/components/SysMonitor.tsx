@@ -55,8 +55,6 @@ export const SysMonitor: React.FC<Props> = ({ samples }) => {
 
   const netChart = useMemo(() => {
     if (!samples.length) return null;
-    const minTs   = samples[0].ts, maxTs = samples[samples.length - 1].ts;
-    const rangeTs = maxTs - minTs || 1;
     const allRx   = samples.map(s => Object.values(s.net).reduce((a, n) => a + n.rx_Bps, 0));
     const allTx   = samples.map(s => Object.values(s.net).reduce((a, n) => a + n.tx_Bps, 0));
     const maxNet  = Math.max(...allRx, ...allTx, 1);

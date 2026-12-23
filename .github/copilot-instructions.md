@@ -53,7 +53,7 @@ SimplyNodeFramework is a modular C++ 17 library providing an event-driven, node-
 | `SNFWebSocket` | WebSocket client/server (Linux and WebAssembly) | SNFCore |
 | `SNFSnmp` | SNMP client/agent (opt-in: `SNF_ENABLE_SNMP=ON`, Linux only) | SNFCore, net-snmp |
 | `SNFWidgets` | Dear ImGui + GLFW integration (optional, desktop + WebAssembly) | SNFCore |
-| `SNFProfiler` | Profiling: trace ring buffers, memory tracking, WebSocket dashboard (opt-in: `SNF_ENABLE_PROFILING=ON`, Linux only) | SNFCore, SNFWebSocket |
+| `SNFProfiler` | Profiling: trace ring buffers, memory tracking, WebSocket dashboard (opt-in: `SNF_ENABLE_PROFILING=ON`, Linux only) | SNFCore, SNFWebSocket, SNFHttpServer |
 
 Each module lives under `lib/<ModuleName>/` with its own `CMakeLists.txt`, `src/`, and (for SNFCore) a `test/` directory.
 
@@ -82,7 +82,7 @@ Each module lives under `lib/<ModuleName>/` with its own `CMakeLists.txt`, `src/
 - The `SNF_PLATFORM_WEB` compile definition is set only for SNFCore's own TUs in WebAssembly mode; downstream code should use the standard `__EMSCRIPTEN__` macro.
 - Optional features are controlled by CMake options: `SNF_ENABLE_SQLITE`, `SNF_ENABLE_SNMP`, `SNF_ENABLE_PROFILING`. These default `OFF`; the `native-debug` preset enables SQLite.
 - `SNF_ENABLE_PROFILING=ON` builds `SNFProfiler` and auto-wires it into `Application` via `__attribute__((weak))` symbols. Executables that don't link `SNFProfiler` are unaffected (weak no-ops). Profiler macros: `TRACE_EVENT("cat")`, `TRACE_EVENT("cat","name")`, `TRACE_EVENT_BEGIN/END`, `TRACE_MEMORY_ALLOC/FREE` — all zero-cost no-ops when profiling is off.
-- The React profiler dashboard lives in `lib/Profiler/ProfilerTool/` (React 19 + TypeScript + Vite). It has no charting library dependencies — all charts are raw SVG.
+- The React profiler dashboard lives in `lib/Profiler/ProfilerTool/` (React 19 + TypeScript + Vite). It has no charting library dependencies — all charts are raw SVG. `npm run build` writes `lib/Profiler/dashboard/`, which is committed and embedded into `SNFProfiler`; run it after changing the dashboard.
 - clang-format style: Google-based, 4-space indent, 120-column limit, left pointer alignment (`int* p`). Run `clang-format` before committing.
 - GoogleTest is fetched automatically via `FetchContent` when `SNF_ENABLE_TESTS=ON`.
 - Branch naming: `feature/`, `fix/`, `docs/`, `refactor/` prefixes.

@@ -159,7 +159,7 @@ To be fair, thanks to AI we have also added quite a lot of functionality, backed
 | **`SNFHttpClient`** | Asynchronous HTTP/1.1 client, without TLS (Linux only)                           | SNFHttpServer          |
 | **`SNFWebSocket`**  | WebSocket client and server implementation (Linux and WebAssembly)               | SNFCore                |
 | **`SNFJson`**       | JSON wrapper around nlohmann/json                                                | SNFCore, nlohmann_json |
-| **`SNFProfiler`**   | Tracing, memory tracking and dashboard server (Linux only)                       | SNFCore, SNFWebSocket  |
+| **`SNFProfiler`**   | Tracing, memory tracking and dashboard server (Linux only)                       | SNFCore, SNFWebSocket, SNFHttpServer |
 
 ---
 

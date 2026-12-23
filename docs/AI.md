@@ -190,7 +190,7 @@ Internal: `<SNFJson/JsonStorage.h>`.
 | Need | Header |
 | --- | --- |
 | `TRACE_EVENT` and memory macros | `<Profiler/Macros.h>` |
-| Stream data to the dashboard | `<Profiler/ProfilerServer.h>` |
+| Web dashboard and its data stream, on one port | `<Profiler/ProfilerServer.h>` |
 | Host CPU, memory and network samples | `<Profiler/SysMonitor.h>` |
 
 Internal: `<Profiler/TraceEvent.h>`, `<Profiler/TraceBuffer.h>`, `<Profiler/MemoryTracker.h>`,

@@ -44,7 +44,8 @@ export interface UseProfilerSocketResult {
 
 const MAX_SPANS   = 8000;
 const MAX_SAMPLES = 300;
-const WS_URL      = 'ws://localhost:8765';
+// Same host and port that served the page (with `npm run dev`, Vite proxies /ws).
+const WS_URL      = `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/ws`;
 const FLUSH_MS    = 100;   // batch messages → max 10 React re-renders/sec
 
 export function useProfilerSocket(): UseProfilerSocketResult {

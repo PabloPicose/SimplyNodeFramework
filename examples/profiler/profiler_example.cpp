@@ -9,9 +9,8 @@
 // Run:
 //   ./build/debug/examples/profiler/snf_profiler_example
 //
-// Then open the ProfilerTool dashboard:
-//   cd lib/Profiler/ProfilerTool && npm run dev
-//   Navigate to http://localhost:5173
+// Then open the dashboard at the URL printed on start
+// (http://localhost:8765, or another port if that one is in use).
 
 #include "Profiler/Macros.h"
 #include "SNFCore/Application.h"
@@ -318,9 +317,6 @@ int main(int argc, char** argv)
     std::printf("=================================================\n");
     std::printf(" SNF Profiler Example\n");
     std::printf("=================================================\n");
-    std::printf(" Profiling server:  ws://localhost:8765\n");
-    std::printf(" Dashboard:         http://localhost:5173\n");
-    std::printf("   (run: cd lib/Profiler/ProfilerTool && npm run dev)\n");
     std::printf(" Duration:          %d seconds  (--duration N to change)\n", durationSec);
     std::printf("-------------------------------------------------\n");
     std::printf(" Threads:\n");

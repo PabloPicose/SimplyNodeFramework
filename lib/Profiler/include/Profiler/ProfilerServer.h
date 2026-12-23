@@ -1,18 +1,23 @@
 #pragma once
-#include "SysMonitor.h"
-#include "ProfilerNode.h"
-#include "SNFWebSocket/WebSocketServer.h"
-#include "SNFCore/Connection.h"
-#include "SNFCore/Node.h"
 #include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
 
+#include "ProfilerNode.h"
+#include "SNFCore/Connection.h"
+#include "SNFCore/Node.h"
+#include "SNFHttpServer/HttpServer.h"
+#include "SNFWebSocket/WebSocketServer.h"
+#include "SysMonitor.h"
+
 namespace snf::profiler {
 
 /**
- * @brief WebSocket server that streams profiler data to the dashboard.
+ * @brief Serves the web dashboard and streams the profiler data to it.
+ *
+ * Everything is on one port: `http://<host>:<port>/` is the dashboard, embedded
+ * in the library, and `ws://<host>:<port>/ws` is the data stream.
  */
 class ProfilerServer : public snf::Node {
 public:
@@ -46,7 +51,8 @@ private:
         snf::Connection  disconnected;
     };
 
-    snf::WebSocketServer* m_wsServer = nullptr;
+    snf::HttpServer* m_httpServer = nullptr;
+    snf::WebSocketServer* m_wsServer = nullptr;  ///< Never listens: fed by m_httpServer.
     std::vector<Client>   m_clients;
     size_t                m_maxPendingBytes = 16u * 1024u * 1024u;
 };

@@ -349,7 +349,7 @@ interface SliderColumnProps {
   onChange: (v: number) => void;
 }
 const SliderColumn: React.FC<SliderColumnProps> = ({
-  label, min, max, step, value, height, disabled, title, inverted, onChange,
+  min, max, step, value, height, disabled, title, inverted, onChange,
 }) => {
   const trackLen = height - 24; // leave 12px top + 12px bottom for labels
   // When inverted, we flip the value so the thumb at top = min offset = top of threads

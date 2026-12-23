@@ -1,11 +1,38 @@
 #include "Profiler/ProfilerServer.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <utility>
+
+#include "DashboardAssets.h"
 #include "Profiler/Serialization.h"
 #include "SNFNetwork/HostAddress.h"
 #include "SNFWebSocket/WebSocket.h"
-#include <algorithm>
-#include <cstdio>
 
 namespace snf::profiler {
+
+namespace {
+
+void serveDashboard(snf::HttpServer& http)
+{
+    const detail::DashboardAsset* assets = detail::dashboardAssets();
+    for (size_t i = 0; i < detail::dashboardAssetCount(); ++i) {
+        const detail::DashboardAsset& asset = assets[i];
+        auto handler = [&asset](const snf::HttpRequest&) {
+            snf::HttpResponse response;
+            response.header("Content-Type", asset.contentType);
+            // File names are the same in every version of the dashboard.
+            response.header("Cache-Control", "no-cache");
+            response.body.assign(reinterpret_cast<const char*>(asset.data), asset.size);
+            return response;
+        };
+        http.get(asset.path, handler);
+        if (std::string(asset.path) == "/index.html") http.get("/", handler);
+    }
+}
+
+}  // namespace
 
 ProfilerServer::ProfilerServer(ProfilerNode* profilerNode, SysMonitor* sysMonitor,
                                snf::Node* parent, uint16_t port)
@@ -13,12 +40,22 @@ ProfilerServer::ProfilerServer(ProfilerNode* profilerNode, SysMonitor* sysMonito
 {
     m_wsServer = new snf::WebSocketServer(this);
     m_wsServer->newConnection.connect([this]() { onNewConnection(); });
-    if (!m_wsServer->listen(snf::HostAddress::AnyIPv4, port) && port != 0) {
+
+    m_httpServer = new snf::HttpServer(this);
+    serveDashboard(*m_httpServer);
+    m_httpServer->upgrade("/ws", [this](snf::TcpSocket* socket, std::string alreadyRead) {
+        m_wsServer->handleUpgrade(socket, std::move(alreadyRead));
+    });
+    if (! m_httpServer->listen(snf::HostAddress::AnyIPv4, port) && port != 0) {
         // Requested port is in use (common in parallel test runs); fall back to
         // an OS-assigned ephemeral port so callers can still use server->port().
-        (void) m_wsServer->listen(snf::HostAddress::AnyIPv4,
-                                  0);  // Port 0 only fails without any free port; the error is emitted.
+        (void) m_httpServer->listen(snf::HostAddress::AnyIPv4,
+                                    0);  // Port 0 only fails without any free port; the error is emitted.
     }
+
+    // The port may not be the requested one, so say where the dashboard is.
+    if (this->port() != 0)
+        std::fprintf(stderr, "[SNFProfiler] dashboard: http://localhost:%u\n", static_cast<unsigned>(this->port()));
 
     // Connect to profilerNode's broadcastMessage (Queued: profilerNode is on pool thread)
     profilerNode->broadcastMessage.connect(
@@ -33,9 +70,7 @@ ProfilerServer::ProfilerServer(ProfilerNode* profilerNode, SysMonitor* sysMonito
         snf::ConnectionType::Queued);
 }
 
-uint16_t ProfilerServer::port() const {
-    return m_wsServer->serverPort();
-}
+uint16_t ProfilerServer::port() const { return m_httpServer->serverPort(); }
 
 size_t ProfilerServer::clientCount() const {
     return static_cast<size_t>(std::count_if(m_clients.begin(), m_clients.end(),

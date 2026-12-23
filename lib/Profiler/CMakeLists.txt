@@ -3,6 +3,20 @@ cmake_minimum_required(VERSION 3.26)
 set(INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include")
 set(SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
+# The web dashboard (ProfilerTool, built with `npm run build`) is compiled into
+# the library, so ProfilerServer can serve it without any file on disk.
+set(DASHBOARD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/dashboard")
+set(DASHBOARD_CPP "${CMAKE_CURRENT_BINARY_DIR}/DashboardAssets.cpp")
+file(GLOB_RECURSE DASHBOARD_FILES CONFIGURE_DEPENDS "${DASHBOARD_DIR}/*")
+add_custom_command(
+    OUTPUT "${DASHBOARD_CPP}"
+    COMMAND "${CMAKE_COMMAND}" "-DINPUT_DIR=${DASHBOARD_DIR}" "-DOUTPUT=${DASHBOARD_CPP}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedDashboard.cmake"
+    DEPENDS ${DASHBOARD_FILES} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedDashboard.cmake"
+    COMMENT "Embedding the profiler dashboard"
+    VERBATIM
+)
+
 add_library(SNFProfiler STATIC)
 
 target_sources(SNFProfiler
@@ -13,6 +27,7 @@ target_sources(SNFProfiler
         "${SRC_DIR}/ProfilerServer.cpp"
         "${SRC_DIR}/SysMonitor.cpp"
         "${SRC_DIR}/Serialization.cpp"
+        "${DASHBOARD_CPP}"
     PUBLIC
         FILE_SET HEADERS
         BASE_DIRS "${INCLUDE_DIR}"
@@ -32,12 +47,15 @@ target_link_libraries(SNFProfiler
     PUBLIC
         SNFCore
         SNFWebSocket
+        SNFHttpServer
 )
 
 target_include_directories(SNFProfiler
     PUBLIC
         $<BUILD_INTERFACE:${INCLUDE_DIR}>
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+    PRIVATE
+        "${SRC_DIR}"
 )
 
 target_compile_features(SNFProfiler PUBLIC cxx_std_17)
