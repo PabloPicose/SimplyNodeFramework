@@ -1,5 +1,8 @@
 #include "Profiler/SysMonitor.h"
 
+#include <time.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <chrono>
 #include <fstream>
@@ -8,6 +11,7 @@
 #include <utility>
 
 #include "Names.h"
+#include "Profiler/Macros.h"
 #include "SNFCore/Timer.h"
 
 namespace snf::profiler {
@@ -72,7 +76,35 @@ std::map<std::string, SysMonitor::NetStat> SysMonitor::readNetStats() {
 
 } // namespace snf::profiler
 
+namespace {
+
+// CPU time used so far by this process, in nanoseconds, except that of the profiler.
+uint64_t processCpu_ns()
+{
+    timespec time{};
+    if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &time) != 0) return 0;
+    const uint64_t all = static_cast<uint64_t>(time.tv_sec) * 1'000'000'000u + static_cast<uint64_t>(time.tv_nsec);
+    const uint64_t own = snf::profiler::detail::isProfilerThread() ? snf::profiler::detail::threadCpu_ns() : 0;
+    return all > own ? all - own : 0;
+}
+
+uint64_t processRam()
+{
+    std::ifstream f("/proc/self/statm");
+    const long pageBytes = sysconf(_SC_PAGESIZE);
+    return pageBytes > 0 ? snf::profiler::detail::parseStatm(f, static_cast<uint64_t>(pageBytes)) : 0;
+}
+
+}  // namespace
+
 namespace snf::profiler::detail {
+
+uint64_t parseStatm(std::istream& in, uint64_t pageBytes)
+{
+    uint64_t virtualPages = 0;
+    uint64_t residentPages = 0;
+    return in >> virtualPages >> residentPages ? residentPages * pageBytes : 0;
+}
 
 std::map<std::string, NetCounters> parseNetDev(std::istream& f) {
     std::map<std::string, NetCounters> result;
@@ -117,6 +149,7 @@ void SysMonitor::onTimer()
         std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count());
 
+    const uint64_t curProcess = processCpu_ns();
     auto curThreads = detail::threadCpuTimes();
     auto curCpu = readCpuStats();
     auto curNet = readNetStats();
@@ -126,6 +159,7 @@ void SysMonitor::onTimer()
     if (m_firstSample) {
         m_prevCpu     = curCpu;
         m_prevThreads = curThreads;
+        m_prevProcessCpu = curProcess;
         m_prevNet     = curNet;
         m_prevTs      = ts;
         m_firstSample = false;
@@ -164,6 +198,12 @@ void SysMonitor::onTimer()
         sample.thread_cpu[id] = static_cast<float>(std::min(usage, 1.0));
     }
 
+    if (curProcess >= m_prevProcessCpu && elapsed.count() > 0)
+        sample.process_cpu = static_cast<float>(static_cast<double>(curProcess - m_prevProcessCpu) /
+                                                static_cast<double>(elapsed.count()));
+    sample.process_ram_bytes = processRam();
+
+    m_prevProcessCpu = curProcess;
     m_prevThreads = std::move(curThreads);
     m_prevCpu = curCpu;
     m_prevNet = curNet;

@@ -7,6 +7,7 @@
 #include <memory>
 #include <utility>
 
+#include "Counters.h"
 #include "Marks.h"
 #include "Names.h"
 #include "Profiler/Macros.h"
@@ -130,6 +131,8 @@ void ProfilerNode::drainAndProcess()
     std::vector<detail::Mark> marks;
     const uint64_t droppedMarks = detail::drainMarks(marks);
 
+    const std::vector<detail::NamedPoint> counters = detail::drainCounters();
+
     const uint64_t ts_ns = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
             .count());
@@ -169,6 +172,12 @@ void ProfilerNode::drainAndProcess()
             for (const detail::Mark& mark : marks) m_recorder->write(detail::serializeMarks({mark}, 0));
         }
         publish(marksJson);
+    }
+
+    if (! counters.empty()) {
+        const std::string json = detail::serializeCounters(counters);
+        if (recording) m_recorder->write(json);
+        publish(json);
     }
 
     // Sent on every tick, even without events, so the memory graph keeps moving.
@@ -221,7 +230,7 @@ static std::string recordingPrologue()
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch());
     return R"({"type":"recording","version":1,"session":)" + std::to_string(g_recordingSession) + R"(,"wall":)" +
            std::to_string(wall.count()) + R"(,"ts":)" + std::to_string(now_ns()) + "}\n" + serializeThreadNames() +
-           '\n';
+           '\n' + serializeCounters(lastCounters()) + '\n';  // they may not change again in this file
 }
 
 const RecordOptions& recordOptions() { return g_recording; }
@@ -301,6 +310,7 @@ void shutdown() {
         delete std::exchange(g_profilerNode, nullptr);
     });
     g_thread.reset();
+    forgetCounters();
 }
 
 void disableMemoryTracker() {

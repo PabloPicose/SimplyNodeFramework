@@ -64,6 +64,7 @@ target_sources(SNFProfiler
         "${SRC_DIR}/ProfilerServer.cpp"
         "${SRC_DIR}/SysMonitor.cpp"
         "${SRC_DIR}/Serialization.cpp"
+        "${SRC_DIR}/Counters.cpp"
         "${SRC_DIR}/Marks.cpp"
         "${SRC_DIR}/Names.cpp"
         "${SRC_DIR}/TraceRecorder.cpp"

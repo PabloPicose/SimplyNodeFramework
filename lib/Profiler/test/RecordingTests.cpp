@@ -125,6 +125,30 @@ TEST_F(Recording, WithoutLimitsEverythingGoesToOneFile)
     EXPECT_NE(content.find("mark-19 "), std::string::npos);
 }
 
+// A counter that stops changing is still known in the files that follow.
+TEST_F(Recording, EveryFileStartsWithTheCounters)
+{
+    SNF_PROFILER_RECORD(path(), 5'000);
+    {
+        Application app(0, nullptr);
+        TRACE_COUNTER("orders", 12);
+        std::this_thread::sleep_for(250ms);
+        for (int i = 0; i < 4; ++i) {
+            std::minstd_rand random(static_cast<unsigned>(i));
+            for (int k = 0; k < 10; ++k) {
+                std::string filler(900, ' ');
+                for (char& c : filler) c = static_cast<char>('0' + random() % 75);
+                TRACE_MARK("fill", filler);
+            }
+            std::this_thread::sleep_for(150ms);
+        }
+    }
+    const auto all = files();
+    ASSERT_GE(all.size(), 2u);
+    const std::string last = read(all.back());
+    EXPECT_NE(last.find("\"name\":\"orders\""), std::string::npos) << last.substr(0, 400);
+}
+
 TEST_F(Recording, WorksWhenTheSystemDoesNotAllowTheDashboard)
 {
     SNF_PROFILER_RECORD(path());

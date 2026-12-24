@@ -18,6 +18,7 @@ add_executable(SNFProfilerTests
     asan_options.cpp
     TraceBufferTests.cpp
     MemoryTrackerTests.cpp
+    CountersTests.cpp
     MacrosTests.cpp
     ProfilerNodeTests.cpp
     ProfilerServerTests.cpp

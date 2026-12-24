@@ -19,6 +19,9 @@ struct NetCounters {
 /// Parses the contents of /proc/net/dev into per-interface byte counters.
 std::map<std::string, NetCounters> parseNetDev(std::istream& in);
 
+/// The RAM in use, from the contents of /proc/self/statm. 0 if it cannot be read.
+uint64_t parseStatm(std::istream& in, uint64_t pageBytes);
+
 /// Rate between two readings of a cumulative counter.
 uint64_t bytesPerSecond(uint64_t prev, uint64_t cur, std::chrono::nanoseconds elapsed);
 
@@ -36,11 +39,14 @@ struct SysSample {
     uint64_t                            ram_free_bytes;
     struct NetIface { uint64_t rx_Bps; uint64_t tx_Bps; };
     std::map<std::string, NetIface>     net;
+    float process_cpu = 0;                 ///< Of this application, without the profiler: 1.0 is one whole core.
+    uint64_t process_ram_bytes = 0;        ///< RAM that this application has in use, however it took it.
     std::map<uint32_t, float> thread_cpu;  ///< By thread id: 1.0 is one whole core.
 };
 
 /**
- * @brief Periodically samples host CPU, memory, and network usage, and the CPU of each thread.
+ * @brief Periodically samples CPU, memory and network usage of the host, CPU and memory of this
+ * application, and the CPU of each thread.
  */
 class SysMonitor : public snf::Node {
 public:
@@ -63,6 +69,7 @@ private:
     std::vector<CpuStat>           m_prevCpu;
     std::map<std::string, NetStat> m_prevNet;
     std::map<uint32_t, uint64_t> m_prevThreads;
+    uint64_t m_prevProcessCpu{0};
     uint64_t                       m_prevTs{0};
     bool                           m_firstSample{true};
 

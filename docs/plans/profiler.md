@@ -52,9 +52,10 @@ Que cualquier aplicación pueda enlazar `SNFProfiler`, abrir el dashboard y ente
 
 ## Bloque 4: más datos
 
-- [ ] `TRACE_COUNTER(nombre, valor)` con su gráfica.
+- [x] `TRACE_COUNTER(nombre, valor)` con su gráfica: un punto cada 100 ms como mucho, con el mínimo y el máximo.
 - [ ] Memoria reservada por span.
-- [ ] CPU y RAM del proceso, además de las del host.
+- [x] CPU y RAM del proceso, además de las del host. La CPU no cuenta la del profiler; la RAM sí.
+- [x] Cada marca sale también en el hilo donde ocurrió.
 - [ ] Marcas también en las gráficas de CPU, RAM y red.
 - [x] Enviar al conectar el dashboard las últimas 1000 marcas, 20 000 barras y 10 minutos de memoria.
 

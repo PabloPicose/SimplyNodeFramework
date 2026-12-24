@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <type_traits>
 
@@ -41,6 +42,8 @@ namespace snf::profiler::detail {
                       uint64_t maxTotalBytes = 0);
     /// Implementation of TRACE_MARK.
     void pushMark(const char* category, std::string text);
+    /// Implementation of TRACE_COUNTER.
+    void setCounter(std::string_view name, double value);
     /// Implementation of SNF_PROFILER_THREAD_NAME.
     void setThreadName(std::string name);
     /// Implementation of SNF_PROFILER_THREAD_INFO.
@@ -159,6 +162,18 @@ struct ScopeGuard {
 #define TRACE_MARK(_snf_cat_, _snf_text_) ::snf::profiler::detail::pushMark(_snf_cat_, _snf_text_)
 
 /**
+ * Says how much there is of something now, e.g. TRACE_COUNTER("orders waiting", n).
+ * The dashboard draws a graph for each name (up to 64), which keeps the value until
+ * the next call. It takes one point every 100 ms, with the least and the most the
+ * counter had in between, so it is cheap to call often.
+ *
+ * If several threads change the number, call it while holding the mutex that
+ * protects the number: otherwise an old value can arrive last and stay.
+ */
+#define TRACE_COUNTER(_snf_name_, _snf_value_) \
+    ::snf::profiler::detail::setCounter(_snf_name_, static_cast<double>(_snf_value_))
+
+/**
  * Names the current thread in the dashboard. The main thread ("main") and the
  * threads of ThreadPool ("pool-1") and TaskPool ("task-1") are named already.
  */
@@ -252,6 +267,11 @@ struct ScopeGuard {
 /// No-op when profiling is disabled.
 #define TRACE_MARK(...) \
     do {                \
+    } while (0)
+/// No-op when profiling is disabled. sizeof: the value counts as used, but is not evaluated.
+#define TRACE_COUNTER(_snf_name_, _snf_value_) \
+    do {                                       \
+        (void) sizeof(_snf_value_);            \
     } while (0)
 /// No-op when profiling is disabled.
 #  define TRACE_EVENT(...)         do {} while(0)

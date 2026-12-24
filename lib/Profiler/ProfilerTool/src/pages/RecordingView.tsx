@@ -20,6 +20,8 @@ import { useSlowest } from '../hooks/useSlowest';
 import { around, centered } from '../timeView';
 import { Section } from '../components/Section';
 import { StatsPanel } from '../components/StatsPanel';
+import { CountersGraph } from '../components/CountersGraph';
+import { AppMonitor } from '../components/AppMonitor';
 import { SysMonitor } from '../components/SysMonitor';
 import { TraceTimeline } from '../components/TraceTimeline';
 
@@ -98,6 +100,12 @@ export const RecordingView: React.FC<{ recording: Recording }> = ({ recording })
             />
           </Section>
 
+          {Object.keys(recording.counters).length > 0 && (
+            <Section title="Counters" help={HELP.counters}>
+              <CountersGraph counters={recording.counters} time={time} cursor={cursor} />
+            </Section>
+          )}
+
           <Section title="Events" help={HELP.events}>
             <EventsPanel
               marks={marks} all={recording.marks} filter={filter} onFilter={setFilter}
@@ -107,6 +115,10 @@ export const RecordingView: React.FC<{ recording: Recording }> = ({ recording })
 
           <Section title="Statistics" help={HELP.statistics}>
             <StatsPanel stats={recording.stats} onPick={slowest.start} />
+          </Section>
+
+          <Section title="Application" help={HELP.application}>
+            <AppMonitor samples={sys} average />
           </Section>
 
           <Section title="System" help={HELP.system}>

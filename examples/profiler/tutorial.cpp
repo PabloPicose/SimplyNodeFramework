@@ -92,11 +92,21 @@ public:
 
     void update() override {}
 
+    // ── Contar cuanto hay de algo ─────────────────────────────────────────────
+    // TRACE_COUNTER dibuja un numero tuyo en el tiempo. Mira "Counters": sube al apuntar un
+    // pedido y baja al servirlo. Si subiera sin parar, harian falta mas cocineros.
+    //
+    // Solo cambia en el hilo principal, asi que no necesita mutex.
+    void pedidoNuevo() { TRACE_COUNTER("pizzas pendientes", ++pendientes); }
+
 private:
+    int pendientes = 0;
+
     void servir(std::string cliente)
     {
         TRACE_EVENT("sala", "servir");
         TRACE_MARK("Servidas", cliente + " ya come");
+        TRACE_COUNTER("pizzas pendientes", --pendientes);
     }
 };
 
@@ -137,6 +147,7 @@ void apuntarPedido(snf::TaskPool& cocina, Camarero& camarero, const std::string&
 {
     TRACE_EVENT("sala", "apuntar pedido");
     TRACE_MARK("Pedidos", cliente + (familiar ? " pide una familiar" : " pide una normal"));
+    camarero.pedidoNuevo();
 
     // ── PASO 5: los logs salen solos ──────────────────────────────────────────
     // Mira "Events": los avisos aparecen en amarillo, sin usar ninguna macro.

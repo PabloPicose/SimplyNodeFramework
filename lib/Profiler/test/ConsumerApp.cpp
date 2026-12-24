@@ -34,6 +34,9 @@ void work(bool traced)
     TRACE_MEMORY_ALLOC(nullptr, 16);
     TRACE_MEMORY_FREE(nullptr);
     TRACE_MARK("app", std::string("mark ") + spanName());
+    const int onlyForTheCounter = 3;
+    TRACE_COUNTER("spans", onlyForTheCounter);
+    TRACE_COUNTER(spanName(), 1);
 }
 
 int main(int argc, char** argv)
@@ -45,7 +48,7 @@ int main(int argc, char** argv)
     work(true);
 
 #ifdef SNF_ENABLE_PROFILING
-    const int expected = 3;
+    const int expected = 4;
 #else
     const int expected = 0;  // no cost at all: not even the arguments
 #endif

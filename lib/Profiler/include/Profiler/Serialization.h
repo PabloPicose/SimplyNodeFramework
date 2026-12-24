@@ -28,7 +28,7 @@ std::string serializeEventBatch(const TraceEvent* events, size_t count, uint64_t
 /// Heap usage as a "mem" message.
 std::string serializeMemSnapshot(const MemSnapshot& snap, uint64_t ts_ns);
 
-/// Host CPU, RAM and network usage, and the CPU of each thread, as a "sys" message.
+/// CPU, RAM and network usage of the host, those of this application, and the CPU of each thread, as a "sys" message.
 std::string serializeSysSample(const SysSample& s);
 
 } // namespace snf::profiler::detail

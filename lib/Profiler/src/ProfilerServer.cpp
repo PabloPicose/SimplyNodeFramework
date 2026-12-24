@@ -9,6 +9,7 @@
 #include <string_view>
 #include <utility>
 
+#include "Counters.h"
 #include "DashboardAssets.h"
 #include "Marks.h"
 #include "Names.h"
@@ -173,7 +174,7 @@ void ProfilerServer::onNewConnection()
         (void) client->sendTextMessage(R"({"type":"hello","version":3,"session":)" + std::to_string(m_session) +
                                        R"(,"recording":)" + (detail::recordOptions().path.empty() ? "false" : "true") +
                                        R"(,"dashboard":")" + kDashboard +
-                                       R"(","capabilities":["trace","memory","sys","marks","threads"]})");
+                                       R"(","capabilities":["trace","memory","sys","marks","threads","counters"]})");
 
         auto conn = client->disconnected.connect([this, client]() {
             onClientDisconnected(client);
@@ -186,6 +187,7 @@ void ProfilerServer::onNewConnection()
         (void) client->sendTextMessage(detail::serializeThreadNames());
         (void) client->sendTextMessage(detail::serializeMarks(detail::recentMarks(), 0));
         (void) client->sendTextMessage(m_profilerNode->memoryHistory());
+        (void) client->sendTextMessage(detail::serializeCounters(detail::counterHistory()));
         for (const std::string& events : m_profilerNode->eventHistory()) (void) client->sendTextMessage(events);
     }
 }

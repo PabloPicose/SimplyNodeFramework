@@ -248,6 +248,30 @@ TEST_F(ProfilerServerFixture, LateClientReceivesEarlierMemory)
     EXPECT_GE(earlier, 3) << *history;
 }
 
+TEST_F(ProfilerServerFixture, LateClientReceivesEarlierCounters)
+{
+    TRACE_COUNTER("early", 1);
+    std::atomic<bool> never{false};
+    runUntil(never, 300ms);
+    TRACE_COUNTER("early", 2);
+    runUntil(never, 300ms);
+
+    auto counters = std::make_shared<std::string>();
+    auto done = std::make_shared<std::atomic<bool>>(false);
+    auto* client = new WebSocket();
+    m_clients.push_back(client);
+    auto conn = client->textMessageReceived.connect([=](const std::string& msg) {
+        if (msg.find("\"type\":\"counters\"") == std::string::npos) return;
+        *counters = msg;
+        done->store(true);
+    });
+    client->connectToHost(HostAddress::LocalHost, snf::profiler::detail::profilerServer()->port(), "/ws");
+    runUntil(*done, 2s);
+    conn.disconnect();
+    EXPECT_NE(counters->find("\"v\":1}"), std::string::npos) << *counters;
+    EXPECT_NE(counters->find("\"v\":2}"), std::string::npos) << *counters;
+}
+
 // The bars also start before the page was opened, and none comes twice.
 TEST_F(ProfilerServerFixture, LateClientReceivesEarlierBars)
 {

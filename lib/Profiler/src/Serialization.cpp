@@ -236,6 +236,13 @@ std::string serializeSysSample(const SysSample& s) {
         out += std::to_string(stat.tx_Bps);
         out += '}';
     }
+    char process[80];
+    std::snprintf(process,
+                  sizeof(process),
+                  R"(},"proc":{"cpu":%.4f,"ram":%llu)",
+                  static_cast<double>(s.process_cpu),
+                  static_cast<unsigned long long>(s.process_ram_bytes));
+    out += process;
     out += R"(},"threads":{)";
     first = true;
     for (const auto& [id, usage] : s.thread_cpu) {

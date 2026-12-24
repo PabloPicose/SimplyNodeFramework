@@ -98,6 +98,7 @@ public:
     {
         TRACE_EVENT("oficina", "apuntar venta");
         trabajar(200ms);
+        TRACE_MARK("Ventas", "venta apuntada");  // su punto sale en el hilo que la apunto
     }
 };
 
@@ -109,6 +110,8 @@ public:
 //   ayudante 1   slot                      slot
 //   ayudante 2          slot                      slot
 //   ayudante 3                 slot                      slot
+//
+// Cada venta deja ademas un punto en su hilo, y otro arriba del todo.
 //
 // El orden no esta garantizado, y puede repetir hilo. Lo que nunca veras es dos "slot" del
 // nodo a la vez.
@@ -141,19 +144,31 @@ public:
 //
 // El resultado vuelve al hilo principal: en "main" sale otra "slot", con "cobrar".
 
+//
+// "Counters" dibuja cuantas consultas faltan por contestar: con MySQL sube a 3, y baja segun
+// llegan. Y en "Application", la RAM incluye los datos de SQLite, que "Memory" no ve porque
+// SQLite los pide con malloc().
+
 class Caja : public snf::Node
 {
 public:
     void update() override {}
 
+    // Las dos se llaman solo en el hilo principal: no hace falta mutex.
+    void preguntar() { TRACE_COUNTER("consultas pendientes", ++pendientes); }
+
     void cobrar(const snf::SqlPoolResult<std::string>& resultado)
     {
         TRACE_EVENT("sala", "cobrar");
+        TRACE_COUNTER("consultas pendientes", --pendientes);
         if (resultado.isErr())
             sWarning() << "La base de datos ha fallado: " << resultado.error();
         else
             TRACE_MARK("Resultado", resultado.value());
     }
+
+private:
+    int pendientes = 0;
 };
 
 // La primera celda de la primera fila.
@@ -174,6 +189,7 @@ std::string leer(snf::SqlDatabase& base, const std::string& sql)
 void escenaSqlite(snf::SqlConnectionPool& sqlite, Caja& caja)
 {
     TRACE_MARK("Escena", "5. SQLite: una consulta que trabaja en tu CPU");
+    caja.preguntar();
     sqlite.submit(
         &caja,
         [](snf::SqlDatabase& base) {
@@ -198,6 +214,7 @@ void escenaMysql(snf::SqlConnectionPool& mysql, Caja& caja)
 {
     TRACE_MARK("Escena", "6. MySQL: tres consultas que esperan, con dos conexiones");
     for (int i = 0; i < 3; ++i) {
+        caja.preguntar();
         mysql.submit(
             &caja,
             [](snf::SqlDatabase& base) {

@@ -74,12 +74,13 @@ export const TraceTimeline: React.FC<Props> = ({
   const { threads, height } = useMemo(() => {
     const depths = new Map<number, number>();
     for (const [s, row] of rows) depths.set(s.tid, Math.max(depths.get(s.tid) ?? 0, row));
+    for (const m of marks) if (!depths.has(m.tid)) depths.set(m.tid, 0);  // a place for its dots
     const rank = (label: string) => label === 'main' ? 0 : /^(pool|task|sql)-\d+$/.test(label) ? 2 : 1;
     const sorted = [...depths].map(([tid, depth]) => ({ tid, label: threadLabel(tid), rows: depth + 1 }))
       .sort((a, b) => rank(a.label) - rank(b.label) ||
         a.label.localeCompare(b.label, 'en', { numeric: true }) || a.tid - b.tid);
     return stack(sorted);
-  }, [rows, threadLabel]);
+  }, [rows, marks, threadLabel]);
 
   const cpu = useMemo(() => threadCpu(sys, view.from, view.to), [sys, view.from, view.to]);
   const threadTip = (tid: number, label: string) => {
@@ -116,6 +117,8 @@ export const TraceTimeline: React.FC<Props> = ({
   const ticks = rulerTicks(viewWidth, plotW);
   const selectedKey = selectedSpan ? spanKey(selectedSpan) : null;
   const visibleMarks = marks.filter(m => m.ts >= view.from && m.ts <= view.to);
+  const rowTop = new Map(threads.map(t => [t.tid, t.y]));
+  const markTip = (m: MarkMessage) => `${markTitle(m)}\nin ${threadLabel(m.tid)}`;
   const contentH = Math.max(height, 3 * ROW_H);
 
   return (
@@ -129,7 +132,7 @@ export const TraceTimeline: React.FC<Props> = ({
           {visibleMarks.map(m => {
             const selected = m === selectedMark;
             return (
-              <circle key={m.seq} cx={xOf(m.ts)} cy={7} r={selected ? 6 : 4.5} fill={markColor(m)} data-tip={markTitle(m)}
+              <circle key={m.seq} cx={xOf(m.ts)} cy={7} r={selected ? 6 : 4.5} fill={markColor(m)} data-tip={markTip(m)}
                 stroke={selected ? '#fff' : 'none'} style={{ cursor: 'pointer' }}
                 {...clickable(() => onSelectMark(selected ? null : m))} />
             );
@@ -184,6 +187,15 @@ export const TraceTimeline: React.FC<Props> = ({
                   stroke={m === selectedMark ? '#fff' : markColor(m)} opacity={m === selectedMark ? 1 : 0.45}
                   strokeWidth={m === selectedMark ? 2 : 1} />
               ))}
+              {/* And another dot in the thread where it happened */}
+              {visibleMarks.map(m => {
+                const selected = m === selectedMark;
+                return (
+                  <circle key={m.seq} cx={xOf(m.ts)} cy={(rowTop.get(m.tid) ?? 0) + PAD} r={selected ? 6 : 4.5} fill={markColor(m)}
+                    data-tip={markTip(m)} stroke={selected ? '#fff' : '#0f172a'} style={{ cursor: 'pointer' }}
+                    {...clickable(() => onSelectMark(selected ? null : m))} />
+                );
+              })}
               {bars.length === 0 && (
                 <text x={LABEL_W + plotW / 2} y={contentH / 2 + 4} textAnchor="middle" fill="#64748b" fontSize={12}>
                   {missing}

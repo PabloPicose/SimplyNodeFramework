@@ -23,13 +23,15 @@ import { ThreadNames } from '../threads';
 import { EventsPanel } from '../components/EventsPanel';
 import { TraceTimeline } from '../components/TraceTimeline';
 import { MemoryGraph } from '../components/MemoryGraph';
+import { CountersGraph } from '../components/CountersGraph';
+import { AppMonitor } from '../components/AppMonitor';
 import { SysMonitor } from '../components/SysMonitor';
 import { CallStackPanel } from '../components/CallStackPanel';
 
 export const ProfilerDashboard: React.FC = () => {
   const [paused, setPaused] = useState(false);
   const {
-    stats, resetStats, clearMarks, threadNames, threadAbout, marks, spans, memSamples, sysSamples, connected, recordingToDisk, droppedEvents,
+    stats, resetStats, clearMarks, threadNames, threadAbout, marks, spans, memSamples, sysSamples, counters, connected, recordingToDisk, droppedEvents,
   } = useProfilerSocket(paused);
   const [selectedMark, setSelectedMark] = useState<MarkMessage | null>(null);
   const [filter, setFilter] = useState('');
@@ -172,6 +174,12 @@ export const ProfilerDashboard: React.FC = () => {
             />
           </Section>
 
+          {Object.keys(counters).length > 0 && (
+            <Section title="Counters" help={HELP.counters}>
+              <CountersGraph counters={counters} time={memoryTime} cursor={cursor} />
+            </Section>
+          )}
+
           <Section title="Events" help={HELP.events}>
             <EventsPanel
               marks={visibleMarks} all={marks} filter={filter} onFilter={setFilter}
@@ -182,6 +190,10 @@ export const ProfilerDashboard: React.FC = () => {
 
           <Section title="Statistics" help={HELP.statistics}>
             <StatsPanel stats={stats} onReset={resetStats} onPick={slowest.start} />
+          </Section>
+
+          <Section title="Application" help={HELP.application}>
+            <AppMonitor samples={lastMinute} />
           </Section>
 
           <Section title="System" help={HELP.system}>

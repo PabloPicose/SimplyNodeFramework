@@ -97,6 +97,14 @@ TEST(SysMonitorParse, NetDevAcceptsNoSpaceAfterColon)
     EXPECT_EQ(stats["eth0"].tx, 6000u);
 }
 
+TEST(SysMonitorParse, StatmGivesTheResidentMemory)
+{
+    std::istringstream in("5000 300 200 1 0 400 0\n");
+    EXPECT_EQ(snf::profiler::detail::parseStatm(in, 4096), 300u * 4096u);
+    std::istringstream empty("");
+    EXPECT_EQ(snf::profiler::detail::parseStatm(empty, 4096), 0u);
+}
+
 TEST(SysMonitorParse, RateUsesElapsedTime)
 {
     EXPECT_EQ(snf::profiler::detail::bytesPerSecond(0, 1000, 250ms), 4000u);
@@ -224,14 +232,16 @@ TEST_F(SysMonitorFixture, TellsTheBusyThreadFromTheIdleOne)
 
     auto busyUsage = std::make_shared<float>(-1.0f);
     auto idleUsage = std::make_shared<float>(-1.0f);
+    auto process = std::make_shared<SysSample>();
     auto done = std::make_shared<std::atomic<bool>>(false);
-    auto conn =
-        snf::profiler::detail::sysMonitor()->sampleReady.connect([&, busyUsage, idleUsage, done](const SysSample& s) {
+    auto conn = snf::profiler::detail::sysMonitor()->sampleReady.connect(
+        [&, busyUsage, idleUsage, process, done](const SysSample& s) {
             const auto b = s.thread_cpu.find(busyId);
             const auto i = s.thread_cpu.find(idleId);
             if (done->load() || b == s.thread_cpu.end() || i == s.thread_cpu.end()) return;
             *busyUsage = b->second;
             *idleUsage = i->second;
+            *process = s;
             done->store(true);
         });
     runUntil(*done, 5000ms);
@@ -246,6 +256,9 @@ TEST_F(SysMonitorFixture, TellsTheBusyThreadFromTheIdleOne)
     EXPECT_LE(*busyUsage, 1.0f);
     EXPECT_GE(*idleUsage, 0.0f);
     EXPECT_LT(*idleUsage, *busyUsage);
+    // The clocks of the threads advance in steps of 10 ms.
+    EXPECT_GT(process->process_cpu, *busyUsage - 0.1f);
+    EXPECT_GT(process->process_ram_bytes, 1'000'000u);
 }
 
 TEST_F(SysMonitorFixture, RamValuesArePositive)

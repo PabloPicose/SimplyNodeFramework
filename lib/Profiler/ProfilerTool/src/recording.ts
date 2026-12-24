@@ -1,5 +1,7 @@
 import type { MarkMessage, MemMessage, SpanMessage, SysMessage } from './hooks/useProfilerSocket';
 import type { CompleteSpan } from './spanUtils';
+import { halved, toPoint } from './counters.ts';
+import type { Counters, CountersMessage } from './counters';
 import type { SpanStat } from './spanStats';
 import { MAX_SLOWEST, isFramework } from './spanUtils.ts';
 import { SpanMatcher } from './spanMatcher.ts';
@@ -29,6 +31,7 @@ export interface LoadProgress {
 const MAX_SPANS = 10_000_000;
 const MAX_MARKS = 100_000;
 const MAX_SYS = 20_000;
+const MAX_POINTS = 200_000;  // of each counter
 
 // Columns that grow, much smaller than an array of objects.
 class SpanColumns {
@@ -85,6 +88,7 @@ export class Recording {
   marks: MarkMessage[] = [];
   mem: MemMessage[] = [];
   sys: SysMessage[] = [];
+  counters: Counters = {};
   stats: SpanStat[] = [];
 
   private spans = new SpanColumns();
@@ -130,10 +134,12 @@ export class Recording {
         Object.entries(sys.threads).map(([tid, cpu]) => [this.thread(Number(tid)), cpu]));
       this.sys.push({ ...sys, threads, ts: this.time(sys.ts) });
       if (this.sys.length > MAX_SYS) this.sys = this.sys.filter((_, i) => i % 2 === 0);
-    } else if (m.type === 'dropped' && this.inRange(this.lastNs)) this.dropped += (m as unknown as { events: number }).events;
+    } else if (m.type === 'counters') this.feedCounters(m as unknown as CountersMessage);
+    else if (m.type === 'dropped' && this.inRange(this.lastNs)) this.dropped += (m as unknown as { events: number }).events;
   }
 
   finish() {
+    for (const name of Object.keys(this.counters)) if (!this.counters[name].some(p => !Number.isNaN(p.v))) delete this.counters[name];
     this.stats = this.spanStats.snapshot();
   }
 
@@ -197,6 +203,7 @@ export class Recording {
     if (this.session === null) this.startWall = Math.max(header.wall, this.range.from);
     if (this.session !== header.session) {
       // Another run: its clock, its threads and its sequence numbers are its own.
+      this.endCounters();
       this.session = header.session;
       this.offsetNs = (header.wall - this.startWall) * 1e6 - header.ts;
       this.matcher = new SpanMatcher();
@@ -240,6 +247,32 @@ export class Recording {
       const old = this.marks.length - MAX_MARKS;
       this.marks.splice(0, old);
       this.forgottenMarks += old;
+    }
+  }
+
+  private feedCounters(m: CountersMessage) {
+    for (const p of m.points) {
+      const point = { ...toPoint(p), ts: p.ts + this.offsetNs };
+      const points = this.counters[p.name] ??= [];
+      const last = points[points.length - 1];
+      // Every file starts repeating the last point of each.
+      if (last && point.ts <= last.ts) continue;
+      if (this.inRange(point.ts)) points.push(point);
+      // Of what was before the range, only the value it starts with.
+      else if (point.ts < 0) points.splice(0, points.length, point);
+      if (points.length > MAX_POINTS) this.counters[p.name] = halved(points);
+    }
+  }
+
+  // The value of a counter does not go on when the application ends.
+  private endCounters() {
+    if (this.lastNs < 0) {  // it ended before the range: nothing of it is seen
+      this.counters = {};
+      return;
+    }
+    for (const points of Object.values(this.counters)) {
+      const last = points[points.length - 1];
+      if (last && !Number.isNaN(last.v) && this.lastNs > last.ts) points.push({ ts: this.lastNs, v: NaN, lo: NaN, hi: NaN });
     }
   }
 

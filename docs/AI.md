@@ -193,9 +193,9 @@ Link `SNFProfiler` and use the macros unconditionally, without `#ifdef`. With
 
 | Need | Header |
 | --- | --- |
-| `TRACE_EVENT` and memory macros (each `Timer` timeout, pool task and queued slot already shows as a `timer`, `task` or `slot` bar, and each database query and `SqlConnectionPool` job as `query` and `job`: put `TRACE_EVENT` inside to name it); `SNF_PROFILER_SET_PORT(port)` before creating the `Application` (default 8765); `TRACE_MARK(category, text)` for one-off events, next to the `Logger` messages; `SNF_PROFILER_THREAD_NAME(name)` and `SNF_PROFILER_THREAD_INFO(text)` (its tooltip); `SNF_PROFILER_RECORD(path, maxFileBytes, maxAge, maxTotalBytes)` to record on disk, limits optional, gzip (`.gz`) when built with zlib; the dashboard opens recordings with its "Recordings" button | `<Profiler/Macros.h>` |
+| `TRACE_EVENT` and memory macros (each `Timer` timeout, pool task and queued slot already shows as a `timer`, `task` or `slot` bar, and each database query and `SqlConnectionPool` job as `query` and `job`: put `TRACE_EVENT` inside to name it); `SNF_PROFILER_SET_PORT(port)` before creating the `Application` (default 8765); `TRACE_MARK(category, text)` for one-off events, next to the `Logger` messages; `TRACE_COUNTER(name, value)` for a graph of a number (hold its mutex if several threads change it); `SNF_PROFILER_THREAD_NAME(name)` and `SNF_PROFILER_THREAD_INFO(text)` (its tooltip); `SNF_PROFILER_RECORD(path, maxFileBytes, maxAge, maxTotalBytes)` to record on disk, limits optional, gzip (`.gz`) when built with zlib; the dashboard opens recordings with its "Recordings" button | `<Profiler/Macros.h>` |
 | Web dashboard and its data stream, on one port | `<Profiler/ProfilerServer.h>` |
-| Host CPU, memory and network samples | `<Profiler/SysMonitor.h>` |
+| CPU and memory of the application, and CPU, memory and network of the host | `<Profiler/SysMonitor.h>` |
 
 Internal: `<Profiler/TraceEvent.h>`, `<Profiler/TraceBuffer.h>`, `<Profiler/MemoryTracker.h>`,
 `<Profiler/ProfilerNode.h>`, `<Profiler/Serialization.h>`, `<Profiler/integration.h>`.

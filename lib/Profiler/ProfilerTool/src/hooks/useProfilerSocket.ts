@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { SpanStats } from '../spanStats.ts';
 import type { SpanStat } from '../spanStats.ts';
+import { toPoint } from '../counters.ts';
+import type { Counters, CountersMessage } from '../counters.ts';
 
 // One trace event. Events arrive in batches: {"type":"spans","events":[...]}.
 // Every "ts" in the stream is in nanoseconds.
@@ -39,6 +41,7 @@ export interface SysMessage {
   ram_used: number;
   ram_free: number;
   net: Record<string, { rx_Bps: number; tx_Bps: number }>;
+  proc?: { cpu: number; ram: number };  // the application alone, 1 is a whole core; older recordings do not have it
   threads?: Record<string, number>;  // CPU of each thread, 1 is a whole core; older recordings do not have it
 }
 
@@ -83,6 +86,7 @@ export interface UseProfilerSocketResult {
   spans: SpanMessage[];
   memSamples: MemMessage[];
   sysSamples: SysMessage[];
+  counters: Counters;
   connected: boolean;
   recordingToDisk: boolean;
   droppedEvents: number;  // total events lost on the server (ring buffer full)
@@ -91,6 +95,7 @@ export interface UseProfilerSocketResult {
 const MAX_SPANS   = 40000;
 const MAX_MEM     = 36000;  // 1 hour
 const MAX_SYS     = 7200;  // 1 hour
+const MAX_POINTS  = 36000;  // of each counter
 const MAX_MARKS   = 1000;
 // Same host and port that served the page (with `npm run dev`, Vite proxies /ws).
 const WS_URL      = `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/ws`;
@@ -111,6 +116,7 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
   const [spans,      setSpans]      = useState<SpanMessage[]>([]);
   const [memSamples, setMemSamples] = useState<MemMessage[]>([]);
   const [sysSamples, setSysSamples] = useState<SysMessage[]>([]);
+  const [counters,   setCounters]   = useState<Counters>({});
   const [connected,  setConnected]  = useState(false);
   const [recordingToDisk, setRecordingToDisk] = useState(false);
   const [stats,      setStats]      = useState<SpanStat[]>([]);
@@ -128,6 +134,8 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
   const memBuf  = useRef<MemMessage[]>([]);
   const sysBuf  = useRef<SysMessage[]>([]);
   const markBuf = useRef<MarkMessage[]>([]);
+  const counterBuf = useRef<Counters>({});
+  const counterTs = useRef<Record<string, number>>({});  // of the last point of each
   const lastSeq = useRef(0);
   const nextEvent = useRef(0);
   const lastMemTs = useRef(0);
@@ -175,6 +183,8 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
           if (session.current !== 0 && session.current !== hello.session) {
             // The application was restarted: its events do not mix with the old ones.
             for (const buffer of [spanBuf, markBuf, memBuf, sysBuf]) buffer.current.length = 0;
+            counterBuf.current = {};
+            counterTs.current = {};
             droppedBuf.current = 0;
             lastSeq.current = 0;
             nextEvent.current = 0;
@@ -210,6 +220,14 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
           }
           trim(markBuf.current, MAX_MARKS);
           droppedBuf.current += batch.dropped ?? 0;
+        }
+        else if (msg.type === 'counters') {
+          for (const m of (msg as CountersMessage).points) {
+            if (m.ts <= (counterTs.current[m.name] ?? 0)) continue;  // known already
+            counterTs.current[m.name] = m.ts;
+            trim(counterBuf.current[m.name] ??= [], MAX_POINTS - 1);
+            counterBuf.current[m.name].push(toPoint(m));
+          }
         }
         else if (msg.type === 'memhist') {
           // What happened before connecting, or while disconnected.
@@ -249,6 +267,7 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
         setMarks([]);
         setMemSamples([]);
         setSysSamples([]);
+        setCounters({});
         setThreadNames({});
         setThreadAbout({});
         setDroppedEvents(0);
@@ -290,6 +309,15 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
           return next.length > MAX_MEM ? next.slice(-MAX_MEM) : next;
         });
       }
+      if (Object.keys(counterBuf.current).length) {
+        const batch = counterBuf.current;
+        counterBuf.current = {};
+        setCounters(prev => {
+          const next = { ...prev };
+          for (const [name, points] of Object.entries(batch)) next[name] = [...(prev[name] ?? []), ...points].slice(-MAX_POINTS);
+          return next;
+        });
+      }
       if (droppedBuf.current) {
         const n = droppedBuf.current;
         droppedBuf.current = 0;
@@ -326,5 +354,5 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
     setMarks([]);
   }, []);
 
-  return { stats, resetStats, clearMarks, threadNames, threadAbout, marks, spans, memSamples, sysSamples, connected, recordingToDisk, droppedEvents };
+  return { stats, resetStats, clearMarks, threadNames, threadAbout, marks, spans, memSamples, sysSamples, counters, connected, recordingToDisk, droppedEvents };
 }
