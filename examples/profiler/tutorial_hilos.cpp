@@ -5,22 +5,23 @@
 //
 //   1. TaskPool           tres tareas a la vez
 //   2. PooledNode         tres avisos a la vez a un mismo nodo
-//   3. moveToThreadPool   tres avisos a la vez a un nodo con hilo fijo
-//   4. SQLite             una consulta que trabaja
-//   5. MySQL              tres consultas que esperan, con solo dos conexiones
+//   3. PooledNode         seis avisos separados: el nodo cambia de hilo
+//   4. moveToThreadPool   tres avisos a la vez a un nodo con hilo fijo
+//   5. SQLite             una consulta que trabaja
+//   6. MySQL              tres consultas que esperan, con solo dos conexiones
 //
 // Como mirarlo: abre http://<ip de esta maquina>:8765, pulsa "Pause", busca en "Events" la
 // escena (categoria "Escena") y pulsala: el timeline salta a ese momento. Arriba del todo,
 // "5 s" muestra una escena entera. Si no caben todos los hilos, usa la barra vertical que sale
 // a la derecha del timeline.
 //
-// La escena 5 necesita un MySQL de pruebas (sin el, sale un aviso y las demas funcionan):
+// La escena 6 necesita un MySQL de pruebas (sin el, sale un aviso y las demas funcionan):
 //
 //   docker run -d --rm --name snf-profiler-mysql --tmpfs /var/lib/mysql \
 //     -p 127.0.0.1:3307:3306 -e MYSQL_ROOT_PASSWORD=root -e MYSQL_DATABASE=test_db \
 //     -e MYSQL_USER=test_user -e MYSQL_PASSWORD=test_pass mysql:8.4
 //
-// Se compila con -DSNF_ENABLE_SQLITE=ON, y la escena 5 ademas con -DSNF_ENABLE_MYSQL=ON.
+// Se compila con -DSNF_ENABLE_SQLITE=ON, y la escena 6 ademas con -DSNF_ENABLE_MYSQL=ON.
 
 #include <atomic>
 #include <chrono>
@@ -100,7 +101,19 @@ public:
     }
 };
 
-// ── ESCENA 3: un nodo movido con moveToThreadPool() ───────────────────────────
+// ── ESCENA 3: el mismo PooledNode, cambiando de hilo ──────────────────────────
+// En la escena 2 los avisos llegan juntos y un solo hilo los atiende todos. Aqui llegan
+// separados: entre uno y otro el nodo se queda sin nada que hacer y suelta el hilo. El
+// siguiente aviso lo coge cualquiera que este libre.
+//
+//   ayudante 1   slot                      slot
+//   ayudante 2          slot                      slot
+//   ayudante 3                 slot                      slot
+//
+// El orden no esta garantizado, y puede repetir hilo. Lo que nunca veras es dos "slot" del
+// nodo a la vez.
+
+// ── ESCENA 4: un nodo movido con moveToThreadPool() ───────────────────────────
 // Tambien de uno en uno, pero SIEMPRE EN EL MISMO HILO, que tiene su propio EventLoop. Por
 // eso encima de los "slot" hay ademas una barra "processing": una vuelta de ese EventLoop.
 //
@@ -122,7 +135,7 @@ public:
     }
 };
 
-// ── ESCENAS 4 y 5: bases de datos ─────────────────────────────────────────────
+// ── ESCENAS 5 y 6: bases de datos ─────────────────────────────────────────────
 // Un SqlConnectionPool tiene un hilo por conexion, y cada submit() es una barra "job".
 // Dentro, lo que tu midas, y dentro de eso las consultas, que salen solas como "query".
 //
@@ -160,7 +173,7 @@ std::string leer(snf::SqlDatabase& base, const std::string& sql)
 
 void escenaSqlite(snf::SqlConnectionPool& sqlite, Caja& caja)
 {
-    TRACE_MARK("Escena", "4. SQLite: una consulta que trabaja en tu CPU");
+    TRACE_MARK("Escena", "5. SQLite: una consulta que trabaja en tu CPU");
     sqlite.submit(
         &caja,
         [](snf::SqlDatabase& base) {
@@ -183,7 +196,7 @@ void escenaSqlite(snf::SqlConnectionPool& sqlite, Caja& caja)
 
 void escenaMysql(snf::SqlConnectionPool& mysql, Caja& caja)
 {
-    TRACE_MARK("Escena", "5. MySQL: tres consultas que esperan, con dos conexiones");
+    TRACE_MARK("Escena", "6. MySQL: tres consultas que esperan, con dos conexiones");
     for (int i = 0; i < 3; ++i) {
         mysql.submit(
             &caja,
@@ -251,10 +264,18 @@ int main(int argc, char** argv)
         dos);
 #endif
 
+    // Para la escena 3: un aviso cada 300 ms, hasta seis.
+    int avisos = 0;
+    snf::Timer goteo;
+    goteo.timeout.connect([&]() {
+        venta.emit(avisos);
+        if (--avisos == 0) goteo.stop();
+    });
+
     snf::Timer reloj;
     reloj.timeout.connect([&, escena = 0]() mutable {
         TRACE_EVENT("sala", "empezar escena");
-        switch (escena++ % 5) {
+        switch (escena++ % 6) {
         case 0:
             escenaTareas(ayudantes);
             break;
@@ -263,13 +284,18 @@ int main(int argc, char** argv)
             for (int i = 0; i < 3; ++i) venta.emit(i);
             break;
         case 2:
-            TRACE_MARK("Escena", "3. moveToThreadPool: tres avisos, siempre en el mismo hilo");
-            for (int i = 0; i < 3; ++i) temperatura.emit(i);
+            TRACE_MARK("Escena", "3. PooledNode: seis avisos separados, cambia de hilo");
+            avisos = 6;
+            goteo.start(300ms);
             break;
         case 3:
-            escenaSqlite(sqlite, caja);
+            TRACE_MARK("Escena", "4. moveToThreadPool: tres avisos, siempre en el mismo hilo");
+            for (int i = 0; i < 3; ++i) temperatura.emit(i);
             break;
         case 4:
+            escenaSqlite(sqlite, caja);
+            break;
+        case 5:
 #ifdef TUTORIAL_MYSQL
             escenaMysql(mysql, caja);
 #endif
