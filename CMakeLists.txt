@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.26)
 
-project(SimplyNodeFramework VERSION 1.3.0 LANGUAGES CXX)
+project(SimplyNodeFramework VERSION 1.4.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
