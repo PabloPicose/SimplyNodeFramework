@@ -4,6 +4,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <fstream>
 #include <map>
@@ -27,6 +28,9 @@ std::mutex g_threadsMutex;
 bool g_threadNamesChanged = false;
 
 thread_local bool t_profilerThread = false;
+thread_local bool t_starting = false;  // the next turn is the first one of a ThreadPool thread
+thread_local bool t_turnShown = false;
+std::atomic<bool> g_startingProfilerThread{false};
 
 struct ThreadInfo {
     std::string name;
@@ -127,11 +131,21 @@ void becomeProfilerThread()
     thread_local const MemoryTracker::Uncounted uncounted;
     (void) uncounted;
     t_profilerThread = true;
-    std::lock_guard<std::mutex> lock(g_threadsMutex);
-    g_threads.erase(tid());  // the name given by the ThreadPool
 }
 
 bool isProfilerThread() { return t_profilerThread; }
+
+StartingProfilerThread::StartingProfilerThread() { g_startingProfilerThread.store(true); }
+StartingProfilerThread::~StartingProfilerThread() { g_startingProfilerThread.store(false); }
+
+bool turnBegins()
+{
+    t_turnShown = ! t_profilerThread && ! t_starting;
+    t_starting = false;
+    return t_turnShown;
+}
+
+bool turnEnds() { return t_turnShown; }
 
 void registerThread()
 {
@@ -166,9 +180,15 @@ std::map<uint32_t, uint64_t> threadCpuTimes()
 // Strong definition of the hook called by the threads of ThreadPool and TaskPool.
 void onWorkerThreadStarted(const char* role, std::size_t index)
 {
+    const bool isPool = std::string(role) == "pool";
+    if (isPool && g_startingProfilerThread.load()) {
+        becomeProfilerThread();
+        return;
+    }
+    t_starting = isPool;
     setThreadName(std::string(role) + '-' + std::to_string(index + 1));
-    addThreadInfo(std::string(role) == "pool" ? "Thread of the ThreadPool of SNF: runs the nodes moved to it"
-                                              : "Thread of a TaskPool of SNF: runs its tasks");
+    addThreadInfo(isPool ? "Thread of the ThreadPool of SNF: runs the nodes moved to it"
+                         : "Thread of a TaskPool of SNF: runs its tasks");
 }
 
 std::string serializeThreadNames()

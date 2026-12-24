@@ -22,7 +22,8 @@ std::string serializeEvent(const TraceEvent& e);
 /// @p count events as one "spans" message:
 /// {"type":"spans","dropped":N,"events":[...]}, where @p dropped is the number
 /// of events lost (ring buffer full) since the previous message.
-std::string serializeEventBatch(const TraceEvent* events, size_t count, uint64_t dropped = 0);
+/// @p first is the position of the first one among all the events of this run.
+std::string serializeEventBatch(const TraceEvent* events, size_t count, uint64_t dropped = 0, uint64_t first = 0);
 
 /// Heap usage as a "mem" message.
 std::string serializeMemSnapshot(const MemSnapshot& snap, uint64_t ts_ns);

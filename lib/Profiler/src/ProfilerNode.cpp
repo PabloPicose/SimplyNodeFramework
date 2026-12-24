@@ -23,6 +23,8 @@ namespace snf::profiler {
 
 // Ten minutes.
 static constexpr size_t kMemoryHistory = 600'000 / PROFILER_FLUSH_INTERVAL_MS;
+// 20 000 bars, 1.6 MB: as many as the dashboard keeps (MAX_SPANS).
+static constexpr size_t kEventHistory = 40'000;
 
 ProfilerNode::ProfilerNode(snf::Node* parent) : ProfilerNode(parent, nullptr) {}
 
@@ -31,6 +33,7 @@ ProfilerNode::ProfilerNode(snf::Node* parent, std::unique_ptr<detail::TraceRecor
 {
     auto* timer = new snf::Timer(this);
     m_history.reserve(kMemoryHistory);
+    m_eventHistory.reserve(kEventHistory);
     timer->timeout.connect([this]() { drainAndProcess(); });
     timer->start(std::chrono::milliseconds(PROFILER_FLUSH_INTERVAL_MS));
     // Placement only: if no worker is available the node keeps working on its current thread.
@@ -51,6 +54,36 @@ void ProfilerNode::recordSystemSample(const SysSample& sample)
 void ProfilerNode::publish(const std::string& message)
 {
     if (m_consumers.load(std::memory_order_relaxed) > 0) broadcastMessage.emit(message);
+}
+
+void ProfilerNode::rememberEvents()
+{
+    std::lock_guard<std::mutex> lock(m_historyMutex);
+    for (const TraceEvent& event : m_events) {
+        if (m_eventHistory.size() < kEventHistory)
+            m_eventHistory.push_back(event);
+        else
+            m_eventHistory[m_eventCount % kEventHistory] = event;
+        ++m_eventCount;
+    }
+}
+
+std::vector<std::string> ProfilerNode::eventHistory() const
+{
+    std::vector<TraceEvent> events;
+    uint64_t first = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_historyMutex);
+        first = m_eventCount - m_eventHistory.size();
+        events.reserve(m_eventHistory.size());
+        for (uint64_t i = first; i < m_eventCount; ++i) events.push_back(m_eventHistory[i % kEventHistory]);
+    }
+    std::vector<std::string> messages;
+    for (size_t i = 0; i < events.size(); i += PROFILER_CHUNK_SIZE) {
+        const size_t count = std::min<size_t>(PROFILER_CHUNK_SIZE, events.size() - i);
+        messages.push_back(detail::serializeEventBatch(events.data() + i, count, 0, first + i));
+    }
+    return messages;
 }
 
 void ProfilerNode::rememberMemory(const MemSnapshot& snapshot, uint64_t ts_ns)
@@ -89,6 +122,8 @@ void ProfilerNode::drainAndProcess()
     // itself traced.
     m_events.clear();
     TraceBuffer::drainAll(m_events);
+    const uint64_t firstEvent = m_eventCount;  // only this function changes it
+    rememberEvents();
     // The first message of the tick carries the losses; one is sent even
     // without events so that a full buffer never goes unnoticed.
     uint64_t dropped = TraceBuffer::takeDroppedAll();
@@ -122,7 +157,7 @@ void ProfilerNode::drainAndProcess()
         if (recording) {
             for (size_t i = first; i < first + count; ++i) m_recorder->write(detail::serializeEvent(m_events[i]));
         }
-        publish(detail::serializeEventBatch(m_events.data() + first, count, dropped));
+        publish(detail::serializeEventBatch(m_events.data() + first, count, dropped, firstEvent + first));
         dropped = 0;
         first += count;
     } while (first < m_events.size());
@@ -191,6 +226,8 @@ static std::string recordingPrologue()
 
 const RecordOptions& recordOptions() { return g_recording; }
 
+uint64_t recordingStarted() { return g_recordingSession / 1000; }
+
 static std::unique_ptr<TraceRecorder> makeRecorder()
 {
     if (g_recording.path.empty()) return nullptr;
@@ -209,9 +246,11 @@ void init() {
 
     const MemoryTracker::Uncounted uncounted;
     // Application::quit() must not stop it: the application may go on, or run again.
-    g_thread = std::make_unique<ThreadPool>(1, ThreadPool::OnQuit::KeepWorkersRunning);
+    {
+        const StartingProfilerThread starting;
+        g_thread = std::make_unique<ThreadPool>(1, ThreadPool::OnQuit::KeepWorkersRunning);
+    }
     runInProfilerThread([]() {
-        becomeProfilerThread();
         g_profilerNode = new ProfilerNode(nullptr, makeRecorder());
         g_sysMonitor = new SysMonitor();
         g_profilerServer = new ProfilerServer(g_profilerNode, g_sysMonitor, nullptr, g_port);
@@ -278,12 +317,12 @@ SysMonitor*     sysMonitor()     { return g_sysMonitor; }
 
 void onEventLoopProcessingBegin()
 {
-    if (! isProfilerThread()) beginSpan("eventloop", "processing");
+    if (turnBegins()) beginSpan("eventloop", "processing");
 }
 
 void onEventLoopProcessingEnd()
 {
-    if (! isProfilerThread()) endSpan("eventloop");
+    if (turnEnds()) endSpan("eventloop");
 }
 
 } // namespace snf::profiler::detail

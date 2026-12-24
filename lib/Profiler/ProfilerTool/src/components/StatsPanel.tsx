@@ -68,7 +68,7 @@ export const StatsPanel: React.FC<Props> = ({ stats, onReset, onPick }) => {
   return (
     <div style={{ fontFamily: 'monospace', fontSize: 12, textAlign: 'left' }}>
       <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 6, color: '#94a3b8' }}>
-        <span>{onReset ? 'Since this page was opened or reset' : 'The whole recording'}</span>
+        <span>{onReset ? 'All the bars this page has received since it was opened or reset' : 'The whole recording'}</span>
         {onReset && <button onClick={onReset} data-tip="Start counting again from now" style={{
           background: '#1e293b', color: '#e2e8f0', border: '1px solid #334155',
           borderRadius: 4, padding: '2px 10px', font: 'inherit', cursor: 'pointer',

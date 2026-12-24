@@ -13,6 +13,19 @@ void setDefaultThreadName(const char* name);
 void becomeProfilerThread();
 bool isProfilerThread();
 
+/// While one lives, the ThreadPool threads that start are of the profiler.
+struct StartingProfilerThread {
+    StartingProfilerThread();
+    ~StartingProfilerThread();
+};
+
+/// False in the first turn of the EventLoop of a ThreadPool thread: it only tells the pool
+/// that it is ready, and would show a row in the timeline for each thread nobody uses.
+/// Call it once at the beginning of each turn.
+bool turnBegins();
+/// Whether turnBegins() was true for the turn that ends.
+bool turnEnds();
+
 /// Lets the CPU usage of the current thread be measured, whether or not it has a name.
 void registerThread();
 

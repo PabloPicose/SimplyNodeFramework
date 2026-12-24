@@ -309,6 +309,9 @@ TEST_F(Recording, ServerListsAndServesOnlyTheRecording)
     const std::string list = get("/recordings");
     EXPECT_NE(list.find(R"({"name":"trace-20260101T000000000Z-1.json","size":1500000})"), std::string::npos) << list;
     EXPECT_EQ(list.find("secret"), std::string::npos) << list;
+    const auto number = [&](const std::string& key) { return std::stoull(list.substr(list.find(key) + key.size())); };
+    EXPECT_GT(number("\"started\":"), 1'700'000'000'000u) << list;
+    EXPECT_GE(number("\"now\":"), number("\"started\":")) << list;
 
     const std::string file = "/recordings/file?name=trace-20260101T000000000Z-1.json&offset=";
     EXPECT_EQ(bodySize(get(file + "0")), 1048576u);

@@ -15,7 +15,8 @@ Que cualquier aplicación pueda enlazar `SNFProfiler`, abrir el dashboard y ente
 - Grabación con límites: bloques con la hora de inicio en el nombre, que nunca se renombran. Cada uno empieza con su cabecera y los nombres de hilo, y no se parte ninguna línea, así que se lee por separado.
 - Si CMake encuentra zlib, las grabaciones se comprimen (`.gz`) mientras se escriben, y se vuelcan a disco cada 100 ms: tras una caída se puede leer lo grabado. Los límites de tamaño cuentan bytes en disco. Sin zlib se graba en texto.
 - El dashboard es un único HTML sin archivos externos, para poder abrirlo desde disco y cargar grabaciones sin ninguna aplicación en marcha. Se instala en `share/SNFProfiler/snf-profiler.html`.
-- La aplicación solo sirve los archivos de su propia grabación (`/recordings`), en trozos de 1 MB porque se leen en su hilo principal.
+- La aplicación solo sirve los archivos de su propia grabación (`/recordings`), en trozos de 1 MB porque los lee el hilo que recoge las mediciones.
+- El profiler trabaja en un hilo propio, que no se traza y cuya memoria no se cuenta.
 - Exportar a Perfetto queda descartado por ahora: no interesa.
 - Los logs llegan por un `LogSink`, así que respetan el nivel configurado en `Logger`.
 
@@ -52,10 +53,11 @@ Que cualquier aplicación pueda enlazar `SNFProfiler`, abrir el dashboard y ente
 - [ ] Memoria reservada por span.
 - [ ] CPU y RAM del proceso, además de las del host.
 - [ ] Marcas también en las gráficas de CPU, RAM y red.
-- [x] Enviar las últimas 1000 marcas al conectar el dashboard.
+- [x] Enviar al conectar el dashboard las últimas 1000 marcas, 20 000 barras y 10 minutos de memoria.
 
 ## Bloque 5: análisis posterior
 
 - [x] Grabar en disco sin dashboard, en bloques, con límite de tamaño por archivo, antigüedad y tamaño total. Incluye muestras de sistema y eventos perdidos.
 - [x] Comprimir las grabaciones con zlib, si está disponible.
 - [x] Abrir grabaciones en el dashboard: las de la aplicación, también de ejecuciones anteriores, y archivos sueltos.
+- [x] Elegir qué tiempo ver de lo grabado: desde el arranque, lo último o entre dos horas.

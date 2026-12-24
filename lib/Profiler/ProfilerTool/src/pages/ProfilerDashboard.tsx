@@ -29,7 +29,7 @@ import { CallStackPanel } from '../components/CallStackPanel';
 export const ProfilerDashboard: React.FC = () => {
   const [paused, setPaused] = useState(false);
   const {
-    stats, resetStats, clearMarks, threadNames, threadAbout, marks, spans, memSamples, sysSamples, connected, droppedEvents,
+    stats, resetStats, clearMarks, threadNames, threadAbout, marks, spans, memSamples, sysSamples, connected, recordingToDisk, droppedEvents,
   } = useProfilerSocket(paused);
   const [selectedMark, setSelectedMark] = useState<MarkMessage | null>(null);
   const [filter, setFilter] = useState('');
@@ -125,7 +125,9 @@ export const ProfilerDashboard: React.FC = () => {
               : 'Freeze this page to look at it calmly. The application does not stop: it keeps running and sending data'} onClick={togglePause}>{paused ? 'Resume' : 'Pause'}</Button>
           </>
         )}
-        <Button active={picking} data-tip="Open what was recorded on disk with SNF_PROFILER_RECORD, also by earlier runs" onClick={() => setPicking(p => !p)}>Recordings</Button>
+        <Button active={picking} data-tip="Open what was recorded on disk with SNF_PROFILER_RECORD, also by earlier runs" onClick={() => setPicking(p => !p)}>
+          {recordingToDisk ? 'Recordings: choose a time' : 'Recordings'}
+        </Button>
         {recording !== null && HAS_SERVER && (
           <Button onClick={() => { setRecording(null); setPicking(false); }}>Back to live</Button>
         )}

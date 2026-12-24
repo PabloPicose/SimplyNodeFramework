@@ -61,11 +61,17 @@ public:
     /// connects later. Thread-safe.
     std::string memoryHistory() const;
 
+    /// The last events drained, also those that nobody was there to see, as "spans"
+    /// messages. The "first" of each message tells which ones a client already has.
+    /// Thread-safe.
+    std::vector<std::string> eventHistory() const;
+
     /// Pre-serialized JSON messages consumed by ProfilerServer.
     snf::Signal<std::string> broadcastMessage;
 
 private:
     void publish(const std::string& message);
+    void rememberEvents();
     void rememberMemory(const MemSnapshot& snapshot, uint64_t ts_ns);
 
     struct MemPoint {
@@ -74,7 +80,9 @@ private:
     };
 
     std::atomic<int> m_consumers{0};
-    mutable std::mutex m_historyMutex;
+    mutable std::mutex m_historyMutex;       ///< Of the two histories.
+    std::vector<TraceEvent> m_eventHistory;  ///< Circular: event N is at N % capacity.
+    uint64_t m_eventCount = 0;               ///< Drained since the start.
     std::vector<MemPoint> m_history;   ///< Circular. Reserved at once.
     size_t m_historyNext = 0;          ///< The oldest, once it is full.
     std::vector<TraceEvent> m_events;  ///< Reused drain buffer.

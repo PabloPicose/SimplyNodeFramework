@@ -12,6 +12,12 @@ export interface RecordingSource {
   read(): AsyncIterable<Uint8Array>;
 }
 
+// A part of the time, in ms since the epoch.
+export interface TimeRange {
+  from: number;
+  to: number;
+}
+
 export interface LoadProgress {
   file: string;
   doneBytes: number;
@@ -88,10 +94,17 @@ export class Recording {
   private offsetNs = 0;
   private lastSeq = 0;
   private maxSpans: number;
+  private range: TimeRange;
+  private lastNs = 0;         // of the last thing read, also out of the range
+  private countedSession: number | null = null;
 
-  constructor(maxSpans = MAX_SPANS) {
+  // Of what it is given, it keeps what happened within `range`.
+  constructor(maxSpans = MAX_SPANS, range: TimeRange = { from: -Infinity, to: Infinity }) {
     this.maxSpans = maxSpans;
+    this.range = range;
   }
+
+  get empty() { return this.runs === 0; }
 
   // One line of a file, already parsed. The files go from oldest to newest.
   feed(m: { type?: string; ph?: string }) {
@@ -106,14 +119,15 @@ export class Recording {
     } else if (m.type === 'marks') this.feedMarks((m as unknown as { events: MarkMessage[] }).events);
     else if (m.type === 'mem') {
       const mem = m as unknown as MemMessage;
-      this.mem.push({ ...mem, ts: this.time(mem.ts) });
+      if (this.within(mem.ts)) this.mem.push({ ...mem, ts: this.time(mem.ts) });
     } else if (m.type === 'sys') {
       const sys = m as unknown as SysMessage;
+      if (!this.within(sys.ts)) return;
       const threads = sys.threads && Object.fromEntries(
         Object.entries(sys.threads).map(([tid, cpu]) => [this.thread(Number(tid)), cpu]));
       this.sys.push({ ...sys, threads, ts: this.time(sys.ts) });
       if (this.sys.length > MAX_SYS) this.sys = this.sys.filter((_, i) => i % 2 === 0);
-    } else if (m.type === 'dropped') this.dropped += (m as unknown as { events: number }).events;
+    } else if (m.type === 'dropped' && this.inRange(this.lastNs)) this.dropped += (m as unknown as { events: number }).events;
   }
 
   finish() {
@@ -174,23 +188,24 @@ export class Recording {
   }
 
   private feedHeader(header: { session: number; wall: number; ts: number }) {
-    if (this.session === null) this.startWall = header.wall;
+    if (this.session === null) this.startWall = Math.max(header.wall, this.range.from);
     if (this.session !== header.session) {
       // Another run: its clock, its threads and its sequence numbers are its own.
       this.session = header.session;
-      this.runs++;
       this.offsetNs = (header.wall - this.startWall) * 1e6 - header.ts;
       this.matcher = new SpanMatcher();
       this.lastSeq = 0;
     }
-    this.time(header.ts);
+    if (this.within(header.ts)) this.time(header.ts);
   }
 
   private feedSpan(m: SpanMessage) {
     if (this.session === null) throw new Error('not a recording of SNFProfiler');
-    this.events++;
+    const inside = this.within(m.ts);
+    if (inside) this.events++;
     const span = this.matcher.feed(m);
-    if (!span) return;
+    // One that crosses a border of the range belongs to it.
+    if (!span || (!inside && !this.crosses(span.begin.ts, m.ts))) return;
     this.spanStats.add(span);
     const { cat, name, d } = span.begin;
     const key = `${cat}\0${name}`;
@@ -212,6 +227,7 @@ export class Recording {
     for (const m of events) {
       if (m.seq <= this.lastSeq) continue;
       this.lastSeq = m.seq;
+      if (!this.within(m.ts)) continue;
       this.marks.push({ ...m, ts: this.time(m.ts), tid: this.thread(m.tid), seq: this.forgottenMarks + this.marks.length + 1 });
     }
     if (this.marks.length > MAX_MARKS * 1.1) {
@@ -223,8 +239,28 @@ export class Recording {
 
   private time(ts: number): number {
     const t = ts + this.offsetNs;
-    if (t > this.endNs) this.endNs = t;
+    const end = Math.min(t, this.lastWanted());
+    if (end > this.endNs) this.endNs = end;
     return t;
+  }
+
+  private lastWanted() { return (this.range.to - this.startWall) * 1e6; }
+
+  private inRange(ns: number) { return this.range.from === -Infinity || (ns >= 0 && ns <= this.lastWanted()); }
+
+  // Whether to keep what happened at `ts`. The runs without anything inside do not count.
+  private within(ts: number): boolean {
+    this.lastNs = ts + this.offsetNs;
+    if (!this.inRange(this.lastNs)) return false;
+    if (this.countedSession !== this.session) {
+      this.countedSession = this.session;
+      this.runs++;
+    }
+    return true;
+  }
+
+  private crosses(begin: number, end: number): boolean {
+    return begin + this.offsetNs <= this.lastWanted() && end + this.offsetNs >= 0;
   }
 
   // The system reuses thread ids, so they only mean something within a run.
@@ -243,11 +279,12 @@ export async function loadRecording(
   sources: RecordingSource[],
   onProgress: (p: LoadProgress) => void = () => {},
   signal?: AbortSignal,
+  range?: TimeRange,
 ): Promise<Recording> {
   // The names carry the start time; "-10" goes after "-9".
   const files = [...sources].sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
   const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
-  const recording = new Recording();
+  const recording = new Recording(MAX_SPANS, range);
   let doneBytes = 0;
 
   for (const file of files) {
@@ -273,7 +310,7 @@ export async function loadRecording(
       recording.feed(message);
     }
   }
-  if (recording.runs === 0) throw new Error('The recording is empty');
+  if (recording.empty) throw new Error(range ? 'Nothing was recorded in that time' : 'The recording is empty');
   recording.finish();
   return recording;
 }
@@ -338,12 +375,39 @@ export function fromFile(file: File): RecordingSource {
   };
 }
 
+// "trace-20261223T221500123Z-1.json.gz" -> when it starts, in ms since the epoch.
+// A recording without limits has no date in its name.
+export function startOf(name: string): number | null {
+  const m = /-(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)(\d{3})Z-\d+\.[^.]+(\.gz)?$/.exec(name);
+  if (!m) return null;
+  const [y, mo, d, h, mi, s, ms] = m.slice(1, 8).map(Number);
+  return Date.UTC(y, mo - 1, d, h, mi, s, ms);
+}
+
+// The files that may have something of that time. Each one lasts until the next starts.
+export function filesOf<T extends { name: string }>(files: T[], range: TimeRange): T[] {
+  const starts = files.map(f => startOf(f.name));
+  const sorted = starts.filter(s => s !== null).sort((a, b) => a - b);
+  return files.filter((_, i) => {
+    const start = starts[i];
+    if (start === null) return true;
+    const end = sorted.find(s => s > start) ?? Infinity;
+    return start <= range.to && end >= range.from;
+  });
+}
+
+export interface ServerRecordings {
+  started: number;  // this run, in ms since the epoch
+  now: number;      // the clock of that computer, which may not be that of this one
+  files: RecordingSource[];
+}
+
 // The recordings of the application that serves this page, earlier runs included.
-export async function listServerRecordings(): Promise<RecordingSource[]> {
+export async function listServerRecordings(): Promise<ServerRecordings> {
   const response = await fetch('/recordings');
   if (!response.ok) throw new Error(`The application answered ${response.status}`);
-  const { files } = await response.json() as { files: { name: string; size: number }[] };
-  return files.map(({ name, size }) => ({
+  const { started, now, files } = await response.json() as { started: number; now: number; files: { name: string; size: number }[] };
+  return { started, now, files: files.map(({ name, size }) => ({
     name,
     size,
     async *read() {
@@ -357,7 +421,7 @@ export async function listServerRecordings(): Promise<RecordingSource[]> {
         yield bytes;
       }
     },
-  }));
+  })) };
 }
 
 // At most `max` samples of [from, to], keeping the peaks, plus the neighbours of

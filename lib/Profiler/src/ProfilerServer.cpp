@@ -1,6 +1,7 @@
 #include "Profiler/ProfilerServer.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
@@ -54,12 +55,16 @@ std::string dashboardVersion()
 // The handlers run in the thread that collects the measurements: read little at a time.
 constexpr std::size_t kMaxRecordingPiece = 1024 * 1024;
 
-// GET /recordings                          {"files":[{"name":"..","size":N},..]}, oldest first
+// GET /recordings                          {"started":ms,"now":ms,"files":[{"name":"..","size":N},..]}, oldest
+//                                          first. The times are those of this computer, since the epoch.
 // GET /recordings/file?name=..&offset=N    up to 1 MB of that file, empty at the end
 void serveRecordings(snf::HttpServer& http)
 {
     http.get("/recordings", [](const snf::HttpRequest&) {
-        std::string json = R"({"files":[)";
+        const auto now =
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch());
+        std::string json = R"({"started":)" + std::to_string(detail::recordingStarted()) + R"(,"now":)" +
+                           std::to_string(now.count()) + R"(,"files":[)";
         bool first = true;
         for (const detail::RecordingFile& file : detail::listRecording(detail::recordOptions())) {
             if (! first) json += ',';
@@ -166,6 +171,7 @@ void ProfilerServer::onNewConnection()
 
         // A client that cannot take the hello is dropped through its own disconnected signal.
         (void) client->sendTextMessage(R"({"type":"hello","version":3,"session":)" + std::to_string(m_session) +
+                                       R"(,"recording":)" + (detail::recordOptions().path.empty() ? "false" : "true") +
                                        R"(,"dashboard":")" + kDashboard +
                                        R"(","capabilities":["trace","memory","sys","marks","threads"]})");
 
@@ -180,6 +186,7 @@ void ProfilerServer::onNewConnection()
         (void) client->sendTextMessage(detail::serializeThreadNames());
         (void) client->sendTextMessage(detail::serializeMarks(detail::recentMarks(), 0));
         (void) client->sendTextMessage(m_profilerNode->memoryHistory());
+        for (const std::string& events : m_profilerNode->eventHistory()) (void) client->sendTextMessage(events);
     }
 }
 

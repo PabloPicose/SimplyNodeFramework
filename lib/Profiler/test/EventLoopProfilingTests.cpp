@@ -17,8 +17,10 @@
 #include <thread>
 #include <vector>
 
+#include "Profiler/ProfilerNode.h"
 #include "Profiler/TraceBuffer.h"
 #include "Profiler/TraceEvent.h"
+#include "Profiler/integration.h"
 #include "SNFCore/Application.h"
 #include "SNFCore/EventLoop.h"
 #include "SNFCore/Runnable.h"
@@ -110,6 +112,18 @@ protected:
 };
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
+
+// Threads that nobody uses do not show, nor does that of the profiler.
+TEST(EventLoopProfiling, StartingShowsNoThreads)
+{
+    drainAll();
+    Application app(0, nullptr);
+    std::this_thread::sleep_for(50ms);
+    std::string history;
+    for (const std::string& message : snf::profiler::detail::profilerNode()->eventHistory()) history += message;
+    EXPECT_EQ(history.find("processing"), std::string::npos) << history;
+    EXPECT_EQ(filter(drainAll(), "eventloop", EventPhase::BEGIN).size(), 0u);
+}
 
 // 1. The main-thread EventLoop emits a BEGIN span when it processes a task.
 TEST_F(EventLoopProfilingFixture, MainLoopEmitsBeginSpanOnProcessing)

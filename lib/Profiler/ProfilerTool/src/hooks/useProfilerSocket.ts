@@ -18,6 +18,7 @@ export interface SpanMessage {
 interface SpansMessage {
   type: 'spans';
   dropped: number;  // events lost on the server since the previous message
+  first: number;    // position of the first one among all the events of the run
   events: SpanMessage[];
 }
 
@@ -62,6 +63,7 @@ interface HelloMessage {
   type: 'hello';
   session: number;  // different in each run of the application
   dashboard?: string;  // different in each version of this page
+  recording?: boolean;  // SNF_PROFILER_RECORD was used
 }
 
 interface ThreadsMessage {
@@ -81,6 +83,7 @@ export interface UseProfilerSocketResult {
   memSamples: MemMessage[];
   sysSamples: SysMessage[];
   connected: boolean;
+  recordingToDisk: boolean;
   droppedEvents: number;  // total events lost on the server (ring buffer full)
 }
 
@@ -108,6 +111,7 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
   const [memSamples, setMemSamples] = useState<MemMessage[]>([]);
   const [sysSamples, setSysSamples] = useState<SysMessage[]>([]);
   const [connected,  setConnected]  = useState(false);
+  const [recordingToDisk, setRecordingToDisk] = useState(false);
   const [stats,      setStats]      = useState<SpanStat[]>([]);
   const [threadNames, setThreadNames] = useState<Record<string, string>>({});
   const [threadAbout, setThreadAbout] = useState<Record<string, string[]>>({});
@@ -124,6 +128,7 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
   const sysBuf  = useRef<SysMessage[]>([]);
   const markBuf = useRef<MarkMessage[]>([]);
   const lastSeq = useRef(0);
+  const nextEvent = useRef(0);
   const lastMemTs = useRef(0);
   const session = useRef(0);
   const version = useRef<string | undefined>(undefined);
@@ -165,11 +170,13 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
             return;
           }
           version.current = hello.dashboard;
+          setRecordingToDisk(hello.recording ?? false);
           if (session.current !== 0 && session.current !== hello.session) {
             // The application was restarted: its events do not mix with the old ones.
             for (const buffer of [spanBuf, markBuf, memBuf, sysBuf]) buffer.current.length = 0;
             droppedBuf.current = 0;
             lastSeq.current = 0;
+            nextEvent.current = 0;
             lastMemTs.current = 0;
             namesBuf.current = null;
             aboutBuf.current = null;
@@ -184,8 +191,11 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
         }
         else if (msg.type === 'spans') {
           const batch = msg as SpansMessage;
-          statsRef.current.feed(batch.events);
-          spanBuf.current.push(...batch.events);
+          // On connecting come the last ones, which may be known already.
+          const events = batch.events.slice(Math.max(0, nextEvent.current - batch.first));
+          nextEvent.current = Math.max(nextEvent.current, batch.first + batch.events.length);
+          statsRef.current.feed(events);
+          spanBuf.current.push(...events);
           trim(spanBuf.current, MAX_SPANS);
           droppedBuf.current += batch.dropped ?? 0;
         }
@@ -315,5 +325,5 @@ export function useProfilerSocket(paused: boolean): UseProfilerSocketResult {
     setMarks([]);
   }, []);
 
-  return { stats, resetStats, clearMarks, threadNames, threadAbout, marks, spans, memSamples, sysSamples, connected, droppedEvents };
+  return { stats, resetStats, clearMarks, threadNames, threadAbout, marks, spans, memSamples, sysSamples, connected, recordingToDisk, droppedEvents };
 }

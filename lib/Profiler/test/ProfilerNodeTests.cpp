@@ -39,6 +39,8 @@ class ProfilerNodeFixture : public ::testing::Test
 public:
     void SetUp() override
     {
+        // A dashboard left open looks for the default port, and would be one more consumer.
+        SNF_PROFILER_SET_PORT(0);
         m_app = new Application(0, nullptr);
         // The tests read broadcastMessage directly, without a dashboard.
         snf::profiler::detail::profilerNode()->addConsumer();

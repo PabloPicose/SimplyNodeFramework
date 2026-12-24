@@ -248,6 +248,49 @@ TEST_F(ProfilerServerFixture, LateClientReceivesEarlierMemory)
     EXPECT_GE(earlier, 3) << *history;
 }
 
+// The bars also start before the page was opened, and none comes twice.
+TEST_F(ProfilerServerFixture, LateClientReceivesEarlierBars)
+{
+    {
+        TRACE_EVENT("late", "before_connecting");
+    }
+    std::atomic<bool> never{false};
+    runUntil(never, 300ms);
+
+    struct Received {
+        std::atomic<bool> history{false};
+        std::atomic<bool> live{false};
+        std::string all;
+        uint64_t next = 0;
+        bool gap = false;
+    };
+    auto received = std::make_shared<Received>();
+    auto* client = new WebSocket();
+    m_clients.push_back(client);
+    auto conn = client->textMessageReceived.connect([received](const std::string& msg) {
+        if (msg.find("\"type\":\"spans\"") == std::string::npos) return;
+        const uint64_t first = std::stoull(msg.substr(msg.find("\"first\":") + 8));
+        if (first > received->next) received->gap = true;
+        uint64_t count = 0;
+        for (size_t at = msg.find("\"ph\""); at != std::string::npos; at = msg.find("\"ph\"", at + 1)) ++count;
+        received->next = std::max(received->next, first + count);
+        received->all += msg;
+        if (msg.find("before_connecting") != std::string::npos) received->history.store(true);
+        if (msg.find("after_connecting") != std::string::npos) received->live.store(true);
+    });
+    client->connectToHost(HostAddress::LocalHost, snf::profiler::detail::profilerServer()->port(), "/ws");
+    runUntil(received->history, 2s);
+    ASSERT_TRUE(received->history.load());
+    {
+        TRACE_EVENT("late", "after_connecting");
+    }
+    runUntil(received->live, 2s);
+    conn.disconnect();
+
+    EXPECT_TRUE(received->live.load());
+    EXPECT_FALSE(received->gap) << "the history and the stream do not join";
+}
+
 // Neither the turns of its loops nor its memory are of the application, and it answers
 // while the main thread is busy.
 TEST_F(ProfilerServerFixture, TheProfilerDoesNotShowInItsOwnData)

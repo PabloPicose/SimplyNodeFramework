@@ -91,4 +91,7 @@ bool readRecording(
 /// What SNF_PROFILER_RECORD asked for.
 const RecordOptions& recordOptions();
 
+/// When this run started to record, in ms since the epoch.
+uint64_t recordingStarted();
+
 }  // namespace snf::profiler::detail

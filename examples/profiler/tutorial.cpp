@@ -6,6 +6,7 @@
 //
 //   snf_profiler_tutorial            y abre http://<ip de esta maquina>:8765
 //   nc <ip de esta maquina> 9000     escribe tu nombre para pedir una pizza
+//   snf_profiler_tutorial trazas/pizzeria.json    lo mismo, y lo graba en disco (paso 6)
 //
 // Los dos puertos escuchan en todas las interfaces IPv4.
 
@@ -115,6 +116,14 @@ void apuntarPedido(snf::TaskPool& cocina, const std::string& cliente, bool famil
 
 int main(int argc, char** argv)
 {
+    // ── PASO 6: guardar lo que pasa, para verlo despues ───────────────────────
+    // Archivos de 10 MB, los ultimos 2 dias y nunca mas de 100 MB. Va antes de crear la
+    // Application.
+    //
+    // Pulsa "Recordings: choose a time" y elige "Since it started": veras todo desde el
+    // arranque, aunque abrieras la pagina mucho despues.
+    if (argc > 1) SNF_PROFILER_RECORD(argv[1], 10'000'000, std::chrono::hours(48), 100'000'000);
+
     snf::Application app(argc, argv);  // arranca tambien el dashboard
     app.watchUnixSignals({SIGINT, SIGTERM});
     app.unixSignal.connect([&app](int) { app.quit(); });

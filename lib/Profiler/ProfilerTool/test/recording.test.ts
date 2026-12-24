@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
 import { threadCpu } from '../src/threads.ts';
 import { slowestSpans } from '../src/spanUtils.ts';
-import { Recording, loadRecording, samplesIn } from '../src/recording.ts';
+import { Recording, filesOf, loadRecording, samplesIn } from '../src/recording.ts';
 
 const json = (...messages: object[]) => messages.map(m => JSON.stringify(m) + '\n').join('');
 const header = (session: number, wall: number, ts: number) => ({ type: 'recording', version: 1, session, wall, ts });
@@ -127,4 +127,29 @@ test('the bars of a recording tell working from waiting, if it has it', async ()
   const r = await loadRecording([source('t-1.json', json(header(1, 1000, 0),
     { ...B(100, 'new'), cpu: 5000 }, { ...E(1100), cpu: 5250 }, B(2000, 'old'), E(3000)))]);
   assert.deepEqual(r.spansIn(0, 1e9, 10).spans.map(s => [s.name, s.cpuNs]), [['new', 250], ['old', undefined]]);
+});
+
+test('only a part of the time', async () => {
+  const mem = (ts: number) => ({ type: 'mem', ts, live: 1, bytes: 1, peak: 1 });
+  const s = 1e9;
+  const files = [
+    source('t-20260101T000000000Z-1.json', json(header(1, Date.UTC(2026, 0, 1), 0),
+      B(1 * s, 'before'), E(2 * s), mem(2 * s), B(9 * s, 'crosses'), mark(1, 9.5 * s, 'early'))),
+    source('t-20260101T000010000Z-2.json', json(header(1, Date.UTC(2026, 0, 1, 0, 0, 10), 10 * s),
+      E(11 * s), B(12 * s, 'inside'), E(13 * s), mark(2, 13 * s, 'wanted'), mem(13 * s), B(14 * s, 'long'), E(18 * s),
+      B(19 * s, 'after'), E(20 * s), mark(3, 19 * s, 'late'))),
+    source('t-20260101T000030000Z-3.json', json(header(2, Date.UTC(2026, 0, 1, 0, 0, 30), 5), B(6, 'other'), E(7))),
+  ];
+  const from = Date.UTC(2026, 0, 1, 0, 0, 10), to = from + 5000;
+  const range = { from, to };
+  assert.deepEqual(filesOf(files, { from: from + 1, to }).map(f => f.name), [files[1].name]);
+  assert.equal(filesOf([{ name: 'whole.json' }], range).length, 1);
+  const r = await loadRecording(files, () => {}, undefined, range);
+  assert.equal(r.startWall, from);
+  assert.equal(r.endNs, 5 * s);
+  assert.deepEqual(r.spansIn(-1e12, 1e12, 10).spans.map(x => [x.name, x.beginNs]), [['crosses', -1 * s], ['inside', 2 * s], ['long', 4 * s]]);
+  assert.deepEqual(r.marks.map(m => [m.text, m.ts, m.seq]), [['wanted', 3 * s, 1]]);
+  assert.equal(r.mem.length, 1);
+  assert.equal(r.runs, 1);
+  await assert.rejects(loadRecording(files, () => {}, undefined, { from: from + 60_000, to: from + 70_000 }), /Nothing was recorded/);
 });

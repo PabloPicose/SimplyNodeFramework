@@ -133,11 +133,14 @@ std::string serializeEvent(const TraceEvent& e) {
     return out;
 }
 
-std::string serializeEventBatch(const TraceEvent* events, size_t count, uint64_t dropped) {
+std::string serializeEventBatch(const TraceEvent* events, size_t count, uint64_t dropped, uint64_t first)
+{
     std::string out;
-    out.reserve(48 + count * 96);
+    out.reserve(80 + count * 96);
     out += R"({"type":"spans","dropped":)";
     out += std::to_string(dropped);
+    out += R"(,"first":)";
+    out += std::to_string(first);
     out += R"(,"events":[)";
     for (size_t i = 0; i < count; ++i) {
         if (i) out += ',';

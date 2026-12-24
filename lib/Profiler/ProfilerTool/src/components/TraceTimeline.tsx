@@ -109,7 +109,7 @@ export const TraceTimeline: React.FC<Props> = ({
 
   // Marks and memory go further back than the bars.
   const missing = spans.length > 0 && spans.every(s => s.beginNs > view.to)
-    ? 'The bars of this moment are not here: the application only sends them while the page is open. SNF_PROFILER_RECORD keeps them all'
+    ? 'The bars of this moment are not here: the application remembers the last 20 000. SNF_PROFILER_RECORD keeps them all'
     : 'Nothing measured here';
   const ticks = rulerTicks(viewWidth, plotW);
   const selectedKey = selectedSpan ? spanKey(selectedSpan) : null;
