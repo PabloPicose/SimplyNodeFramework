@@ -12,6 +12,7 @@
 
 #include <condition_variable>
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -139,6 +140,12 @@ public:
 private:
     friend class detail::Strand;
 
+    struct QueuedTask {
+        Task run;
+        std::uint64_t queuedAt = 0;  // for the profiler
+        bool isStrandDrain = false;  // work of the pooled nodes, not a task of the user
+    };
+
     void workerLoop();
     bool isOwnWorkerThread() const;
 
@@ -159,7 +166,7 @@ private:
     std::mutex m_shutdownMutex;  // serialises shutdown() callers; never taken by workers
     std::condition_variable m_workAvailable;
     std::condition_variable m_done;
-    std::deque<Task> m_queue;
+    std::deque<QueuedTask> m_queue;
     std::vector<std::thread> m_workers;
     std::size_t m_activeTasks = 0;
     bool m_stopping = false;

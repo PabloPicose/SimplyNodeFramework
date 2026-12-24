@@ -325,4 +325,39 @@ void onEventLoopProcessingEnd()
     if (turnEnds()) endSpan("eventloop");
 }
 
+// Timers and tasks: what the application measures inside shows under these bars.
+// The depth goes back by itself: every begin has its end, also after an exception.
+void onTimerBegin()
+{
+    if (! isProfilerThread()) beginSpan("snf", "timer");
+}
+
+void onTimerEnd()
+{
+    if (! isProfilerThread()) endSpan("snf");
+}
+
+uint64_t taskQueued() { return now_ns(); }
+
+void onTaskBegin(uint64_t queuedAt)
+{
+    if (isProfilerThread()) return;
+    beginSpan("snf", "task");
+    const uint64_t now = now_ns();
+    TraceEvent event{};
+    event.timestamp_ns = now;
+    event.thread_id = tid();
+    event.phase = EventPhase::QUEUED;
+    event.depth = static_cast<uint16_t>(t_spanDepth - 1);
+    event.category = "snf";
+    event.name = "task";
+    event.queued_ns = now > queuedAt ? now - queuedAt : 0;
+    TraceBuffer::current().push(event);
+}
+
+void onTaskEnd()
+{
+    if (! isProfilerThread()) endSpan("snf");
+}
+
 } // namespace snf::profiler::detail

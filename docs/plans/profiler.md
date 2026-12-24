@@ -44,8 +44,9 @@ Que cualquier aplicación pueda enlazar `SNFProfiler`, abrir el dashboard y ente
 
 ## Bloque 3: ver SNF por dentro
 
-- [ ] Spans automáticos de timers, tareas del `TaskPool` y slots en cola.
-- [ ] Latencia de cola: tiempo entre `post()` y la ejecución.
+- [x] Barras automáticas `timer` y `task` (`TaskPool` y `ThreadPool`). No llevan nombre propio: lo pone el usuario dentro, con `TRACE_EVENT`.
+- [x] Tiempo que cada tarea esperó en cola, desde `start()` hasta que empezó.
+- [ ] Slots en cola. Aplazado: son los que más barras generan.
 
 ## Bloque 4: más datos
 

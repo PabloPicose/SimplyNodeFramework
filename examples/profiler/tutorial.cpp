@@ -64,6 +64,10 @@ void hornear(bool familiar)
 // Pulsa una barra para ver el detalle: "working" es el tiempo que uso la CPU y
 // "waiting" el que solo espero. "amasar" trabaja; "hornear" espera.
 //
+// Encima de "hacer pizza" hay una barra "task", y encima de "apuntar pedido", una "timer".
+// Salen solas: SNF las pone en cada timer y en cada tarea. Lo que midas dentro les da
+// nombre. Pulsa una "task": "in queue" es lo que espero a que hubiera un cocinero libre.
+//
 // En "Statistics", "total" de "hacer pizza" incluye a las tres. "self" no: es casi
 // cero, porque esta funcion no hace nada por si misma.
 

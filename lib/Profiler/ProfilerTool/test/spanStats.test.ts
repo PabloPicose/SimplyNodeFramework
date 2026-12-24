@@ -50,6 +50,14 @@ test('statistics', () => {
   assert.equal(stats.snapshot().length, 0);
 });
 
+test('time in the queue of a task', () => {
+  const events = [ev('B', 0, 0, 'processing'), ev('B', 1, 10, 'task'), { ...ev('B', 1, 11), ph: 'Q' as const, ns: 700 },
+    ev('B', 2, 12, 'mine'), ev('E', 2, 20), ev('E', 1, 30), { ...ev('B', 3, 31), ph: 'Q' as const, ns: 5 }, ev('E', 0, 40)];
+  const matcher = new SpanMatcher();
+  assert.deepEqual(events.map(e => matcher.feed(e)).filter(s => s !== null).map(s => [s.begin.name, s.queuedNs]),
+    [['mine', undefined], ['task', 700], ['processing', undefined]]);
+});
+
 test('working and waiting', () => {
   const cpu = (ph: 'B' | 'E', d: number, ts: number, used: number, name = '') => ({ ...ev(ph, d, ts, name), cpu: used });
   const events = [cpu('B', 0, 0, 1000, 'a'), cpu('B', 1, 10, 1005, 'b'), cpu('E', 1, 60, 1025), cpu('E', 0, 100, 1030)];

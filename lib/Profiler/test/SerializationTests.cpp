@@ -52,6 +52,18 @@ TEST(Serialization, SpansCarryTheCpuTimeOfTheThread)
     EXPECT_EQ(parseObject(profiler::detail::serializeEvent(e))["cpu"].asUInt64(), 123456789u);
 }
 
+TEST(Serialization, QueuedEventCarriesTheWait)
+{
+    auto e = makeEvent(EventPhase::QUEUED, "snf", "task");
+    e.depth = 2;
+    e.queued_ns = 12345;
+    auto obj = parseObject(profiler::detail::serializeEvent(e));
+
+    EXPECT_EQ(obj["ph"].asString(), "Q");
+    EXPECT_EQ(obj["d"].asUInt64(), 2u);
+    EXPECT_EQ(obj["ns"].asUInt64(), 12345u);
+}
+
 TEST(Serialization, AllocEventCarriesSize)
 {
     auto e = makeEvent(EventPhase::ALLOC, "memory", "alloc");

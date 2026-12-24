@@ -1,19 +1,15 @@
 #include "SNFCore/TaskPool.h"
 
-#include "SNFCore/Application.h"
-#include "SNFCore/Logging.h"
-#include "SNFCore/IoService.h"
-#include "SNFCore/Strand.h"
-#include "SNFCore/TimerService.h"
-
 #include <algorithm>
 #include <exception>
 #include <stdexcept>
 
-namespace snf::profiler::detail {
-// Weak no-op in Application.cpp, overridden by the profiler library.
-void onWorkerThreadStarted(const char* role, std::size_t index);
-}  // namespace snf::profiler::detail
+#include "SNFCore/Application.h"
+#include "SNFCore/IoService.h"
+#include "SNFCore/Logging.h"
+#include "SNFCore/ProfilerHooks.h"
+#include "SNFCore/Strand.h"
+#include "SNFCore/TimerService.h"
 
 namespace snf {
 
@@ -87,7 +83,7 @@ Result<void, PoolError> TaskPool::start(Task task)
         if (m_workers.empty()) {
             return Res::err(PoolError::NoWorkers);
         }
-        m_queue.push_back(std::move(task));
+        m_queue.push_back({std::move(task), snf::profiler::detail::taskQueued(), false});
     }
     m_workAvailable.notify_one();
     return Res::ok();
@@ -134,7 +130,7 @@ void TaskPool::shutdown()
 
     // A post from outside can queue a drain after the last worker has left:
     // drop it, or waitForDone() would wait for it forever.
-    std::deque<Task> dropped;
+    std::deque<QueuedTask> dropped;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_joined = true;
@@ -246,7 +242,7 @@ bool TaskPool::enqueueStrandDrain(detail::Strand* strand)
         if (m_joined || (m_workers.empty() && ! m_stopping)) {
             return false;
         }
-        m_queue.push_back([strand]() { strand->drain(); });
+        m_queue.push_back({[strand]() { strand->drain(); }, 0, true});
     }
     m_workAvailable.notify_one();
     return true;
@@ -285,7 +281,7 @@ void TaskPool::workerLoop()
     t_currentPool = this;
 
     for (;;) {
-        Task task;
+        QueuedTask task;
         {
             std::unique_lock<std::mutex> lock(m_mutex);
             m_workAvailable.wait(lock, [this]() { return m_stopping || ! m_queue.empty(); });
@@ -298,7 +294,12 @@ void TaskPool::workerLoop()
         }
 
         try {
-            task();
+            if (task.isStrandDrain) {
+                task.run();
+            } else {
+                const snf::profiler::detail::TaskScope profiled(task.queuedAt);
+                task.run();
+            }
         } catch (const std::exception& error) {
             sError() << "TaskPool: task threw an exception: " << error.what();
         } catch (...) {

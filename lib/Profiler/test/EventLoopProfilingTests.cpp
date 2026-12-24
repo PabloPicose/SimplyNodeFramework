@@ -14,9 +14,11 @@
 #include <chrono>
 #include <functional>
 #include <set>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
+#include "Profiler/Macros.h"
 #include "Profiler/ProfilerNode.h"
 #include "Profiler/TraceBuffer.h"
 #include "Profiler/TraceEvent.h"
@@ -24,6 +26,7 @@
 #include "SNFCore/Application.h"
 #include "SNFCore/EventLoop.h"
 #include "SNFCore/Runnable.h"
+#include "SNFCore/TaskPool.h"
 #include "SNFCore/ThreadPool.h"
 #include "SNFCore/Timer.h"
 
@@ -249,6 +252,68 @@ TEST_F(EventLoopProfilingFixture, WorkerThreadsEmitSpansWithDistinctThreadIds)
 
     EXPECT_GE(tids.size(), 1u)
         << "Expected processing spans from at least one worker thread";
+}
+
+// The names of the BEGIN events of `tid`, with their depth: "0 processing,1 timer".
+std::string outline(const std::vector<TraceEvent>& events, uint32_t tid)
+{
+    std::string text;
+    for (const TraceEvent& e : events) {
+        if (e.phase != EventPhase::BEGIN || e.thread_id != tid) continue;
+        text += (text.empty() ? "" : ",") + std::to_string(e.depth) + ' ' + e.name;
+    }
+    return text;
+}
+
+// A timer shows without doing anything, with what its slots measure inside.
+TEST_F(EventLoopProfilingFixture, TimerContainsWhatItsSlotMeasures)
+{
+    std::atomic<bool> done{false};
+    Timer timer;
+    timer.setSingleShot(true);
+    timer.timeout.connect([&done]() {
+        TRACE_EVENT("mine", "my slot");
+        done.store(true);
+    });
+    timer.start(1ms);
+    runMainUntilDone(done);
+
+    const std::string seen = outline(drainAll(), snf::profiler::detail::tid());
+    EXPECT_NE(seen.find("0 processing,1 timer,2 my slot"), std::string::npos) << seen;
+}
+
+// The same with a task, which also says how long it was in the queue.
+TEST_F(EventLoopProfilingFixture, TaskContainsWhatItMeasuresAndItsTimeInTheQueue)
+{
+    TaskPool pool(1);
+    uint32_t tid = 0;
+    ASSERT_TRUE(pool.start([&tid]() {
+        tid = snf::profiler::detail::tid();
+        std::this_thread::sleep_for(30ms);
+    }));
+    ASSERT_TRUE(pool.start([]() { throw std::runtime_error("the bar ends all the same"); }));
+    ASSERT_TRUE(pool.start([]() { TRACE_EVENT("mine", "my task"); }));
+    pool.waitForDone();
+
+    const auto events = drainAll();
+    EXPECT_EQ(outline(events, tid), "0 task,0 task,0 task,1 my task");
+    const auto queued = filter(events, "snf", EventPhase::QUEUED);
+    ASSERT_EQ(queued.size(), 3u);
+    EXPECT_LT(queued[0].queued_ns, 25'000'000u);
+    EXPECT_GE(queued[2].queued_ns, 25'000'000u);
+}
+
+TEST_F(EventLoopProfilingFixture, ThreadPoolTasksShowToo)
+{
+    uint32_t tid = 0;
+    ThreadPool* pool = ThreadPool::globalInstance();
+    ASSERT_TRUE(pool->start(std::make_shared<LambdaRunnable>([&tid]() {
+        tid = snf::profiler::detail::tid();
+        TRACE_EVENT("mine", "my task");
+    })));
+    pool->waitForDone();
+    const std::string seen = outline(drainAll(), tid);
+    EXPECT_NE(seen.find("1 task,2 my task"), std::string::npos) << seen;
 }
 
 // 6. runPendingWork() also emits a processing span.

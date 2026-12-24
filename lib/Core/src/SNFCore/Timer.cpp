@@ -3,6 +3,7 @@
 #include "SNFCore/EventLoop.h"
 #include "SNFCore/Executor.h"
 #include "SNFCore/NodePtr.h"
+#include "SNFCore/ProfilerHooks.h"
 
 namespace snf {
 
@@ -277,6 +278,7 @@ void Timer::dispatchTimeout(std::uint64_t generation)
     }
 
     if (shouldEmit) {
+        const snf::profiler::detail::TimerScope profiled;
         timeout.emit();
     }
 }

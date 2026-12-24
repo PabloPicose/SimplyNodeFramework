@@ -9,9 +9,10 @@ export interface SpanMessage {
   tid: number;
   cat: string;
   name: string;
-  ph: 'B' | 'E' | 'I';
+  ph: 'B' | 'E' | 'I' | 'Q';  // Q follows the B of a task
   d?: number;      // spans open around this one, BEGIN and END only
   cpu?: number;    // CPU time used so far by the thread, BEGIN and END only; older recordings do not have it
+  ns?: number;     // time in the queue, Q only
   bytes?: number;  // allocation size, ALLOC events only
 }
 

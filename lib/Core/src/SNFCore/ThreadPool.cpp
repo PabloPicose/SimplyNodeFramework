@@ -1,15 +1,11 @@
 #include "SNFCore/ThreadPool.h"
 
-#include "SNFCore/Application.h"
-#include "SNFCore/EventLoop.h"
-#include "SNFCore/WorkerSelectionPolicy.h"
-
 #include <algorithm>
 
-namespace snf::profiler::detail {
-// Weak no-op in Application.cpp, overridden by the profiler library.
-void onWorkerThreadStarted(const char* role, std::size_t index);
-}  // namespace snf::profiler::detail
+#include "SNFCore/Application.h"
+#include "SNFCore/EventLoop.h"
+#include "SNFCore/ProfilerHooks.h"
+#include "SNFCore/WorkerSelectionPolicy.h"
 
 namespace snf {
 
@@ -84,14 +80,17 @@ Result<void, PoolError> ThreadPool::start(std::shared_ptr<Runnable> runnable)
         ++m_queuedTasks;
     }
 
-    targetLoop->post([this, runnable = std::move(runnable)]() {
+    targetLoop->post([this, runnable = std::move(runnable), queuedAt = snf::profiler::detail::taskQueued()]() {
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             --m_queuedTasks;
             ++m_activeTasks;
         }
 
-        runnable->execute();
+        {
+            const snf::profiler::detail::TaskScope profiled(queuedAt);
+            runnable->execute();
+        }
 
         {
             std::lock_guard<std::mutex> lock(m_mutex);

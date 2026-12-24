@@ -22,6 +22,7 @@
 #include "EventLoop.h"
 #include "Node.h"
 #include "NodePtr.h"
+#include "ProfilerHooks.h"
 #include "TaskPool.h"
 #include "ThreadPool.h"
 
@@ -34,6 +35,11 @@ namespace snf::profiler::detail {
     __attribute__((weak)) void shutdown() {}
     __attribute__((weak)) void disableMemoryTracker() {}
     __attribute__((weak)) void onWorkerThreadStarted(const char*, std::size_t) {}
+    __attribute__((weak)) void onTimerBegin() {}
+    __attribute__((weak)) void onTimerEnd() {}
+    __attribute__((weak)) std::uint64_t taskQueued() { return 0; }
+    __attribute__((weak)) void onTaskBegin(std::uint64_t) {}
+    __attribute__((weak)) void onTaskEnd() {}
 }
 
 namespace snf {

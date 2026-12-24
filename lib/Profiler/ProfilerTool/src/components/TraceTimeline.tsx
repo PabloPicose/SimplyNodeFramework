@@ -221,6 +221,7 @@ const SpanTooltip: React.FC<{ tooltip: TooltipState }> = ({ tooltip }) => {
       <TRow label="thread"   value={threadLabel(span.tid)} />
       <TRow label="depth"    value={String(span.depth)} />
       <TRow label="duration" value={fmtNs(duration)} valueColor="#4ade80" />
+      {span.queuedNs !== undefined && <TRow label="in queue" value={fmtNs(Math.round(span.queuedNs))} valueColor="#f472b6" />}
       {parts && <TRow label="working"  value={parts.working} valueColor="#60a5fa" />}
       {parts && <TRow label="waiting"  value={parts.waiting} valueColor="#fbbf24" />}
       <div style={{ marginTop: 7, color: '#475569', fontSize: 10 }}>

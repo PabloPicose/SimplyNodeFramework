@@ -25,7 +25,7 @@ export interface LoadProgress {
 }
 
 // Beyond these the oldest are forgotten, so that the browser does not run out of
-// memory. A span takes about 28 bytes.
+// memory. A span takes about 32 bytes.
 const MAX_SPANS = 10_000_000;
 const MAX_MARKS = 100_000;
 const MAX_SYS = 20_000;
@@ -39,8 +39,9 @@ class SpanColumns {
   tid = new Uint16Array(1024);
   depth = new Uint16Array(1024);
   cpu = new Float32Array(1024);  // NaN if unknown
+  queued = new Float32Array(1024);  // NaN if it is not a task
 
-  push(begin: number, duration: number, name: number, tid: number, depth: number, cpu: number) {
+  push(begin: number, duration: number, name: number, tid: number, depth: number, cpu: number, queued: number) {
     if (this.count === this.begin.length) this.resize(this.count * 2);
     const i = this.count++;
     this.begin[i] = begin;
@@ -49,10 +50,11 @@ class SpanColumns {
     this.tid[i] = tid;
     this.depth[i] = depth;
     this.cpu[i] = cpu;
+    this.queued[i] = queued;
   }
 
   dropFirst(n: number) {
-    for (const c of [this.begin, this.duration, this.name, this.tid, this.depth, this.cpu]) c.copyWithin(0, n, this.count);
+    for (const c of [this.begin, this.duration, this.name, this.tid, this.depth, this.cpu, this.queued]) c.copyWithin(0, n, this.count);
     this.count -= n;
   }
 
@@ -64,6 +66,7 @@ class SpanColumns {
     this.tid = grow(new Uint16Array(size), this.tid);
     this.depth = grow(new Uint16Array(size), this.depth);
     this.cpu = grow(new Float32Array(size), this.cpu);
+    this.queued = grow(new Float32Array(size), this.queued);
   }
 }
 
@@ -180,10 +183,11 @@ export class Recording {
   }
 
   private span(i: number): CompleteSpan {
-    const { begin, duration, name, tid, depth, cpu } = this.spans;
+    const { begin, duration, name, tid, depth, cpu, queued } = this.spans;
     return {
       tid: tid[i], ...this.names[name[i]], depth: depth[i], beginNs: begin[i], endNs: begin[i] + duration[i],
       cpuNs: Number.isNaN(cpu[i]) ? undefined : Math.min(cpu[i], duration[i]),
+      queuedNs: Number.isNaN(queued[i]) ? undefined : queued[i],
     };
   }
 
@@ -220,7 +224,7 @@ export class Recording {
       this.forgottenSpans += old;
     }
     this.time(m.ts);
-    this.spans.push(span.begin.ts + this.offsetNs, span.durationNs, id, this.thread(m.tid), d ?? 0, span.cpuNs ?? NaN);
+    this.spans.push(span.begin.ts + this.offsetNs, span.durationNs, id, this.thread(m.tid), d ?? 0, span.cpuNs ?? NaN, span.queuedNs ?? NaN);
   }
 
   private feedMarks(events: MarkMessage[]) {

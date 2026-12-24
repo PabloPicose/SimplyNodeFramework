@@ -9,6 +9,7 @@ export interface CompleteSpan {
   endNs: number;
   depth: number;
   cpuNs?: number;  // of that time, how much it was using the CPU
+  queuedNs?: number;  // tasks: how long it waited for a thread before it began
 }
 
 export function buildSpans(msgs: SpanMessage[]): CompleteSpan[] {
@@ -25,6 +26,7 @@ export function buildSpans(msgs: SpanMessage[]): CompleteSpan[] {
       endNs: m.ts,
       depth: span.begin.d ?? 0,
       cpuNs: span.cpuNs,
+      queuedNs: span.queuedNs,
     });
   }
   return complete;
@@ -59,7 +61,7 @@ export const MAX_SLOWEST = 50;
 
 // Work of the framework around the code of the application, not that code.
 export function isFramework(cat: string): boolean {
-  return cat === 'eventloop';
+  return cat === 'eventloop' || cat === 'snf';
 }
 
 // The longest calls to `of`, or of all the application, the longest first.
@@ -72,7 +74,11 @@ export function slowestSpans(spans: CompleteSpan[], of: { cat: string; name: str
 
 // Explains the names that SNF adds by itself; the others are of the application.
 export function describeSpan(cat: string, name: string): string {
-  return cat === 'eventloop' && name === 'processing'
-    ? 'Added by SNF: one turn of the EventLoop of a thread, attending timers, sockets and signals. The time asleep is not counted.'
-    : `Measured in your code with TRACE_EVENT("${cat}", "${name}")`;
+  if (cat === 'eventloop' && name === 'processing')
+    return 'Added by SNF: one turn of the EventLoop of a thread, attending timers, sockets and signals. The time asleep is not counted.';
+  if (cat === 'snf' && name === 'timer')
+    return 'Added by SNF: a Timer fired, and this is what its slots took. Put TRACE_EVENT inside them to see here which one it is.';
+  if (cat === 'snf' && name === 'task')
+    return 'Added by SNF: a task given to a TaskPool or ThreadPool with start(). Put TRACE_EVENT inside it to see here which one it is.';
+  return `Measured in your code with TRACE_EVENT("${cat}", "${name}")`;
 }

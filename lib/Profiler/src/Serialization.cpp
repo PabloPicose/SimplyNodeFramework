@@ -93,6 +93,8 @@ char phaseChar(EventPhase phase) {
     switch (phase) {
         case EventPhase::BEGIN: return 'B';
         case EventPhase::END:   return 'E';
+        case EventPhase::QUEUED:
+            return 'Q';
         default:                return 'I';  // INSTANT, ALLOC, FREE
     }
 }
@@ -116,6 +118,12 @@ void appendEvent(std::string& out, const TraceEvent& e) {
             out += R"(,"cpu":)";
             out += std::to_string(e.cpu_ns);
         }
+    }
+    if (e.phase == EventPhase::QUEUED) {
+        out += R"(,"d":)";
+        out += std::to_string(e.depth);
+        out += R"(,"ns":)";
+        out += std::to_string(e.queued_ns);
     }
     if (e.phase == EventPhase::ALLOC) {
         out += R"(,"bytes":)";

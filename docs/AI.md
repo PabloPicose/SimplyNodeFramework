@@ -85,7 +85,7 @@ Add sinks with `app.logger().addSink(...)`. See [guides/logging.md](guides/loggi
 Application code rarely needs these: `<SNFCore/Executor.h>`, `<SNFCore/Strand.h>`,
 `<SNFCore/WorkerSelectionPolicy.h>` (custom `ThreadPool` placement), `<SNFCore/IoService.h>`,
 `<SNFCore/TimerService.h>`, `<SNFCore/EpollPoller.h>`, `<SNFCore/NodeRegistry.h>`,
-`<SNFCore/NodeLifetimeBlock.h>`.
+`<SNFCore/NodeLifetimeBlock.h>`. Internal, not installed: `<SNFCore/ProfilerHooks.h>`.
 
 ## SNFNetwork (Linux)
 
@@ -193,7 +193,7 @@ Link `SNFProfiler` and use the macros unconditionally, without `#ifdef`. With
 
 | Need | Header |
 | --- | --- |
-| `TRACE_EVENT` and memory macros; `SNF_PROFILER_SET_PORT(port)` before creating the `Application` (default 8765); `TRACE_MARK(category, text)` for one-off events, next to the `Logger` messages; `SNF_PROFILER_THREAD_NAME(name)` and `SNF_PROFILER_THREAD_INFO(text)` (its tooltip); `SNF_PROFILER_RECORD(path, maxFileBytes, maxAge, maxTotalBytes)` to record on disk, limits optional, gzip (`.gz`) when built with zlib; the dashboard opens recordings with its "Recordings" button | `<Profiler/Macros.h>` |
+| `TRACE_EVENT` and memory macros (each `Timer` timeout and pool task already shows as a `timer` or `task` bar: put `TRACE_EVENT` inside to name it); `SNF_PROFILER_SET_PORT(port)` before creating the `Application` (default 8765); `TRACE_MARK(category, text)` for one-off events, next to the `Logger` messages; `SNF_PROFILER_THREAD_NAME(name)` and `SNF_PROFILER_THREAD_INFO(text)` (its tooltip); `SNF_PROFILER_RECORD(path, maxFileBytes, maxAge, maxTotalBytes)` to record on disk, limits optional, gzip (`.gz`) when built with zlib; the dashboard opens recordings with its "Recordings" button | `<Profiler/Macros.h>` |
 | Web dashboard and its data stream, on one port | `<Profiler/ProfilerServer.h>` |
 | Host CPU, memory and network samples | `<Profiler/SysMonitor.h>` |
 
