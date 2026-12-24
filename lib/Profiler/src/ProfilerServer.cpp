@@ -54,7 +54,7 @@ std::string dashboardVersion()
 }
 
 // The handlers run in the thread that collects the measurements: read little at a time.
-constexpr std::size_t kMaxRecordingPiece = 1024 * 1024;
+constexpr std::size_t kMaxRecordingPiece = std::size_t{1024} * 1024;
 
 // GET /recordings                          {"started":ms,"now":ms,"files":[{"name":"..","size":N},..]}, oldest
 //                                          first. The times are those of this computer, since the epoch.

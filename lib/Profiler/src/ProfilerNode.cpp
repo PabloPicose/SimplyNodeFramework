@@ -263,7 +263,7 @@ void init() {
         if (! g_recording.path.empty()) {
             g_sysMonitor->sampleReady.connect(
                 snf::NodePtr<ProfilerNode>(g_profilerNode),
-                [](ProfilerNode& node, SysSample sample) { node.recordSystemSample(sample); },
+                [](ProfilerNode& node, const SysSample& sample) { node.recordSystemSample(sample); },
                 snf::ConnectionType::Queued);
         }
     });

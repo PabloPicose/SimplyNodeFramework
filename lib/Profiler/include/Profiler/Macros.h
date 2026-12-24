@@ -41,11 +41,11 @@ namespace snf::profiler::detail {
                       std::chrono::seconds maxAge = {},
                       uint64_t maxTotalBytes = 0);
     /// Implementation of TRACE_MARK.
-    void pushMark(const char* category, std::string text);
+    void pushMark(const char* category, const std::string& text);
     /// Implementation of TRACE_COUNTER.
     void setCounter(std::string_view name, double value);
     /// Implementation of SNF_PROFILER_THREAD_NAME.
-    void setThreadName(std::string name);
+    void setThreadName(const std::string& name);
     /// Implementation of SNF_PROFILER_THREAD_INFO.
     void addThreadInfo(const std::string& text);
 

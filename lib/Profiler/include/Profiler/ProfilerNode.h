@@ -83,8 +83,8 @@ private:
     mutable std::mutex m_historyMutex;       ///< Of the two histories.
     std::vector<TraceEvent> m_eventHistory;  ///< Circular: event N is at N % capacity.
     uint64_t m_eventCount = 0;               ///< Drained since the start.
-    std::vector<MemPoint> m_history;   ///< Circular. Reserved at once.
-    size_t m_historyNext = 0;          ///< The oldest, once it is full.
+    std::vector<MemPoint> m_history;         ///< Circular. Reserved at once.
+    size_t m_historyNext = 0;                ///< The oldest, once it is full.
     std::vector<TraceEvent> m_events;  ///< Reused drain buffer.
     std::unique_ptr<detail::TraceRecorder> m_recorder;  ///< Null when not recording.
 };

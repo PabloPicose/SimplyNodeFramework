@@ -81,7 +81,7 @@ std::shared_ptr<ProfilerLogSink> g_logSink;
 
 }  // namespace
 
-void pushMark(const char* category, std::string text)
+void pushMark(const char* category, const std::string& text)
 {
     // The marks kept would look like memory that the application never returns.
     const MemoryTracker::Uncounted uncounted;

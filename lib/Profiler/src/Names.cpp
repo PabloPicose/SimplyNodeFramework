@@ -94,7 +94,7 @@ bool parseThreadStat(const std::string& line, uint64_t ticksPerSecond, uint64_t&
     return true;
 }
 
-void setThreadName(std::string name)
+void setThreadName(const std::string& name)
 {
     const MemoryTracker::Uncounted uncounted;
     std::lock_guard<std::mutex> lock(g_threadsMutex);
