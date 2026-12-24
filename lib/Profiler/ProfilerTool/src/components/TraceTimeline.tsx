@@ -36,7 +36,7 @@ const LABEL_W    = 120;
 const MIN_W      = 2;
 const PAD        = 7;     // above and below the bars of a thread
 const RULER_H    = 26;
-const MAX_HEIGHT = 480;   // with more threads, it scrolls
+const MAX_HEIGHT = 'max(480px, 80vh)';   // with more threads, it scrolls
 
 // What fits in LABEL_W.
 function shortLabel(label: string): string {

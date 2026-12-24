@@ -8,3 +8,13 @@ target_link_libraries(snf_profiler_example PRIVATE SNFProfiler)
 add_executable(snf_profiler_tutorial tutorial.cpp)
 
 target_link_libraries(snf_profiler_tutorial PRIVATE SNFNetwork SNFProfiler)
+
+# Then this one: tasks, pooled nodes and databases, side by side.
+if(SNF_ENABLE_SQLITE)
+    add_executable(snf_profiler_tutorial_hilos tutorial_hilos.cpp)
+
+    target_link_libraries(snf_profiler_tutorial_hilos PRIVATE SNFDatabase SNFProfiler)
+    if(SNF_ENABLE_MYSQL)
+        target_compile_definitions(snf_profiler_tutorial_hilos PRIVATE TUTORIAL_MYSQL)
+    endif()
+endif()
