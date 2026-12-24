@@ -9,7 +9,7 @@
 
 namespace snf {
 
-ThreadPool::ThreadPool(std::size_t maxThreadCount, OnQuit onQuit) : m_onQuit(onQuit)
+ThreadPool::ThreadPool(std::size_t maxThreadCount, OnQuit onQuit, const char* role) : m_onQuit(onQuit)
 {
     m_workerSelectionPolicy = std::make_shared<DefaultWorkerSelectionPolicy>();
 
@@ -18,13 +18,14 @@ ThreadPool::ThreadPool(std::size_t maxThreadCount, OnQuit onQuit) : m_onQuit(onQ
     // -pthread.  Keep the pool as a zero-worker stub; tasks submitted via
     // start() are silently dropped (no background work is expected on web).
     (void)maxThreadCount;
+    (void) role;
 #else
     maxThreadCount = std::max<std::size_t>(1, maxThreadCount);
     m_workers.reserve(maxThreadCount);
     m_workerLoops.resize(maxThreadCount, nullptr);
     for (std::size_t i = 0; i < maxThreadCount; ++i) {
-        m_workers.emplace_back([this, i]() {
-            snf::profiler::detail::onWorkerThreadStarted("pool", i);
+        m_workers.emplace_back([this, i, role]() {
+            snf::profiler::detail::onWorkerThreadStarted(role, i);
             workerLoop(i);
         });
     }
@@ -80,7 +81,7 @@ Result<void, PoolError> ThreadPool::start(std::shared_ptr<Runnable> runnable)
         ++m_queuedTasks;
     }
 
-    targetLoop->post([this, runnable = std::move(runnable), queuedAt = snf::profiler::detail::taskQueued()]() {
+    targetLoop->post([this, runnable = std::move(runnable), queuedAt = snf::profiler::detail::workQueued()]() {
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             --m_queuedTasks;
@@ -88,7 +89,7 @@ Result<void, PoolError> ThreadPool::start(std::shared_ptr<Runnable> runnable)
         }
 
         {
-            const snf::profiler::detail::TaskScope profiled(queuedAt);
+            const snf::profiler::detail::WorkScope profiled("task", queuedAt);
             runnable->execute();
         }
 

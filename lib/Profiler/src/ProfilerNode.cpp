@@ -246,10 +246,7 @@ void init() {
 
     const MemoryTracker::Uncounted uncounted;
     // Application::quit() must not stop it: the application may go on, or run again.
-    {
-        const StartingProfilerThread starting;
-        g_thread = std::make_unique<ThreadPool>(1, ThreadPool::OnQuit::KeepWorkersRunning);
-    }
+    g_thread = std::make_unique<ThreadPool>(1, ThreadPool::OnQuit::KeepWorkersRunning, kProfilerRole);
     runInProfilerThread([]() {
         g_profilerNode = new ProfilerNode(nullptr, makeRecorder());
         g_sysMonitor = new SysMonitor();
@@ -325,24 +322,14 @@ void onEventLoopProcessingEnd()
     if (turnEnds()) endSpan("eventloop");
 }
 
-// Timers and tasks: what the application measures inside shows under these bars.
-// The depth goes back by itself: every begin has its end, also after an exception.
-void onTimerBegin()
-{
-    if (! isProfilerThread()) beginSpan("snf", "timer");
-}
+uint64_t workQueued() { return now_ns(); }
 
-void onTimerEnd()
-{
-    if (! isProfilerThread()) endSpan("snf");
-}
-
-uint64_t taskQueued() { return now_ns(); }
-
-void onTaskBegin(uint64_t queuedAt)
+// What the application measures inside shows under these bars.
+void onWorkBegin(const char* name, uint64_t queuedAt)
 {
     if (isProfilerThread()) return;
-    beginSpan("snf", "task");
+    beginSpan("snf", name);
+    if (queuedAt == 0) return;
     const uint64_t now = now_ns();
     TraceEvent event{};
     event.timestamp_ns = now;
@@ -350,12 +337,12 @@ void onTaskBegin(uint64_t queuedAt)
     event.phase = EventPhase::QUEUED;
     event.depth = static_cast<uint16_t>(t_spanDepth - 1);
     event.category = "snf";
-    event.name = "task";
+    event.name = name;
     event.queued_ns = now > queuedAt ? now - queuedAt : 0;
     TraceBuffer::current().push(event);
 }
 
-void onTaskEnd()
+void onWorkEnd()
 {
     if (! isProfilerThread()) endSpan("snf");
 }

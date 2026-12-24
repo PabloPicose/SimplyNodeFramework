@@ -87,7 +87,7 @@ export const CallStackPanel: React.FC<Props> = ({ selected, allSpans, onClose })
         <InfoRow label="duration" tip="From beginning to end, including what it calls" value={fmtNs(duration)} valueColor="#4ade80" />
         {selected.queuedNs !== undefined && (
           <InfoRow label="in queue" value={fmtNs(Math.round(selected.queuedNs))} valueColor="#f472b6"
-            tip="Before it began: from start() until a thread of the pool was free to run it. If it is long, the pool has too few threads or its tasks take too long" />
+            tip="Before it began: from start() or emit() until its thread was free to run it. If it is long, that thread, or the pool, is too busy" />
         )}
         {parts && (
           <>

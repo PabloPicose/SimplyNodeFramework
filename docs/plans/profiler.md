@@ -46,7 +46,8 @@ Que cualquier aplicación pueda enlazar `SNFProfiler`, abrir el dashboard y ente
 
 - [x] Barras automáticas `timer` y `task` (`TaskPool` y `ThreadPool`). No llevan nombre propio: lo pone el usuario dentro, con `TRACE_EVENT`.
 - [x] Tiempo que cada tarea esperó en cola, desde `start()` hasta que empezó.
-- [ ] Slots en cola. Aplazado: son los que más barras generan.
+- [x] Barra `slot` para los slots en cola y los `then()`, con su tiempo en cola, también los de un `PooledNode`. Los que llama `emit()` directamente no se miden.
+- [x] Botón para ocultar las barras automáticas.
 
 ## Bloque 4: más datos
 

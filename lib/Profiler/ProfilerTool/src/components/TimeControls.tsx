@@ -85,3 +85,11 @@ export const TimeScrollbar: React.FC<{ time: TimeControl; left: number }> = ({ t
     </div>
   );
 };
+
+// Shows or hides the bars that SNF adds by itself.
+export const AutomaticToggle: React.FC<{ on: boolean; onChange: (on: boolean) => void }> = ({ on, onChange }) => (
+  <Button active={on} aria-pressed={on} onClick={() => onChange(!on)}
+    data-tip="Show also what SNF measures by itself: processing, timer, task and slot. Without them only the bars of your TRACE_EVENT remain">
+    automatic bars
+  </Button>
+);

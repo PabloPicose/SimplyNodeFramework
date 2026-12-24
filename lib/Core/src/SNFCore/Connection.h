@@ -232,10 +232,15 @@ public:
                 auto copiedArgs = std::make_tuple(std::decay_t<Args>(std::forward<Args>(args))...);
                 detail::deliverToNode(
                     receiver.lifetimeBlock(),
-                    [receiver, callable, state, copiedArgs = std::move(copiedArgs)]() mutable {
+                    [receiver,
+                     callable,
+                     state,
+                     queuedAt = detail::slotQueued(),
+                     copiedArgs = std::move(copiedArgs)]() mutable {
                         if (! state->connected.load() || ! detail::canInvokeReceiver(receiver)) {
                             return;
                         }
+                        const detail::SlotScope profiled(queuedAt);
                         std::apply(
                             [&receiver, &callable](auto&&... unpackedArgs) {
                                 (*callable)(*receiver, std::forward<decltype(unpackedArgs)>(unpackedArgs)...);

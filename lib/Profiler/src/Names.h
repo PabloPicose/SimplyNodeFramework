@@ -13,11 +13,8 @@ void setDefaultThreadName(const char* name);
 void becomeProfilerThread();
 bool isProfilerThread();
 
-/// While one lives, the ThreadPool threads that start are of the profiler.
-struct StartingProfilerThread {
-    StartingProfilerThread();
-    ~StartingProfilerThread();
-};
+/// Role of the ThreadPool of the profiler: its thread calls becomeProfilerThread() when it starts.
+constexpr const char* kProfilerRole = "profiler";
 
 /// False in the first turn of the EventLoop of a ThreadPool thread: it only tells the pool
 /// that it is ready, and would show a row in the timeline for each thread nobody uses.

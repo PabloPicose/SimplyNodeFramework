@@ -83,7 +83,7 @@ Result<void, PoolError> TaskPool::start(Task task)
         if (m_workers.empty()) {
             return Res::err(PoolError::NoWorkers);
         }
-        m_queue.push_back({std::move(task), snf::profiler::detail::taskQueued(), false});
+        m_queue.push_back({std::move(task), snf::profiler::detail::workQueued(), false});
     }
     m_workAvailable.notify_one();
     return Res::ok();
@@ -297,7 +297,7 @@ void TaskPool::workerLoop()
             if (task.isStrandDrain) {
                 task.run();
             } else {
-                const snf::profiler::detail::TaskScope profiled(task.queuedAt);
+                const snf::profiler::detail::WorkScope profiled("task", task.queuedAt);
                 task.run();
             }
         } catch (const std::exception& error) {

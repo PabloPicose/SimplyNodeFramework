@@ -6,7 +6,7 @@ import { SlowestCalls } from '../components/SlowestCalls';
 import { useSlowest } from '../hooks/useSlowest';
 import { around, centered, clampWindow, moveAlong } from '../timeView';
 import type { TimeControl, TimeWindow } from '../timeView';
-import { TimeControls } from '../components/TimeControls';
+import { AutomaticToggle, TimeControls } from '../components/TimeControls';
 import { HELP } from '../help';
 import { Help, Tooltips } from '../components/Tooltips';
 import type { MarkGroup } from '../markUtils';
@@ -34,6 +34,7 @@ export const ProfilerDashboard: React.FC = () => {
   const [selectedMark, setSelectedMark] = useState<MarkMessage | null>(null);
   const [filter, setFilter] = useState('');
   const [group, setGroup] = useState<MarkGroup>({});
+  const [automatic, setAutomatic] = useState(true);
   const [selectedSpan, setSelectedSpan] = useState<CompleteSpan | null>(null);
 
   const completeSpans = useMemo(() => buildSpans(spans), [spans]);
@@ -154,9 +155,11 @@ export const ProfilerDashboard: React.FC = () => {
 
           <Section title="Trace Timeline" help={HELP.timeline}>
             <SlowestCalls slowest={slowest} names={stats} />
-            <TimeControls time={timeline} widths={[1e9, 5e9, 30e9]} cursor={cursor} />
+            <TimeControls time={timeline} widths={[1e9, 5e9, 30e9]} cursor={cursor}>
+              <AutomaticToggle on={automatic} onChange={setAutomatic} />
+            </TimeControls>
             <TraceTimeline
-              spans={completeSpans} about={threadAbout} sys={sysSamples} time={timeline} cursor={cursor} selectedSpan={selectedSpan} onSelectSpan={setSelectedSpan}
+              automatic={automatic} spans={completeSpans} about={threadAbout} sys={sysSamples} time={timeline} cursor={cursor} selectedSpan={selectedSpan} onSelectSpan={setSelectedSpan}
               marks={visibleMarks} selectedMark={selectedMark} onSelectMark={setSelectedMark}
             />
           </Section>

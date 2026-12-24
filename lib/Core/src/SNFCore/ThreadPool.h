@@ -44,7 +44,10 @@ public:
         KeepWorkersRunning  ///< The workers keep running until shutdown().
     };
 
-    explicit ThreadPool(std::size_t maxThreadCount = defaultThreadCount(), OnQuit onQuit = OnQuit::StopWorkers);
+    /** @param role Literal that names the threads in the profiler: "pool" gives "pool-1", "pool-2"... */
+    explicit ThreadPool(std::size_t maxThreadCount = defaultThreadCount(),
+                        OnQuit onQuit = OnQuit::StopWorkers,
+                        const char* role = "pool");
     ~ThreadPool();
 
     ThreadPool(const ThreadPool&) = delete;

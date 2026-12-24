@@ -13,7 +13,7 @@ enum class EventPhase : uint8_t {
     INSTANT,
     ALLOC,
     FREE,
-    QUEUED,  ///< After the BEGIN of a task: how long it waited in the queue of its pool.
+    QUEUED,  ///< After the BEGIN of a task or slot: how long it waited in its queue.
 };
 
 /**

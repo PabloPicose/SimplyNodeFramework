@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import type { CompleteSpan } from '../spanUtils';
-import { fmtNs, spanColor, spanKey, workAndWait } from '../spanUtils';
+import { fmtNs, rowsOf, spanColor, spanKey, workAndWait } from '../spanUtils';
 import type { MarkMessage, SysMessage } from '../hooks/useProfilerSocket';
 import { useTimeGestures, useWidth } from '../hooks/useTimeControl';
 import { markColor, markTitle } from '../markUtils';
@@ -13,6 +13,7 @@ import { TimeScrollbar } from './TimeControls';
 
 interface Props {
   spans: CompleteSpan[];   // there can be more than those of the window
+  automatic: boolean;  // show also the bars that SNF adds by itself
   about: Record<string, string[]>;  // what each thread is for
   sys: SysMessage[];
   time: TimeControl;
@@ -55,7 +56,7 @@ function stack<T extends { rows: number }>(sorted: T[]) {
 }
 
 export const TraceTimeline: React.FC<Props> = ({
-  spans, about, sys, time, cursor, selectedSpan, onSelectSpan, marks, selectedMark, onSelectMark,
+  spans, automatic, about, sys, time, cursor, selectedSpan, onSelectSpan, marks, selectedMark, onSelectMark,
 }) => {
   const threadLabel = useThreadLabel();
   const [tooltip, setTooltip] = useState<TooltipState | null>(null);
@@ -68,16 +69,17 @@ export const TraceTimeline: React.FC<Props> = ({
     ts => { onSelectSpan(null); cursor.setPin(ts, 'timeline'); },
     part => cursor.store.set(part === null ? null : { graph: 'timeline', part }));
 
+  const rows = useMemo(() => rowsOf(spans, automatic), [spans, automatic]);
   // The main thread first, then those named by the application, then the pools of SNF.
   const { threads, height } = useMemo(() => {
     const depths = new Map<number, number>();
-    for (const s of spans) depths.set(s.tid, Math.max(depths.get(s.tid) ?? 0, s.depth));
-    const rank = (label: string) => label === 'main' ? 0 : /^(pool|task)-\d+$/.test(label) ? 2 : 1;
+    for (const [s, row] of rows) depths.set(s.tid, Math.max(depths.get(s.tid) ?? 0, row));
+    const rank = (label: string) => label === 'main' ? 0 : /^(pool|task|sql)-\d+$/.test(label) ? 2 : 1;
     const sorted = [...depths].map(([tid, depth]) => ({ tid, label: threadLabel(tid), rows: depth + 1 }))
       .sort((a, b) => rank(a.label) - rank(b.label) ||
         a.label.localeCompare(b.label, 'en', { numeric: true }) || a.tid - b.tid);
     return stack(sorted);
-  }, [spans, threadLabel]);
+  }, [rows, threadLabel]);
 
   const cpu = useMemo(() => threadCpu(sys, view.from, view.to), [sys, view.from, view.to]);
   const threadTip = (tid: number, label: string) => {
@@ -93,19 +95,19 @@ export const TraceTimeline: React.FC<Props> = ({
   const bars = useMemo(() => {
     const top = new Map(threads.map(t => [t.tid, t.y + PAD]));
     const lastX = new Map<number, number>();
-    const visible = spans.filter(s => s.endNs >= view.from && s.beginNs <= view.to).sort((a, b) => a.beginNs - b.beginNs);
+    const visible = [...rows.keys()].filter(s => s.endNs >= view.from && s.beginNs <= view.to).sort((a, b) => a.beginNs - b.beginNs);
     const result: { span: CompleteSpan; x: number; y: number; w: number }[] = [];
     for (const span of visible) {
       const x = LABEL_W + Math.max(0, (span.beginNs - view.from) / viewWidth) * plotW;
       const end = LABEL_W + Math.min(1, (span.endNs - view.from) / viewWidth) * plotW;
       const w = Math.max(MIN_W, end - x);
-      const y = (top.get(span.tid) ?? 0) + span.depth * ROW_H;
+      const y = (top.get(span.tid) ?? 0) + rows.get(span)! * ROW_H;
       if (x + w < (lastX.get(y) ?? -1) + 1) continue;
       lastX.set(y, x + w);
       result.push({ span, x, y, w });
     }
     return result;
-  }, [spans, threads, view.from, view.to, viewWidth, plotW]);
+  }, [rows, threads, view.from, view.to, viewWidth, plotW]);
 
   // Marks and memory go further back than the bars.
   const missing = spans.length > 0 && spans.every(s => s.beginNs > view.to)

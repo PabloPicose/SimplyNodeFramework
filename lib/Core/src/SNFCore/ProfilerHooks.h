@@ -1,7 +1,7 @@
 #pragma once
 
-// Internal, not installed: what SNFCore tells the profiler, so that it shows each
-// timer and task without anything in the application.
+// Internal, not installed: what the libraries tell the profiler, so that it shows
+// what SNF runs without anything in the application.
 
 #include <cstddef>
 #include <cstdint>
@@ -9,27 +9,21 @@
 namespace snf::profiler::detail {
 
 // Weak no-ops in Application.cpp, overridden by the profiler library.
+
+/// Names the current thread `role-<index + 1>`.
 void onWorkerThreadStarted(const char* role, std::size_t index);
-void onTimerBegin();
-void onTimerEnd();
-std::uint64_t taskQueued();  // the time now, or 0 without profiler
-void onTaskBegin(std::uint64_t queuedAt);
-void onTaskEnd();
+/// The time now, for whatever is left in a queue, or 0 without profiler.
+std::uint64_t workQueued();
+/// @p name must be a literal. @p queuedAt is what workQueued() returned, or 0 if it was in no queue.
+void onWorkBegin(const char* name, std::uint64_t queuedAt);
+void onWorkEnd();
 
-/// Around the slots of a timeout.
-struct TimerScope {
-    TimerScope() { onTimerBegin(); }
-    ~TimerScope() { onTimerEnd(); }
-    TimerScope(const TimerScope&) = delete;
-    TimerScope& operator=(const TimerScope&) = delete;
-};
-
-/// Around a task of a pool. @p queuedAt is what taskQueued() returned when it was queued.
-struct TaskScope {
-    explicit TaskScope(std::uint64_t queuedAt) { onTaskBegin(queuedAt); }
-    ~TaskScope() { onTaskEnd(); }
-    TaskScope(const TaskScope&) = delete;
-    TaskScope& operator=(const TaskScope&) = delete;
+/// A bar of the timeline: "timer", "task"...
+struct WorkScope {
+    explicit WorkScope(const char* name, std::uint64_t queuedAt = 0) { onWorkBegin(name, queuedAt); }
+    ~WorkScope() { onWorkEnd(); }
+    WorkScope(const WorkScope&) = delete;
+    WorkScope& operator=(const WorkScope&) = delete;
 };
 
 }  // namespace snf::profiler::detail

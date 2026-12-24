@@ -127,10 +127,15 @@ public:
             if (owner == nullptr || ! detail::canInvokeReceiver(receiver)) {
                 return;
             }
-            std::function<void()> task = [receiver, callable, next, value = std::move(value)]() {
+            std::function<void()> task = [receiver,
+                                          callable,
+                                          next,
+                                          value = std::move(value),
+                                          queuedAt = detail::slotQueued()]() {
                 if (! detail::canInvokeReceiver(receiver)) {
                     return;  // marked for deletion since it was queued
                 }
+                const detail::SlotScope profiled(queuedAt);
                 const auto invoke = [&]() -> R {
                     if constexpr (std::is_void_v<V>) {
                         return (*callable)();

@@ -225,6 +225,19 @@ inline void runDelivery(Executor* executor, const std::shared_ptr<NodeLifetimeBl
     task();
 }
 
+/** @brief For the profiler: the time at which a slot is queued. */
+std::uint64_t slotQueued();
+
+/** @brief For the profiler: around a slot that was in the queue since @p queuedAt. */
+class SlotScope
+{
+public:
+    explicit SlotScope(std::uint64_t queuedAt);
+    ~SlotScope();
+    SlotScope(const SlotScope&) = delete;
+    SlotScope& operator=(const SlotScope&) = delete;
+};
+
 /**
  * @brief Runs @p task later, inside the owner of the node of @p block.
  *

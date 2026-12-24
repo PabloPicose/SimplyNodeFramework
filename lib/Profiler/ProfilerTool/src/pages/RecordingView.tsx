@@ -12,7 +12,7 @@ import { CallStackPanel } from '../components/CallStackPanel';
 import { EventsPanel } from '../components/EventsPanel';
 import { MemoryGraph } from '../components/MemoryGraph';
 import { Navigator } from '../components/Navigator';
-import { TimeControls } from '../components/TimeControls';
+import { AutomaticToggle, TimeControls } from '../components/TimeControls';
 import { useTimeCursor } from '../hooks/useTimeCursor';
 import { useFixedTime } from '../hooks/useTimeControl';
 import { SlowestCalls } from '../components/SlowestCalls';
@@ -37,10 +37,11 @@ export const RecordingView: React.FC<{ recording: Recording }> = ({ recording })
   const [filter, setFilter] = useState('');
   const [group, setGroup] = useState<MarkGroup>({});
   const [selectedMark, setSelectedMark] = useState<MarkMessage | null>(null);
+  const [automatic, setAutomatic] = useState(true);
   const [selectedSpan, setSelectedSpan] = useState<CompleteSpan | null>(null);
 
   const marks = useMemo(() => filterMarks(recording.marks, filter, group), [recording, filter, group]);
-  const { spans, total } = useMemo(() => recording.spansIn(view.from, view.to, MAX_SPANS), [recording, view]);
+  const { spans, total } = useMemo(() => recording.spansIn(view.from, view.to, MAX_SPANS, automatic), [recording, view, automatic]);
   const sys = useMemo(() => {
     const extra = Math.max(0, MIN_SYS_NS - (view.to - view.from)) / 2;
     return samplesIn(recording.sys, view.from - extra, view.to + extra, MAX_SYS_POINTS,
@@ -80,9 +81,11 @@ export const RecordingView: React.FC<{ recording: Recording }> = ({ recording })
             ? `Trace Timeline (the ${spans.length.toLocaleString()} longest of ${total.toLocaleString()} bars: zoom in to see all)`
             : 'Trace Timeline'} help={HELP.timeline}>
             <SlowestCalls slowest={slowest} names={recording.stats} />
-            <TimeControls time={time} widths={[1e7, 1e8, 1e9, 1e10]} cursor={cursor} />
+            <TimeControls time={time} widths={[1e7, 1e8, 1e9, 1e10]} cursor={cursor}>
+              <AutomaticToggle on={automatic} onChange={setAutomatic} />
+            </TimeControls>
             <TraceTimeline
-              spans={spans} about={recording.threadAbout} sys={recording.sys} time={time} cursor={cursor} selectedSpan={selectedSpan} onSelectSpan={setSelectedSpan}
+              automatic={automatic} spans={spans} about={recording.threadAbout} sys={recording.sys} time={time} cursor={cursor} selectedSpan={selectedSpan} onSelectSpan={setSelectedSpan}
               marks={marks} selectedMark={selectedMark} onSelectMark={setSelectedMark}
             />
           </Section>

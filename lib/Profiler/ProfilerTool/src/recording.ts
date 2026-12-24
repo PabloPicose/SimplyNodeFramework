@@ -138,9 +138,11 @@ export class Recording {
   }
 
   // The spans that touch [from, to]. If there are more than `max`, the longest.
-  spansIn(from: number, to: number, max: number): { spans: CompleteSpan[]; total: number } {
-    const { begin, duration, count } = this.spans;
-    const inside = (i: number) => begin[i] <= to && begin[i] + duration[i] >= from;
+  // `automatic`: also those that SNF adds by itself.
+  spansIn(from: number, to: number, max: number, automatic = true): { spans: CompleteSpan[]; total: number } {
+    const { begin, duration, name, count } = this.spans;
+    const wanted = this.names.map(n => automatic || !isFramework(n.cat));
+    const inside = (i: number) => wanted[name[i]] && begin[i] <= to && begin[i] + duration[i] >= from;
     // Count them by duration, 4 buckets per power of two, to find where to cut.
     const bucketOf = (i: number) => duration[i] < 1 ? 0 : 1 + Math.floor(Math.log2(duration[i]) * 4);
     const buckets = new Float64Array(260);

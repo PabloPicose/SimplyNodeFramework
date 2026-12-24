@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { SpanMatcher } from '../src/spanMatcher.ts';
 import { SpanStats } from '../src/spanStats.ts';
+import { rowsOf } from '../src/spanUtils.ts';
 
 const ev = (ph: 'B' | 'E', d: number, ts: number, name = '', tid = 1) => ({ ph, d, ts, name, tid, cat: 'c' });
 
@@ -56,6 +57,15 @@ test('time in the queue of a task', () => {
   const matcher = new SpanMatcher();
   assert.deepEqual(events.map(e => matcher.feed(e)).filter(s => s !== null).map(s => [s.begin.name, s.queuedNs]),
     [['mine', undefined], ['task', 700], ['processing', undefined]]);
+});
+
+test('without the automatic bars, the others go up', () => {
+  const bar = (name: string, depth: number, beginNs: number, endNs: number, cat = 'c', tid = 1) => ({ tid, cat, name, depth, beginNs, endNs });
+  const spans = [bar('processing', 0, 0, 100, 'eventloop'), bar('slot', 1, 5, 90, 'snf'), bar('outer', 2, 10, 80), bar('inner', 3, 20, 30),
+    bar('second', 3, 40, 50), bar('alone', 0, 120, 130), bar('other thread', 1, 25, 200, 'c', 2)];
+  const names = (automatic: boolean) => [...rowsOf(spans, automatic)].map(([s, row]) => `${s.name} ${row}`).join();
+  assert.equal(names(false), 'outer 0,inner 1,other thread 0,second 1,alone 0');
+  assert.equal(names(true), 'processing 0,slot 1,outer 2,inner 3,second 3,alone 0,other thread 1');
 });
 
 test('working and waiting', () => {

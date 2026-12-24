@@ -25,6 +25,7 @@
 #include "Profiler/integration.h"
 #include "SNFCore/Application.h"
 #include "SNFCore/EventLoop.h"
+#include "SNFCore/PooledNode.h"
 #include "SNFCore/Runnable.h"
 #include "SNFCore/TaskPool.h"
 #include "SNFCore/ThreadPool.h"
@@ -314,6 +315,64 @@ TEST_F(EventLoopProfilingFixture, ThreadPoolTasksShowToo)
     pool->waitForDone();
     const std::string seen = outline(drainAll(), tid);
     EXPECT_NE(seen.find("1 task,2 my task"), std::string::npos) << seen;
+}
+
+class Sensor final : public PooledNode
+{
+public:
+    Signal<int> data;
+};
+
+class Screen final : public PooledNode
+{
+public:
+    void paint(int)
+    {
+        TRACE_EVENT("mine", "paint");
+        tid = snf::profiler::detail::tid();
+        done.store(true);
+    }
+    std::atomic<uint32_t> tid{0};
+    std::atomic<bool> done{false};
+};
+
+// A slot shows when it is queued, not when emit() calls it.
+TEST_F(EventLoopProfilingFixture, QueuedSlotShowsWithItsTimeInTheQueue)
+{
+    Sensor sensor;
+    Screen screen;
+    auto direct = sensor.data.connect(NodePtr<Screen>(&screen), &Screen::paint);
+    sensor.data.emit(1);
+    EXPECT_EQ(outline(drainAll(), snf::profiler::detail::tid()), "0 paint");
+    direct.disconnect();
+
+    screen.done.store(false);
+    sensor.data.connect(NodePtr<Screen>(&screen), &Screen::paint, ConnectionType::Queued);
+    sensor.data.emit(2);
+    std::this_thread::sleep_for(20ms);
+    runMainUntilDone(screen.done);
+    const auto events = drainAll();
+    const std::string seen = outline(events, snf::profiler::detail::tid());
+    EXPECT_NE(seen.find("0 processing,1 slot,2 paint"), std::string::npos) << seen;
+    const auto queued = filter(events, "snf", EventPhase::QUEUED);
+    ASSERT_EQ(queued.size(), 1u);
+    EXPECT_GE(queued[0].queued_ns, 15'000'000u);
+}
+
+// The slots of a PooledNode run in any thread of the pool, without an EventLoop.
+TEST_F(EventLoopProfilingFixture, SlotsOfPooledNodesShow)
+{
+    Sensor sensor;
+    auto* screen = new Screen();
+    ASSERT_TRUE(screen->moveToTaskPool());
+    sensor.data.connect(NodePtr<Screen>(screen), &Screen::paint);
+    sensor.data.emit(1);
+    m_app->taskPool()->waitForDone();
+    ASSERT_TRUE(screen->done.load());
+    const std::string seen = outline(drainAll(), screen->tid);
+    EXPECT_NE(seen.find("0 slot,1 paint"), std::string::npos) << seen;
+    screen->deleteLater();
+    m_app->taskPool()->waitForDone();
 }
 
 // 6. runPendingWork() also emits a processing span.

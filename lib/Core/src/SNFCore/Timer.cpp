@@ -278,7 +278,7 @@ void Timer::dispatchTimeout(std::uint64_t generation)
     }
 
     if (shouldEmit) {
-        const snf::profiler::detail::TimerScope profiled;
+        const snf::profiler::detail::WorkScope profiled("timer");
         timeout.emit();
     }
 }

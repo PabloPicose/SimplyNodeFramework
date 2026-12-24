@@ -64,6 +64,24 @@ export function isFramework(cat: string): boolean {
   return cat === 'eventloop' || cat === 'snf';
 }
 
+// In which row of its thread to draw each bar. Without the automatic ones, those of
+// the application go up to take their place.
+export function rowsOf(spans: CompleteSpan[], automatic: boolean): Map<CompleteSpan, number> {
+  if (automatic) return new Map(spans.map(s => [s, s.depth]));
+  const rows = new Map<CompleteSpan, number>();
+  const open = new Map<number, CompleteSpan[]>();
+  const mine = spans.filter(s => !isFramework(s.cat)).sort((a, b) => a.beginNs - b.beginNs || a.depth - b.depth);
+  for (const s of mine) {
+    let around = open.get(s.tid);
+    if (!around) open.set(s.tid, around = []);
+    while (around.length && around[around.length - 1].depth >= s.depth) around.pop();
+    while (around.length && around[around.length - 1].endNs < s.endNs) around.pop();
+    rows.set(s, around.length);
+    around.push(s);
+  }
+  return rows;
+}
+
 // The longest calls to `of`, or of all the application, the longest first.
 export function slowestSpans(spans: CompleteSpan[], of: { cat: string; name: string } | null): CompleteSpan[] {
   return spans
@@ -80,5 +98,7 @@ export function describeSpan(cat: string, name: string): string {
     return 'Added by SNF: a Timer fired, and this is what its slots took. Put TRACE_EVENT inside them to see here which one it is.';
   if (cat === 'snf' && name === 'task')
     return 'Added by SNF: a task given to a TaskPool or ThreadPool with start(). Put TRACE_EVENT inside it to see here which one it is.';
+  if (cat === 'snf' && name === 'slot')
+    return 'Added by SNF: a slot, or a then(), that was queued to run in the thread of its receiver. The ones called directly by emit() are not here. Put TRACE_EVENT inside it to see here which one it is.';
   return `Measured in your code with TRACE_EVENT("${cat}", "${name}")`;
 }

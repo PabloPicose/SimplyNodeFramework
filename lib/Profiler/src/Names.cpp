@@ -4,7 +4,6 @@
 #include <unistd.h>
 
 #include <algorithm>
-#include <atomic>
 #include <cstddef>
 #include <fstream>
 #include <map>
@@ -30,7 +29,6 @@ bool g_threadNamesChanged = false;
 thread_local bool t_profilerThread = false;
 thread_local bool t_starting = false;  // the next turn is the first one of a ThreadPool thread
 thread_local bool t_turnShown = false;
-std::atomic<bool> g_startingProfilerThread{false};
 
 struct ThreadInfo {
     std::string name;
@@ -135,9 +133,6 @@ void becomeProfilerThread()
 
 bool isProfilerThread() { return t_profilerThread; }
 
-StartingProfilerThread::StartingProfilerThread() { g_startingProfilerThread.store(true); }
-StartingProfilerThread::~StartingProfilerThread() { g_startingProfilerThread.store(false); }
-
 bool turnBegins()
 {
     t_turnShown = ! t_profilerThread && ! t_starting;
@@ -180,15 +175,17 @@ std::map<uint32_t, uint64_t> threadCpuTimes()
 // Strong definition of the hook called by the threads of ThreadPool and TaskPool.
 void onWorkerThreadStarted(const char* role, std::size_t index)
 {
-    const bool isPool = std::string(role) == "pool";
-    if (isPool && g_startingProfilerThread.load()) {
+    const std::string name = role;
+    if (name == kProfilerRole) {
         becomeProfilerThread();
         return;
     }
-    t_starting = isPool;
-    setThreadName(std::string(role) + '-' + std::to_string(index + 1));
-    addThreadInfo(isPool ? "Thread of the ThreadPool of SNF: runs the nodes moved to it"
-                         : "Thread of a TaskPool of SNF: runs its tasks");
+    t_starting = name != "task";  // the others have an EventLoop
+    setThreadName(name + '-' + std::to_string(index + 1));
+    if (name == "task")
+        addThreadInfo("Thread of a TaskPool of SNF: runs its tasks and its PooledNodes");
+    else if (name == "pool")
+        addThreadInfo("Thread of a ThreadPool of SNF: runs the nodes moved to it");
 }
 
 std::string serializeThreadNames()
