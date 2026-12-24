@@ -2,6 +2,8 @@
 
 #include <utility>
 
+#include "SNFCore/ProfilerHooks.h"
+
 namespace snf {
 
 SqlQueryDriver::~SqlQueryDriver() = default;
@@ -27,6 +29,7 @@ Result<void, SqlDatabase::Error> SqlQuery::exec(const std::string& sql)
         return fail(SqlDatabase::DatabaseError::InvalidOperation, "Query has no database driver");
     }
 
+    const profiler::detail::WorkScope profiled("query", 0, "sql");
     if (! m_driver->exec(sql)) {
         return failFromDriver();
     }
@@ -80,6 +83,7 @@ Result<void, SqlDatabase::Error> SqlQuery::exec()
         return fail(SqlDatabase::DatabaseError::InvalidOperation, "Query has no database driver");
     }
 
+    const profiler::detail::WorkScope profiled("query", 0, "sql");
     if (! m_driver->execPrepared()) {
         return failFromDriver();
     }

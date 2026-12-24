@@ -36,7 +36,7 @@ namespace snf::profiler::detail {
     __attribute__((weak)) void disableMemoryTracker() {}
     __attribute__((weak)) void onWorkerThreadStarted(const char*, std::size_t) {}
     __attribute__((weak)) std::uint64_t workQueued() { return 0; }
-    __attribute__((weak)) void onWorkBegin(const char*, std::uint64_t) {}
+    __attribute__((weak)) void onWorkBegin(const char*, const char*, std::uint64_t) {}
     __attribute__((weak)) void onWorkEnd() {}
 }
 

@@ -325,10 +325,10 @@ void onEventLoopProcessingEnd()
 uint64_t workQueued() { return now_ns(); }
 
 // What the application measures inside shows under these bars.
-void onWorkBegin(const char* name, uint64_t queuedAt)
+void onWorkBegin(const char* category, const char* name, uint64_t queuedAt)
 {
     if (isProfilerThread()) return;
-    beginSpan("snf", name);
+    beginSpan(category, name);
     if (queuedAt == 0) return;
     const uint64_t now = now_ns();
     TraceEvent event{};
@@ -336,7 +336,7 @@ void onWorkBegin(const char* name, uint64_t queuedAt)
     event.thread_id = tid();
     event.phase = EventPhase::QUEUED;
     event.depth = static_cast<uint16_t>(t_spanDepth - 1);
-    event.category = "snf";
+    event.category = category;
     event.name = name;
     event.queued_ns = now > queuedAt ? now - queuedAt : 0;
     TraceBuffer::current().push(event);

@@ -186,6 +186,8 @@ void onWorkerThreadStarted(const char* role, std::size_t index)
         addThreadInfo("Thread of a TaskPool of SNF: runs its tasks and its PooledNodes");
     else if (name == "pool")
         addThreadInfo("Thread of a ThreadPool of SNF: runs the nodes moved to it");
+    else if (name == "sql")
+        addThreadInfo("Thread of a SqlConnectionPool of SNF: has one connection to the database and runs its jobs");
 }
 
 std::string serializeThreadNames()

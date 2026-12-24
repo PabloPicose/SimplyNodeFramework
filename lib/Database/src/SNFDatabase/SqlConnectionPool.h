@@ -14,6 +14,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <exception>
 #include <functional>
@@ -226,6 +227,7 @@ private:
     struct QueuedJob {
         std::string key;  ///< Empty: no ordering.
         Job job;
+        std::uint64_t queuedAt = 0;  ///< For the profiler.
     };
 
     struct Worker {

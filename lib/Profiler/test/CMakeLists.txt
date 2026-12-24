@@ -36,6 +36,10 @@ target_link_libraries(SNFProfilerTests
 )
 target_include_directories(SNFProfilerTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../../test/support"
                                                     "${CMAKE_CURRENT_SOURCE_DIR}/../src")
+if(SNF_ENABLE_SQLITE)
+    target_sources(SNFProfilerTests PRIVATE DatabaseProfilingTests.cpp)
+    target_link_libraries(SNFProfilerTests PRIVATE SNFDatabase)
+endif()
 if(ZLIB_FOUND)
     target_link_libraries(SNFProfilerTests PRIVATE ZLIB::ZLIB)
     target_compile_definitions(SNFProfilerTests PRIVATE SNF_PROFILER_HAS_ZLIB)

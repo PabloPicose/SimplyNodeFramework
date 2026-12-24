@@ -19,7 +19,10 @@
 
 #include "Profiler/Macros.h"
 #include "SNFCore/Application.h"
+#include "SNFCore/Connection.h"
 #include "SNFCore/Logging.h"
+#include "SNFCore/Node.h"
+#include "SNFCore/NodePtr.h"
 #include "SNFCore/TaskPool.h"
 #include "SNFCore/Timer.h"
 #include "SNFNetwork/HostAddress.h"
@@ -71,7 +74,33 @@ void hornear(bool familiar)
 // En "Statistics", "total" de "hacer pizza" incluye a las tres. "self" no: es casi
 // cero, porque esta funcion no hace nada por si misma.
 
-void hacerPizza(const std::string& cliente, bool familiar)
+// ── Avisar a otro hilo ────────────────────────────────────────────────────────
+// El cocinero avisa con una senal, y quien sirve es el camarero, en el hilo principal.
+// Como estan en hilos distintos, SNF deja el aviso en cola.
+//
+// Mira "main": al terminar cada pizza sale una barra "slot", y dentro "servir". Pulsa la
+// "slot": "in queue" es lo que tardo el camarero en atender el aviso.
+//
+// Si solo quieres ver lo que mides tu, pulsa "automatic bars" para ocultar las de SNF.
+
+class Camarero : public snf::Node
+{
+public:
+    snf::Signal<std::string> pizzaLista;
+
+    Camarero() { pizzaLista.connect(snf::NodePtr<Camarero>(this), &Camarero::servir); }
+
+    void update() override {}
+
+private:
+    void servir(std::string cliente)
+    {
+        TRACE_EVENT("sala", "servir");
+        TRACE_MARK("Servidas", cliente + " ya come");
+    }
+};
+
+void hacerPizza(Camarero& camarero, const std::string& cliente, bool familiar)
 {
     // ── PASO 3: poner nombre a un hilo ────────────────────────────────────────
     // Mira a la izquierda de "Trace Timeline": "cocinero 1" y "cocinero 2". El
@@ -101,9 +130,10 @@ void hacerPizza(const std::string& cliente, bool familiar)
     // el filtro, y veras solo eso. Pulsa una fila y se resalta ese momento en las
     // graficas.
     TRACE_MARK("Pizzas", "lista la de " + cliente);
+    camarero.pizzaLista.emit(cliente);
 }
 
-void apuntarPedido(snf::TaskPool& cocina, const std::string& cliente, bool familiar)
+void apuntarPedido(snf::TaskPool& cocina, Camarero& camarero, const std::string& cliente, bool familiar)
 {
     TRACE_EVENT("sala", "apuntar pedido");
     TRACE_MARK("Pedidos", cliente + (familiar ? " pide una familiar" : " pide una normal"));
@@ -115,7 +145,7 @@ void apuntarPedido(snf::TaskPool& cocina, const std::string& cliente, bool famil
     // delata: "max" (la mas lenta) es mucho mayor que "avg" (la media).
     if (familiar) sWarning() << "la pizza de " << cliente << " va a tardar";
 
-    (void) cocina.start([cliente, familiar]() { hacerPizza(cliente, familiar); });
+    (void) cocina.start([&camarero, cliente, familiar]() { hacerPizza(camarero, cliente, familiar); });
 }
 
 int main(int argc, char** argv)
@@ -134,13 +164,14 @@ int main(int argc, char** argv)
 
     SNF_PROFILER_THREAD_INFO("El camarero: apunta los pedidos");
 
-    snf::TaskPool cocina(2);
+    Camarero camarero;
+    snf::TaskPool cocina(2);  // despues: al salir termina antes que el camarero
 
     // Un pedido por segundo. Uno de cada cinco es una pizza familiar.
     snf::Timer reloj;
-    reloj.timeout.connect([&cocina, pedido = 0]() mutable {
+    reloj.timeout.connect([&cocina, &camarero, pedido = 0]() mutable {
         static const char* const kClientes[] = {"paco", "lola", "manolo"};
-        apuntarPedido(cocina, kClientes[pedido % 3], pedido % 5 == 4);
+        apuntarPedido(cocina, camarero, kClientes[pedido % 3], pedido % 5 == 4);
         ++pedido;
     });
     reloj.start(1s);
@@ -151,11 +182,11 @@ int main(int argc, char** argv)
         while (puerta.hasPendingConnections()) {
             snf::TcpSocket* visita = puerta.nextPendingConnection();
             visita->write("Escribe tu nombre para pedir una pizza:\n");
-            visita->readyRead.connect([&cocina, visita]() {
+            visita->readyRead.connect([&cocina, &camarero, visita]() {
                 std::string nombre = visita->readAll().toString();
                 nombre.erase(nombre.find_last_not_of("\r\n") + 1);
                 if (nombre.empty()) return;
-                apuntarPedido(cocina, nombre, false);
+                apuntarPedido(cocina, camarero, nombre, false);
                 visita->write("Oido, " + nombre + ". Mira \"Events\" en el dashboard.\n");
             });
             visita->disconnected.connect([visita]() { visita->deleteLater(); });

@@ -100,5 +100,11 @@ export function describeSpan(cat: string, name: string): string {
     return 'Added by SNF: a task given to a TaskPool or ThreadPool with start(). Put TRACE_EVENT inside it to see here which one it is.';
   if (cat === 'snf' && name === 'slot')
     return 'Added by SNF: a slot, or a then(), that was queued to run in the thread of its receiver. The ones called directly by emit() are not here. Put TRACE_EVENT inside it to see here which one it is.';
+  if (cat === 'snf' && name === 'job')
+    return 'Added by SNF: work given to a SqlConnectionPool with submit(), with the time to open its connection. If it is long in the queue, there are too few connections or the jobs take too long.';
+  if (cat === 'sql' && name === 'query')
+    return 'Added by SNF: a query sent to the database, until it answered. Its text is not kept, as it may have private data. Put TRACE_EVENT around it to know which one it is.';
+  if (cat === 'sql' && name === 'first row')
+    return 'Added by SNF: SQLite looking for the first row of a SELECT, in the first call to next(). The rest of the rows are not measured.';
   return `Measured in your code with TRACE_EVENT("${cat}", "${name}")`;
 }

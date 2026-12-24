@@ -1,12 +1,13 @@
 #include "SNFDatabase/SqliteDatabase.h"
 
-#include "SNFDatabase/SqlQuery.h"
-
 #include <sqlite3.h>
 
 #include <optional>
 #include <utility>
 #include <vector>
+
+#include "SNFCore/ProfilerHooks.h"
+#include "SNFDatabase/SqlQuery.h"
 
 namespace snf {
 
@@ -179,7 +180,7 @@ public:
             return false;
         }
 
-        const int stepResult = sqlite3_step(m_statement);
+        const int stepResult = m_firstRow ? stepToFirstRow() : sqlite3_step(m_statement);
         if (stepResult == SQLITE_ROW) {
             return true;
         }
@@ -284,11 +285,21 @@ private:
         return m_active ? m_statement : nullptr;
     }
 
+    // SQLite does here what exec() left for later: searching, sorting... The other rows
+    // are not shown one by one: there may be too many.
+    int stepToFirstRow()
+    {
+        m_firstRow = false;
+        const profiler::detail::WorkScope profiled("first row", 0, "sql");
+        return sqlite3_step(m_statement);
+    }
+
     // Runs a statement without columns to completion; leaves the others for next().
     bool start(sqlite3* database)
     {
         m_active = true;
         if (sqlite3_column_count(m_statement) != 0) {
+            m_firstRow = true;
             return true;
         }
 
@@ -337,6 +348,7 @@ private:
     sqlite3_stmt* m_statement = nullptr;
     bool m_prepared = false;
     bool m_active = false;
+    bool m_firstRow = false;  // next() has not been called yet
     std::vector<std::optional<Variant>> m_bindings;
     SqlDatabase::DatabaseError m_lastError = SqlDatabase::DatabaseError::NoError;
     std::string m_errorString;

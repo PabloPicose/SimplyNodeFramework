@@ -1,11 +1,12 @@
 #include "SNFDatabase/SqlConnectionPool.h"
 
-#include "SNFCore/Application.h"
-#include "SNFCore/EventLoop.h"
-
 #include <algorithm>
 #include <future>
 #include <stdexcept>
+
+#include "SNFCore/Application.h"
+#include "SNFCore/EventLoop.h"
+#include "SNFCore/ProfilerHooks.h"
 
 namespace snf {
 
@@ -15,9 +16,9 @@ SqlConnectionPool::SqlConnectionPool(Factory factory)
 }
 
 SqlConnectionPool::SqlConnectionPool(Factory factory, Options options)
-    : m_factory(std::move(factory))
-    , m_options(options)
-    , m_threads(std::max<std::size_t>(1, options.maxConnections), ThreadPool::OnQuit::KeepWorkersRunning)
+    : m_factory(std::move(factory)),
+      m_options(options),
+      m_threads(std::max<std::size_t>(1, options.maxConnections), ThreadPool::OnQuit::KeepWorkersRunning, "sql")
 {
     Application* application = Application::instance();
     if (application == nullptr) {
@@ -79,7 +80,7 @@ bool SqlConnectionPool::enqueue(std::string key, Job job)
         return false;
     }
 
-    m_queue.push_back({std::move(key), std::move(job)});
+    m_queue.push_back({std::move(key), std::move(job), profiler::detail::workQueued()});
     wakeIdleWorker();
     return true;
 }
@@ -126,12 +127,16 @@ void SqlConnectionPool::runNext(std::size_t index)
         }
     }
 
-    const std::string error = openConnection(worker);
-    const Delivery deliver = next.job(error.empty() ? worker.database.get() : nullptr, error);
+    Delivery deliver;
+    {
+        const profiler::detail::WorkScope profiled("job", next.queuedAt);
+        const std::string error = openConnection(worker);
+        deliver = next.job(error.empty() ? worker.database.get() : nullptr, error);
 
-    // Before delivering, so that the receiver does not find the locks of an unfinished transaction.
-    if (error.empty() && ! worker.database->rollbackIfInTransaction()) {
-        worker.database->close();
+        // Before delivering, so that the receiver does not find the locks of an unfinished transaction.
+        if (error.empty() && ! worker.database->rollbackIfInTransaction()) {
+            worker.database->close();
+        }
     }
 
     {
